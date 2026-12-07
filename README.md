@@ -14,6 +14,16 @@ moons, real-physics orbits and tides.
 
 Everything is built in code from `scenes/main.tscn` → `scripts/main.gd`.
 
+### In the browser
+
+Every push to `main` is exported to WebAssembly and published to GitHub Pages at
+`https://<your-github-username>.github.io/planet-sim/`. See **[DEPLOY.md](DEPLOY.md)**
+for the one-time setup, how the pipeline works, local web testing and
+troubleshooting.
+
+The project uses Godot's **Compatibility** renderer, which is required for web
+export.
+
 ## Controls
 
 The left panel edits the planet live. Terrain rebuilds about 0.2 s after you
@@ -74,6 +84,8 @@ scripts/planet_generator.gd # Icosphere, noise terrain, flat-shaded low-poly mes
 scripts/ocean.gd            # Tidal ocean shell, re-deformed 30×/s
 scripts/moon_body.gd        # Kepler orbit, tidally locked moon
 scripts/control_panel.gd    # Slider UI
+export_presets.cfg          # "Web" export preset used by CI
+.github/workflows/deploy-web.yml  # Web export + GitHub Pages deploy
 ```
 
 ## Roadmap ideas

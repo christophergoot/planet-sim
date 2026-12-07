@@ -2,4 +2,6 @@
 .godot/
 /android/
 *.tmp
-export_presets.cfg
+
+# Local export output (CI builds its own)
+build/

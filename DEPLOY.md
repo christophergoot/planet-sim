@@ -1,0 +1,130 @@
+# Web build & GitHub Pages deployment
+
+Planet Sim is exported to WebAssembly by Godot and published to GitHub Pages by
+the workflow in `.github/workflows/deploy-web.yml`.
+
+Once it's set up, the live URL is:
+
+```
+https://<your-github-username>.github.io/planet-sim/
+```
+
+---
+
+## One-time setup
+
+### 1. Create the GitHub repository
+
+1. Go to <https://github.com/new>.
+2. Name it **`planet-sim`**.
+3. Choose visibility:
+   - **Public** – GitHub Pages is free.
+   - **Private** – Pages needs a paid plan (Pro, Team or Enterprise). On the
+     free plan, the deploy step will fail with a "Pages not enabled" error.
+4. Leave **"Add a README"**, .gitignore and license **unchecked** (the repo must
+   be empty).
+
+### 2. Push the project
+
+From the project folder:
+
+```bash
+git remote add origin https://github.com/<your-github-username>/planet-sim.git
+git push -u origin main
+```
+
+### 3. Turn on GitHub Pages with Actions as the source
+
+1. In the repo, open **Settings → Pages**.
+2. Under **Build and deployment → Source**, choose **GitHub Actions**.
+   (Not "Deploy from a branch". The workflow uploads the build itself.)
+
+That's it. No secrets or tokens are needed: the workflow uses GitHub's
+built-in OIDC token (`id-token: write`) to deploy.
+
+### 4. Run the first deployment
+
+The push in step 2 already started the workflow, but it may have failed if
+Pages wasn't enabled yet. Re-run it:
+
+**Actions → Build & Deploy Web → Run workflow** (branch `main`).
+
+When it turns green, the URL appears on the **deploy** job and under
+**Settings → Pages**. The first build takes about 2–3 minutes. Later builds
+take about 1 minute because Godot is cached.
+
+---
+
+## How the pipeline works
+
+| Event | What happens |
+|---|---|
+| Push to `main` | Export → deploy to Pages |
+| Pull request | Export only (checks the build still works; nothing is published) |
+| Manual "Run workflow" | Export → deploy |
+
+Steps in the **build** job:
+
+1. **Download Godot 4.3** (headless Linux editor) and the official export
+   templates from the Godot GitHub releases. Only the `web_*` templates are kept,
+   and they're cached between runs.
+2. **Install templates** into `~/.local/share/godot/export_templates/4.3.stable/`.
+3. **Import** the project (`godot --headless --import`) to build the `.godot/` cache.
+4. **Export** with the `Web` preset from `export_presets.cfg` into `build/web/`,
+   then check that `index.html`, `index.wasm` and `index.pck` exist.
+5. **Upload** `build/web/` as the Pages artifact.
+
+The **deploy** job publishes that artifact with `actions/deploy-pages`.
+
+### Why these export settings
+
+- **Compatibility renderer** (`project.godot`): Godot 4's web export only
+  supports the Compatibility (WebGL 2) renderer. Forward+ and Mobile don't run
+  in browsers. The desktop build uses it too, so both look the same.
+- **Thread support off** (`variant/thread_support=false`): multi-threaded web
+  builds need the `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`
+  HTTP headers, and GitHub Pages can't send custom headers. Single-threaded
+  builds (Godot 4.3+) work without them. If you ever add threads, you'd need a
+  host that sets those headers (Netlify, Cloudflare Pages, itch.io) or a
+  service-worker workaround.
+- **Canvas resize policy = adaptive**: the game fills the browser window.
+
+### Upgrading Godot
+
+Change `GODOT_VERSION` in the workflow, then open the project in that editor
+version locally and commit any changes it makes to `project.godot` or
+`export_presets.cfg`. The cache key includes the version, so the new version is
+downloaded automatically.
+
+---
+
+## Building and testing the web version locally
+
+1. In the Godot editor, go to **Editor → Manage Export Templates → Download and
+   Install** (once per Godot version).
+2. **Project → Export… → Web → Export Project** and save as
+   `build/web/index.html`. (`build/` is git-ignored.)
+3. Serve it over HTTP. Opening the file directly with `file://` won't work:
+
+   ```bash
+   python3 -m http.server 8000 --directory build/web
+   ```
+
+   Then open <http://localhost:8000>.
+
+Alternatively, with a Web export preset present, the editor's **Remote Debug /
+"Run in Browser"** button (top right) builds and opens it for you.
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Deploy job: `Failed to create deployment (status: 404)` / "Pages not enabled" | Do setup step 3 (Source = GitHub Actions). On a private repo you need a paid plan, or make the repo public. |
+| Deploy job: "Branch is not allowed to deploy to github-pages" | Only `main` can deploy by default. Run the workflow from `main`, or add the branch under **Settings → Environments → github-pages**. |
+| Export step: "No export template found" | `GODOT_VERSION` doesn't match a real release, or the template download failed. Check the "Download Godot" step log. |
+| Export step: preset "Web" not found | `export_presets.cfg` must be committed (it is not git-ignored in this repo). |
+| Page shows "The following features required to run Godot projects on the Web are missing: Cross Origin Isolation / SharedArrayBuffer" | Thread support got switched back on in the export preset. Turn **Thread Support** off in the Web preset and commit `export_presets.cfg`. |
+| Page shows WebGL 2 errors | The browser or GPU has no WebGL 2. Try a current Chrome, Firefox or Edge, or Safari 15+. |
+| Old version still showing after a deploy | Hard-refresh (Ctrl/Cmd+Shift+R). Pages caches for up to ~10 minutes. |

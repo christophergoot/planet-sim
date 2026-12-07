@@ -11,6 +11,7 @@ const ControlPanel = preload("res://scripts/control_panel.gd")
 const KM_PER_UNIT := 1000.0        ## 1 display unit = 1,000 km
 const REGEN_DELAY := 0.2           ## Wait for slider dragging to pause before rebuilding
 const TIDE_INTERVAL := 1.0 / 30.0
+const TIDE_INTERVAL_WEB := 1.0 / 15.0  ## GDScript is slower in WebAssembly
 const READOUT_INTERVAL := 0.25
 const CAMERA_TILT_DEG := 12.0      ## Camera sits just above the equator plane
 const MIN_ZOOM := 1.4
@@ -33,10 +34,13 @@ var _tide_timer := 0.0
 var _readout_timer := 0.0
 var _zoom := 3.2                   ## Camera distance in planet radii
 var _land_fraction := 0.0
+var _tide_interval := TIDE_INTERVAL
 
 
 func _ready() -> void:
 	cfg = PlanetConfig.new()
+	if OS.has_feature("web"):
+		_tide_interval = TIDE_INTERVAL_WEB
 	_build_environment()
 
 	_planet_pivot = Node3D.new()
@@ -87,7 +91,7 @@ func _process(delta: float) -> void:
 
 	_tide_timer -= delta
 	if _tide_timer <= 0.0:
-		_tide_timer = TIDE_INTERVAL
+		_tide_timer = _tide_interval
 		_update_tides()
 
 	_readout_timer -= delta
