@@ -17,6 +17,10 @@ const TimeFormat = preload("res://scripts/time_format.gd")
 const Climate = preload("res://scripts/climate.gd")
 const SunBody = preload("res://scripts/sun_body.gd")
 const AtmosphereShell = preload("res://scripts/atmosphere_shell.gd")
+const Biosphere = preload("res://scripts/life/biosphere.gd")
+const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
+const LifePanel = preload("res://scripts/life/life_panel.gd")
+const BIOSPHERE_CONFIG := "res://config/biosphere.tres"
 
 enum Phase { SETUP, RUNNING }
 
@@ -64,6 +68,14 @@ var _insolation: Dictionary       ## Climate.insolation_table() for this planet
 var _climate: Dictionary          ## Climate.solve() result
 var _regime := ""
 var _initial_climate: Dictionary  ## The climate when the planet was locked in
+
+var _bio_cfg: Resource            ## BiosphereConfig (config/biosphere.tres)
+var _biosphere: Biosphere         ## Life; exists while RUNNING
+var _overlay: BiosphereOverlay
+var _life_panel: LifePanel
+var _terrain_elev := PackedFloat32Array()  ## Elevation (km) of every terrain vertex
+var _life_throttled := false      ## Evolution held the clock back this frame
+var _effective_speed := 0.0       ## Smoothed sim seconds per real second
 
 var _follow := true               ## Camera co-rotates with the planet (geosynchronous)
 var _view_basis := Basis()        ## Camera orientation, in the planet's frame when following
@@ -130,6 +142,12 @@ func _ready() -> void:
 	_panel.view_reset.connect(func() -> void: _view_basis = _default_view())
 	_panel.follow_toggled.connect(_set_follow)
 
+	_bio_cfg = load(BIOSPHERE_CONFIG)
+	_life_panel = LifePanel.new()
+	_life_panel.visible = false
+	add_child(_life_panel)
+	_life_panel.overlay_mode_changed.connect(func(_m: int) -> void: _update_life_view())
+
 	get_viewport().size_changed.connect(_update_camera)
 	_regenerate_planet()
 
@@ -144,8 +162,20 @@ func _process(delta: float) -> void:
 		dt_sim = delta * PREVIEW_SPEED
 	elif not _paused:
 		dt_sim = delta * _time_scale
+		if _biosphere != null:
+			# Evolution runs in fixed ticks within a frame budget; when it can't
+			# keep up, the planet clock waits for it.
+			var wanted := dt_sim / PlanetConfig.YEAR_S
+			var accepted := _biosphere.advance(wanted)
+			_life_throttled = accepted < wanted * 0.999
+			dt_sim = accepted * PlanetConfig.YEAR_S
+		if delta > 0.0:
+			_effective_speed = lerpf(_effective_speed, dt_sim / delta, 0.1)
 		_sim_time += dt_sim
 		_evolve(dt_sim)
+		if _biosphere != null:
+			for e in _biosphere.take_events():
+				_log_event(e)
 
 	if dt_sim > 0.0:
 		_animate(dt_sim, MAX_VISUAL_RATE * delta)
@@ -167,9 +197,12 @@ func _process(delta: float) -> void:
 			var note := ""
 			if _paused:
 				note = "Paused"
+			elif _life_throttled:
+				note = "Evolution can't keep up at this speed, so the clock runs at about %s." % TimeFormat.speed(_effective_speed)
 			elif _motion_slowed:
 				note = "Spin and orbits are too fast to show at this speed, so they're drawn slowed down. The physics runs at full speed."
 			_panel.set_clock(TimeFormat.clock(_sim_time), note)
+			_update_life_view()
 
 
 ## Turns the planet, moves the moons and the planet along its year, capping
@@ -232,6 +265,7 @@ func _lock_in() -> void:
 			_regime.to_lower()])
 	_initial_climate = _climate
 	_evolve(0.0)
+	_start_life()
 
 
 func _new_planet() -> void:
@@ -239,6 +273,7 @@ func _new_planet() -> void:
 	cfg.randomize_earthlike()
 	_phase = Phase.SETUP
 	_events.clear()
+	_stop_life()
 	for m in _moons:
 		m.queue_free()
 	_moons.clear()
@@ -324,6 +359,7 @@ func _regenerate_planet() -> void:
 	var result := PlanetGenerator.build_planet(cfg, r, KM_PER_UNIT)
 	_planet_mesh.mesh = result["mesh"]
 	_land_fraction = result["land_fraction"]
+	_terrain_elev = result["elev"]
 	_ocean.set_base_radius(r)
 	_ocean.visible = cfg.water_percent > 0.0
 	# Just above the highest possible peak (terrain is drawn exaggerated).
@@ -403,6 +439,56 @@ func _update_sky() -> void:
 	_ocean.shader_material.set_shader_parameter("band_temp", temps)
 
 
+func _start_life() -> void:
+	_biosphere = Biosphere.new(cfg, _bio_cfg, _terrain_elev)
+	if _overlay == null:
+		_overlay = BiosphereOverlay.new(_biosphere.grid)
+	for mat in [_planet_mat, _ocean.shader_material]:
+		mat.set_shader_parameter("life_tex", _overlay.texture)
+	_life_panel.visible = true
+	_log_event("Life can start %s after lock-in, once vents in liquid water allow it." % TimeFormat.duration(
+			_bio_cfg.origin_delay_years * PlanetConfig.YEAR_S))
+	_update_life_view()
+
+
+func _stop_life() -> void:
+	_biosphere = null
+	_life_throttled = false
+	_life_panel.visible = false
+	for mat in [_planet_mat, _ocean.shader_material]:
+		mat.set_shader_parameter("life_mix", 0.0)
+
+
+## Repaints the life overlay and the life panel.
+func _update_life_view() -> void:
+	if _biosphere == null:
+		return
+	var mode := _life_panel.overlay_mode()
+	var mix := 0.0 if mode == BiosphereOverlay.Mode.OFF else 1.0
+	if mix > 0.0:
+		_overlay.update(_biosphere, mode)
+	for mat in [_planet_mat, _ocean.shader_material]:
+		mat.set_shader_parameter("life_mix", mix)
+	var b := _biosphere
+	var status: String
+	if b.has_life():
+		status = "%d living species. Evolution clock: %s." % [b.living_species(),
+				TimeFormat.clock(b.year * PlanetConfig.YEAR_S)]
+	elif b.origins > 0:
+		status = "All life is extinct."
+	elif b.year < _bio_cfg.origin_delay_years:
+		status = "Lifeless. Life can start in %s." % TimeFormat.duration(
+				(_bio_cfg.origin_delay_years - b.year) * PlanetConfig.YEAR_S)
+	else:
+		status = "Lifeless, waiting for life to start at a vent in liquid water."
+	var note := ""
+	if _life_throttled:
+		note = "Evolution sets the pace: the clock is held back to about %s." % TimeFormat.speed(_effective_speed)
+	var stats := "Species ever: %d (%d extinct)\nTotal biomass: %.2f\nOrigins of life: %d" % [
+			b.reg.count, b.reg.count - b.living_species(), b.total_biomass, b.origins]
+	_life_panel.set_status(status, note, stats)
+
+
 func _update_camera() -> void:
 	if _camera == null or not _camera.is_inside_tree():
 		return
@@ -411,11 +497,16 @@ func _update_camera() -> void:
 	if _follow:
 		b = Basis(Vector3.UP, _spin_angle) * b
 	_camera.transform = Transform3D(b, b.z * dist)
-	# Shift the view so the planet is centred in the area right of the panel.
+	# Shift the view so the planet is centred between the panels.
 	var view_size := get_viewport().get_visible_rect().size
 	if view_size.x > 0.0 and view_size.y > 0.0:
 		var half_w_world := dist * tan(deg_to_rad(_camera.fov) * 0.5) * view_size.x / view_size.y
-		_camera.h_offset = -(ControlPanel.PANEL_WIDTH * 0.5) / (view_size.x * 0.5) * half_w_world
+		var right := LifePanel.PANEL_WIDTH if (_life_panel != null and _life_panel.visible) else 0.0
+		_camera.h_offset = -((ControlPanel.PANEL_WIDTH - right) * 0.5) / (view_size.x * 0.5) * half_w_world
+	# The ocean shell doesn't turn with the planet: tell its shader the spin,
+	# so life drawn on the sea stays on its tiles.
+	if _ocean != null:
+		_ocean.shader_material.set_shader_parameter("life_frame", Basis(Vector3.UP, -_spin_angle))
 
 
 func _build_environment() -> void:

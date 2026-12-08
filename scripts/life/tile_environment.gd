@@ -16,6 +16,7 @@ const PlanetConfig = preload("res://scripts/planet_config.gd")
 
 const LAPSE_K_PER_KM := 6.5
 const SEA_FREEZE_K := 271.2
+const SEEP_VENT := 0.04
 
 var count := 0
 
@@ -163,15 +164,17 @@ static func procedural_vents(grid, elev: PackedFloat32Array, seed_value: int) ->
 	out.resize(grid.count)
 	for t in grid.count:
 		var d: Vector3 = grid.dirs[t]
-		var ridge := clampf(1.0 - absf(noise.get_noise_3dv(d)) * 5.0, 0.0, 1.0)
-		ridge *= ridge
+		var ridge := clampf(1.0 - absf(noise.get_noise_3dv(d)) * 3.5, 0.0, 1.0)
+		ridge = pow(ridge, 1.5)
 		var hot := 0.0
 		for h in hotspots:
 			hot = maxf(hot, exp(-(1.0 - d.dot(h)) / 0.002))
 		var v := maxf(ridge, hot)
 		if elev[t] >= 0.0:
 			v *= 0.2
-		elif elev[t] > -1.0:
-			v *= 0.6
+		else:
+			if elev[t] > -1.0:
+				v *= 0.6
+			v = maxf(v, SEEP_VENT)  # Weak seepage everywhere on the sea floor
 		out[t] = v
 	return out

@@ -77,8 +77,6 @@ extends Resource
 ## Body size: competitive weight = 1 + size_advantage x size; growth rate x (1 - size_growth_cost x size).
 @export var size_advantage: float = 1.0
 @export var size_growth_cost: float = 0.6
-## Capacity multiplier for each unit of the unused HETERO gene (no prey yet).
-@export var hetero_cost: float = 0.5
 
 # --- Dispersal -----------------------------------------------------------------
 @export_group("Dispersal")

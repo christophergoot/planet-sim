@@ -1,0 +1,486 @@
+extends RefCounted
+## The global life simulation: species populations on every tile, evolving at
+## geological timescales. Pure data and logic (no nodes), so it can run
+## headless and later move to a GDExtension without changing its layout.
+##
+## Data layout (all flat; slot i = tile * slots_per_tile + k):
+##   slot_species[i]  species id, -1 = empty
+##   slot_biomass[i]  biomass (1 = a fully productive tile)
+##   slot_genome[i * Genome.SIZE ...]  the population's own genome
+## Each population carries its own genome. Migrants blend their genes into
+## the population they join (gene flow), so connected populations stay alike
+## while isolated ones drift and adapt apart - that is what makes species split.
+##
+## One tick (years_per_tick years):
+##   1. every few ticks: recompute the climate for this moment and the tile environment
+##   2. per tile: fitness -> carrying capacity, then Lotka-Volterra competition
+##      (Beverton-Holt step), extinction of tiny populations, emigrants queued
+##   3. migrations applied (serial; barriers filter them by habitat and salinity)
+##   4. census: species totals, extinctions, history, milestone events
+## Step 2 only reads other tiles' data, so it can run tiles in parallel.
+
+const Genome = preload("res://scripts/life/genome.gd")
+const TileGrid = preload("res://scripts/life/tile_grid.gd")
+const TileEnvironment = preload("res://scripts/life/tile_environment.gd")
+const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
+const Climate = preload("res://scripts/climate.gd")
+const PlanetConfig = preload("res://scripts/planet_config.gd")
+
+const G := Genome.SIZE
+const SALT_WIDTH := 0.25
+const HISTORY_MAX := 1200
+
+var bio                       ## BiosphereConfig
+var grid: TileGrid
+var env: TileEnvironment
+var reg: SpeciesRegistry
+var rng := RandomNumberGenerator.new()
+
+var slots := 8
+var slot_species := PackedInt32Array()
+var slot_biomass := PackedFloat32Array()
+var slot_genome := PackedFloat32Array()
+
+var year := 0.0               ## Years since lock-in, as far as evolution has got
+var tick := 0
+var total_biomass := 0.0
+var origins := 0              ## Times life has started
+
+# History (for graphs), sampled every history_interval_ticks; halved when full.
+var hist_year := PackedFloat64Array()
+var hist_species := PackedInt32Array()
+var hist_biomass := PackedFloat32Array()
+var _hist_stride := 1
+
+var _cfg                      ## Private copy of the PlanetConfig: the climate at evolution time
+var _initial_age := 0.0
+var _insol: Dictionary
+var _prev_t := -1.0
+var _pending := 0.0           ## Years received but not yet simulated
+var _events := PackedStringArray()
+var _milestones := {}
+
+# Per-tile scratch (size = slots).
+var _cap := PackedFloat32Array()
+var _rate := PackedFloat32Array()
+var _weight := PackedFloat32Array()
+var _niche := PackedFloat32Array()   ## 4 per slot
+var _next := PackedFloat32Array()
+# Migration queue.
+var _mig_count := 0
+var _mig_species := PackedInt32Array()
+var _mig_tile := PackedInt32Array()
+var _mig_amount := PackedFloat32Array()
+var _mig_genome := PackedFloat32Array()
+
+
+## planet_cfg: the locked-in PlanetConfig. bio_cfg: BiosphereConfig.
+## terrain_elev: Planet elevation (km) per terrain vertex.
+func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
+	bio = bio_cfg
+	_cfg = planet_cfg.clone()
+	_initial_age = _cfg.star_age_fraction
+	rng.seed = hash([bio.rng_seed, planet_cfg.terrain_seed])
+	grid = TileGrid.new()
+	env = TileEnvironment.new(grid.count)
+	reg = SpeciesRegistry.new()
+	slots = maxi(bio.slots_per_tile, 1)
+	var n := grid.count * slots
+	slot_species.resize(n)
+	slot_species.fill(-1)
+	slot_biomass.resize(n)
+	slot_genome.resize(n * G)
+	_cap.resize(slots)
+	_rate.resize(slots)
+	_weight.resize(slots)
+	_niche.resize(slots * 4)
+	_next.resize(slots)
+	_mig_species.resize(n)
+	_mig_tile.resize(n)
+	_mig_amount.resize(n)
+	_mig_genome.resize(n * G)
+	set_terrain(terrain_elev)
+	_insol = Climate.insolation_table(_cfg)
+	_refresh_environment()
+	_record_history()
+
+
+## New terrain (elevation per terrain vertex, km): rebuilds tile habitats.
+func set_terrain(terrain_elev: PackedFloat32Array) -> void:
+	var elev := terrain_elev.slice(0, grid.count)
+	env.set_terrain(grid, elev, TileEnvironment.procedural_vents(grid, elev, _cfg.terrain_seed))
+
+
+## Feeds `years` of planet time. Runs whole ticks within the frame budget and
+## returns how many years were accepted: when evolution can't keep up, the
+## caller should advance the planet clock by this amount only, so the planet
+## and its life stay in step.
+func advance(years: float) -> float:
+	var ypt: float = bio.years_per_tick
+	_pending += years
+	var start := Time.get_ticks_usec()
+	var budget_us: float = bio.frame_budget_ms * 1000.0
+	var ran := 0
+	while _pending >= ypt and ran < bio.max_ticks_per_frame \
+			and float(Time.get_ticks_usec() - start) < budget_us:
+		_tick()
+		_pending -= ypt
+		ran += 1
+	# Keep at most one tick of backlog; the rest is refused.
+	var refused := maxf(_pending - ypt, 0.0)
+	_pending -= refused
+	return years - refused
+
+
+## Events since the last call (plain sentences), oldest first.
+func take_events() -> PackedStringArray:
+	var e := _events
+	_events = PackedStringArray()
+	return e
+
+
+func living_species() -> int:
+	return reg.living.size()
+
+
+func has_life() -> bool:
+	return reg.living.size() > 0
+
+
+# --- Tick ---------------------------------------------------------------------------
+
+func _tick() -> void:
+	tick += 1
+	year += bio.years_per_tick
+	if tick % maxi(bio.environment_interval_ticks, 1) == 0:
+		_refresh_environment()
+	if reg.living.is_empty():
+		_try_origin()
+		if reg.living.is_empty():
+			if tick % maxi(bio.history_interval_ticks, 1) == 0:
+				_record_history()
+			return
+	_grow()
+	_apply_migrations()
+	_census()
+
+
+## Climate at the current evolution time (the star brightens with age).
+func _refresh_environment() -> void:
+	var age: float = _initial_age + year * PlanetConfig.YEAR_S / _cfg.star_lifetime_s()
+	_cfg.star_age_fraction = minf(age, 1.0)
+	var climate := Climate.solve(_cfg, _insol, _prev_t)
+	_prev_t = climate["t_global"]
+	env.set_climate(grid, _cfg, climate, _insol, bio)
+
+
+func _try_origin() -> void:
+	if year < bio.origin_delay_years or (origins > 0 and not bio.allow_reorigin):
+		return
+	if rng.randf() >= bio.origin_chance_per_myr * bio.years_per_tick / 1.0e6:
+		return
+	var hot := PackedInt32Array()
+	var shallow := PackedInt32Array()
+	var boil := minf(env.boiling_k, 380.0)
+	for t in grid.count:
+		if env.is_ocean[t] == 0 or env.ice[t] >= 1.0:
+			continue
+		var tk := env.temp_k[t]
+		if tk < 273.0 or tk >= boil:
+			continue
+		if env.vent[t] >= bio.origin_min_vent:
+			hot.append(t)
+		elif env.depth_km[t] < 0.5 and env.vent[t] > 0.05:
+			shallow.append(t)
+	var pool := hot if not hot.is_empty() else shallow
+	if pool.is_empty():
+		return
+	var t := pool[rng.randi() % pool.size()]
+	var i := t * slots
+	Genome.founder(slot_genome, i * G, rng, env.temp_k[t], env.habitat[t])
+	var id := reg.add(-1, year, slot_genome, i * G, rng)
+	slot_species[i] = id
+	slot_biomass[i] = 0.05
+	origins += 1
+	var where := "a hydrothermal vent" if env.vent[t] >= bio.origin_min_vent else "a shallow sea"
+	var lat := grid.lat_deg[t]
+	_events.append("Life began%s: the first chemosynthetic microbes appeared at %s (%.0f°%s, %.0f °C)." % [
+			" again" if origins > 1 else "", where, absf(lat), "N" if lat >= 0.0 else "S",
+			env.temp_k[t] - 273.15])
+
+
+## Step 2: growth, competition and emigration for every tile.
+func _grow() -> void:
+	var K := slots
+	var sp := slot_species
+	var bm := slot_biomass
+	var gn := slot_genome
+	var e_temp := env.temp_k
+	var e_moist := env.moisture
+	var e_salt := env.salinity
+	var e_hab := env.habitat
+	var e_vent := env.vent
+	var e_light := env.light
+	var e_nut := env.nutrients
+	var e_uv := env.uv
+	var cap := _cap
+	var rate := _rate
+	var wgt := _weight
+	var nic := _niche
+	var nxt := _next
+	var nb_start := grid.nbr_start
+	var nb := grid.nbr
+
+	var tol_c: float = bio.tolerance_cost
+	var uv_c: float = bio.uv_tolerance_cost
+	var rep_c: float = bio.reproduction_cost
+	var dis_c: float = bio.dispersal_cost
+	var size_adv: float = bio.size_advantage
+	var size_gc: float = bio.size_growth_cost
+	var gr: float = bio.growth_rate
+	var cy: float = bio.chemo_yield
+	var py: float = bio.photo_yield
+	var p_thr: float = bio.photo_threshold
+	var p_span: float = maxf(bio.photo_full - p_thr, 1.0e-3)
+	var a_bonus: float = bio.aerobic_bonus
+	var o2a := clampf(env.o2_percent / maxf(bio.aerobic_o2_full, 1.0e-6), 0.0, 1.0)
+	var capscale: float = bio.capacity_scale
+	var inv_w2 := 1.0 / maxf(bio.niche_width * bio.niche_width, 1.0e-9)
+	var ext: float = bio.extinction_biomass
+	var min_mig: float = ext * bio.min_migrant_factor
+	var disp_rate: float = bio.dispersal_rate
+	var boil := env.boiling_k
+	_mig_count = 0
+
+	for t in grid.count:
+		var base := t * K
+		var occupied := 0
+		var T := e_temp[t]
+		var M := e_moist[t]
+		var S := e_salt[t]
+		var H := e_hab[t]
+		var V := e_vent[t]
+		var LN := e_light[t] * e_nut[t]
+		var U := e_uv[t]
+		var liquid := T > 250.0 and T < boil
+		# Pass A: fitness -> capacity, growth rate, competitive weight, niche position.
+		for s in K:
+			var i := base + s
+			if sp[i] < 0:
+				continue
+			occupied += 1
+			var o := i * G
+			var g_ttol := gn[o + Genome.TEMP_TOL]
+			var g_mtol := gn[o + Genome.MOIST_TOL]
+			var g_htol := gn[o + Genome.HABITAT_TOL]
+			var dT := (T - (Genome.TEMP_MIN_K + Genome.TEMP_RANGE_K * gn[o + Genome.TEMP_OPT])) / (2.0 + 28.0 * g_ttol)
+			var dM := (M - gn[o + Genome.MOIST_OPT]) / (0.05 + 0.6 * g_mtol)
+			var dS := (S - gn[o + Genome.SALT_OPT]) / SALT_WIDTH
+			var dH := (H - gn[o + Genome.HABITAT_OPT]) / (0.03 + 0.35 * g_htol)
+			var g_uv := gn[o + Genome.UV_TOL]
+			var uv_dmg := maxf(U - 1.5 * g_uv, 0.0)
+			var f := exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg)
+			f /= (1.0 + tol_c * g_ttol) * (1.0 + tol_c * g_mtol) * (1.0 + tol_c * g_htol)
+			# Energy: the metabolism shares split the budget.
+			var gc := gn[o + Genome.CHEMO]
+			var gp := gn[o + Genome.PHOTO]
+			var gh := gn[o + Genome.HETERO]
+			var gsum := maxf(gc + gp + gh, 1.0e-6)
+			var p_eff := clampf((gp - p_thr) / p_span, 0.0, 1.0)
+			var energy := (gc * V * cy + gp * LN * py * p_eff) / gsum
+			var ga := gn[o + Genome.AEROBIC]
+			energy *= (1.0 + a_bonus * ga * o2a) * (1.0 - ga * (1.0 - o2a))
+			var g_rep := gn[o + Genome.REPRO]
+			var g_dis := gn[o + Genome.DISPERSAL]
+			var g_size := gn[o + Genome.BODY_SIZE]
+			energy *= (1.0 - uv_c * g_uv) * (1.0 - rep_c * g_rep) * (1.0 - dis_c * g_dis)
+			cap[s] = capscale * energy * f if liquid else 0.0
+			rate[s] = gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size)
+			wgt[s] = 1.0 + size_adv * g_size
+			var q := s * 4
+			nic[q] = gn[o + Genome.TEMP_OPT]
+			nic[q + 1] = gn[o + Genome.HABITAT_OPT]
+			nic[q + 2] = gp / gsum
+			nic[q + 3] = 0.5 * (gn[o + Genome.MOIST_OPT] + gn[o + Genome.SALT_OPT])
+		if occupied == 0:
+			continue
+		# Pass B: Lotka-Volterra competition with niche overlap, as a stable
+		# Beverton-Holt step: B' = B (1 + r) / (1 + r * sum_j a_ij B_j / K_i).
+		for s in K:
+			var i := base + s
+			if sp[i] < 0:
+				continue
+			var B := bm[i]
+			var r := rate[s]
+			var kc := cap[s]
+			if kc <= 1.0e-6:
+				nxt[s] = B * 0.5 * (1.0 - r)
+				continue
+			var load := B
+			if occupied > 1:
+				var q := s * 4
+				for u in K:
+					var j := base + u
+					if u == s or sp[j] < 0:
+						continue
+					var w := u * 4
+					var d0 := nic[q] - nic[w]
+					var d1 := nic[q + 1] - nic[w + 1]
+					var d2 := nic[q + 2] - nic[w + 2]
+					var d3 := nic[q + 3] - nic[w + 3]
+					var alpha := 1.0 / (1.0 + (d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3) * inv_w2)
+					load += alpha * wgt[u] / wgt[s] * bm[j]
+			nxt[s] = B * (1.0 + r) / (1.0 + r * load / kc)
+		# Write back, remove the dying, queue emigrants to one random neighbour.
+		var deg := nb_start[t + 1] - nb_start[t]
+		for s in K:
+			var i := base + s
+			if sp[i] < 0:
+				continue
+			var B := nxt[s]
+			if B < ext:
+				sp[i] = -1
+				bm[i] = 0.0
+				continue
+			var out := B * disp_rate * (0.1 + 0.9 * gn[i * G + Genome.DISPERSAL])
+			if out >= min_mig:
+				var m := _mig_count
+				_mig_count += 1
+				_mig_species[m] = sp[i]
+				_mig_tile[m] = nb[nb_start[t] + rng.randi() % deg]
+				_mig_amount[m] = out
+				var o := i * G
+				var mo := m * G
+				for k in G:
+					_mig_genome[mo + k] = gn[o + k]
+				B -= out
+			bm[i] = B
+
+
+## Step 3: settle the migrants. Unsuitable habitat or salinity at the
+## destination kills most of them (barriers); the rest join their species'
+## population there (blending genes), take a free slot, or displace a weaker one.
+func _apply_migrations() -> void:
+	var K := slots
+	var sp := slot_species
+	var bm := slot_biomass
+	var gn := slot_genome
+	var mg := _mig_genome
+	var min_mig: float = bio.extinction_biomass * bio.min_migrant_factor
+	for m in _mig_count:
+		var dest := _mig_tile[m]
+		var mo := m * G
+		var dH := (env.habitat[dest] - mg[mo + Genome.HABITAT_OPT]) / (0.03 + 0.35 * mg[mo + Genome.HABITAT_TOL])
+		var dS := (env.salinity[dest] - mg[mo + Genome.SALT_OPT]) / SALT_WIDTH
+		var amt := _mig_amount[m] * exp(-0.5 * (dH * dH + dS * dS))
+		if amt < min_mig:
+			continue
+		var id := _mig_species[m]
+		var base := dest * K
+		var found := -1
+		var free := -1
+		var weakest := -1
+		var wmin := INF
+		for s in K:
+			var j := base + s
+			var sj := sp[j]
+			if sj == id:
+				found = j
+				break
+			if sj < 0:
+				if free < 0:
+					free = j
+			elif bm[j] < wmin:
+				wmin = bm[j]
+				weakest = j
+		if found >= 0:
+			Genome.blend(gn, found * G, bm[found], mg, mo, amt)
+			bm[found] += amt
+			continue
+		var target := free
+		if target < 0 and wmin < amt:
+			target = weakest
+		if target < 0:
+			continue
+		Genome.copy(mg, mo, gn, target * G)
+		sp[target] = id
+		bm[target] = amt
+
+
+## Step 4: species totals, extinctions, history and milestones.
+func _census() -> void:
+	var living := reg.living
+	for id in living:
+		reg.biomass[id] = 0.0
+		reg.tiles[id] = 0
+	var total := 0.0
+	var sp := slot_species
+	var bm := slot_biomass
+	for i in sp.size():
+		var id := sp[i]
+		if id < 0:
+			continue
+		reg.biomass[id] += bm[i]
+		reg.tiles[id] += 1
+		total += bm[i]
+	total_biomass = total
+	for k in range(living.size() - 1, -1, -1):
+		var id := living[k]
+		if reg.tiles[id] == 0:
+			reg.mark_extinct(id, year)
+		elif reg.biomass[id] > reg.peak_biomass[id]:
+			reg.peak_biomass[id] = reg.biomass[id]
+	if reg.living.is_empty():
+		_events.append("Life died out: every species is extinct.")
+	if tick % maxi(bio.history_interval_ticks, 1) == 0:
+		_record_history()
+
+
+func _record_history() -> void:
+	hist_year.append(year)
+	hist_species.append(reg.living.size())
+	hist_biomass.append(total_biomass)
+	if hist_year.size() >= HISTORY_MAX:
+		# Keep every other point: the graphs cover all of time at half the detail.
+		var y := PackedFloat64Array()
+		var s := PackedInt32Array()
+		var b := PackedFloat32Array()
+		for i in range(0, hist_year.size(), 2):
+			y.append(hist_year[i])
+			s.append(hist_species[i])
+			b.append(hist_biomass[i])
+		hist_year = y
+		hist_species = s
+		hist_biomass = b
+
+
+# --- Queries for the overlay and UI ---------------------------------------------
+
+## Total biomass on each tile.
+func tile_biomass() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(grid.count)
+	for t in grid.count:
+		var s := 0.0
+		for k in slots:
+			var i := t * slots + k
+			if slot_species[i] >= 0:
+				s += slot_biomass[i]
+		out[t] = s
+	return out
+
+
+## Species with the most biomass on each tile (-1 if none).
+func tile_dominant() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(grid.count)
+	for t in grid.count:
+		var best := -1
+		var bmax := 0.0
+		for k in slots:
+			var i := t * slots + k
+			if slot_species[i] >= 0 and slot_biomass[i] > bmax:
+				bmax = slot_biomass[i]
+				best = slot_species[i]
+		out[t] = best
+	return out

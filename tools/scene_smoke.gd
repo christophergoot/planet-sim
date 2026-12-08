@@ -1,0 +1,31 @@
+extends SceneTree
+## Smoke test of the real scene: lock in a planet, run at top speed for a few
+## hundred frames with life starting at once, print events and the life status.
+##   godot --headless -s tools/scene_smoke.gd
+
+var _main: Node
+var _frames := 0
+
+
+func _init() -> void:
+	_main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(_main)
+
+
+func _process(_delta: float) -> bool:
+	_frames += 1
+	if _frames == 3:
+		_main._bio_cfg = _main._bio_cfg.duplicate()
+		_main._bio_cfg.origin_delay_years = 0.0
+		_main._bio_cfg.origin_chance_per_myr = 1.0e6
+		_main._lock_in()
+		_main._set_speed(1.0e6 * 365.25 * 86400.0)
+		_main._life_panel._mode.select(2)
+	if _frames == 400:
+		for e in _main._events:
+			print(e)
+		print("status: ", _main._life_panel._status.text)
+		print("stats: ", _main._life_panel._stats.text.replace("\n", " | "))
+		print("clock note: ", _main._panel._note_label.text)
+		return true
+	return false

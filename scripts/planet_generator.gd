@@ -320,11 +320,34 @@ float frozen(float t) {
 
 ## Terrain: vertex colours, turned to snow where the climate is below freezing.
 ## UV.x = latitude (degrees), UV.y = elevation (km); air cools 6.5 K per km.
+## Life overlay: an equirectangular texture (latitude/longitude in the
+## planet's own frame) blended over the surface by life_mix (0 = off).
+## life_frame turns the mesh's model space into the planet frame (identity
+## for the planet itself; the ocean shell doesn't rotate, so it gets the spin).
+const LIFE_GLSL := """
+uniform sampler2D life_tex : source_color, filter_linear, repeat_enable;
+uniform float life_mix = 0.0;
+uniform mat3 life_frame = mat3(1.0);
+varying vec3 life_dir;
+
+vec4 life_at(vec3 d) {
+	vec3 n = normalize(life_frame * d);
+	float lat = asin(clamp(n.y, -1.0, 1.0));
+	float lon = atan(n.z, n.x);
+	return texture(life_tex, vec2(lon / 6.2831853 + 0.5, 0.5 - lat / 3.1415927));
+}
+"""
+
 const PLANET_SHADER := """
 shader_type spatial;
 uniform float lapse_k_per_km = 6.5;
 uniform vec3 snow_color : source_color = vec3(0.93, 0.95, 0.98);
 %s
+%s
+void vertex() {
+	life_dir = VERTEX;
+}
+
 void fragment() {
 	vec3 c = COLOR.rgb;
 	c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
@@ -332,13 +355,17 @@ void fragment() {
 	float snow = frozen(t);
 	ALBEDO = mix(c, snow_color, snow);
 	ROUGHNESS = mix(0.95, 0.7, snow);
+	if (life_mix > 0.0) {
+		vec4 life = life_at(life_dir);
+		ALBEDO = mix(ALBEDO, life.rgb, life.a * life_mix);
+	}
 }
 """
 
 
 static func planet_material() -> ShaderMaterial:
 	var sh := Shader.new()
-	sh.code = PLANET_SHADER % TEMP_AT_GLSL
+	sh.code = PLANET_SHADER % [TEMP_AT_GLSL, LIFE_GLSL]
 	var mat := ShaderMaterial.new()
 	mat.shader = sh
 	return mat

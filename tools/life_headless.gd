@@ -1,56 +1,86 @@
 extends SceneTree
-## Headless check of the life simulation, without the 3D scene.
-##   godot --headless -s tools/life_headless.gd
-## Builds an Earth-like planet and prints statistics of the tile environment.
+## Headless run of the life simulation, without the 3D scene.
+##   godot --headless -s tools/life_headless.gd -- [--ticks N] [--seed S] [--planet S] [--every N]
+## Builds an Earth-like planet (or a random one with --planet), starts life
+## straight away, runs N ticks and prints a line every --every ticks.
+## Prints a checksum at the end: two runs with the same arguments must match.
 
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
-const Climate = preload("res://scripts/climate.gd")
-const TileGrid = preload("res://scripts/life/tile_grid.gd")
-const TileEnvironment = preload("res://scripts/life/tile_environment.gd")
+const Biosphere = preload("res://scripts/life/biosphere.gd")
+const Genome = preload("res://scripts/life/genome.gd")
 
 
 func _init() -> void:
+	var args := _args()
+	var ticks := int(args.get("ticks", "400"))
+	var every := int(args.get("every", "50"))
 	var cfg := PlanetConfig.new()
-	var bio = load("res://config/biosphere.tres")
+	if args.has("planet"):
+		seed(int(args["planet"]))
+		cfg.randomize_earthlike()
+	var bio = load("res://config/biosphere.tres").duplicate()
+	bio.origin_delay_years = 0.0
+	bio.origin_chance_per_myr = 1.0e6
+	bio.frame_budget_ms = 1.0e9
+	bio.max_ticks_per_frame = 1 << 30
+	if args.has("seed"):
+		bio.rng_seed = int(args["seed"])
 	var built := PlanetGenerator.build_planet(cfg, 6.371, 1000.0)
-	var elev: PackedFloat32Array = built["elev"]
 	var t0 := Time.get_ticks_msec()
-	var grid := TileGrid.new()
-	print("grid: %d tiles, %d neighbour links, built in %d ms" % [grid.count, grid.nbr.size(), Time.get_ticks_msec() - t0])
-	# Nearest-tile lookup must return each tile for its own direction.
-	var bad := 0
-	for t in grid.count:
-		if grid.nearest(grid.dirs[t]) != t:
-			bad += 1
-	print("nearest() self-check failures: %d" % bad)
-
-	var env := TileEnvironment.new(grid.count)
-	var vents := TileEnvironment.procedural_vents(grid, elev, cfg.terrain_seed)
+	var b := Biosphere.new(cfg, bio, built["elev"])
+	print("setup %d ms; planet seed %d, ocean %.0f%%" % [Time.get_ticks_msec() - t0,
+			cfg.terrain_seed, b.env.ocean_fraction * 100.0])
 	t0 = Time.get_ticks_msec()
-	env.set_terrain(grid, elev, vents)
-	var insol := Climate.insolation_table(cfg)
-	var climate := Climate.solve(cfg, insol)
-	env.set_climate(grid, cfg, climate, insol, bio)
-	print("environment built in %d ms, ocean %.0f%%" % [Time.get_ticks_msec() - t0, env.ocean_fraction * 100.0])
-	for name in ["temp_k", "light", "moisture", "nutrients", "uv", "vent", "habitat", "ice"]:
-		_stats(name, env.get(name), env.is_ocean)
+	var last := t0
+	for k in ticks:
+		b.advance(bio.years_per_tick)
+		for e in b.take_events():
+			print("  [%.0f Myr] %s" % [b.year / 1.0e6, e])
+		if (k + 1) % every == 0:
+			var now := Time.get_ticks_msec()
+			print(_line(b) + "  (%.1f ms/tick)" % (float(now - last) / every))
+			last = now
+	print("total %.2f s for %d ticks" % [(Time.get_ticks_msec() - t0) / 1000.0, ticks])
+	print("checksum %d" % _checksum(b))
 	quit()
 
 
-func _stats(name: String, a: PackedFloat32Array, ocean: PackedByteArray) -> void:
-	var parts := PackedStringArray()
-	for kind in [1, 0]:
-		var lo := INF
-		var hi := -INF
-		var s := 0.0
-		var n := 0
-		for t in a.size():
-			if ocean[t] == kind:
-				lo = minf(lo, a[t])
-				hi = maxf(hi, a[t])
-				s += a[t]
-				n += 1
-		if n > 0:
-			parts.append("%s min %.3f mean %.3f max %.3f" % ["sea" if kind == 1 else "land", lo, s / n, hi])
-	print("%-10s %s" % [name, " | ".join(parts)])
+func _line(b) -> String:
+	var land := 0.0
+	var sea := 0.0
+	var occupied := 0
+	var tb: PackedFloat32Array = b.tile_biomass()
+	for t in tb.size():
+		if tb[t] > 0.0:
+			occupied += 1
+		if b.env.is_ocean[t] == 1:
+			sea += tb[t]
+		else:
+			land += tb[t]
+	var photo := 0
+	for id in b.reg.living:
+		if Genome.metabolism_shares(b.reg.mean_genome, id * Genome.SIZE).y > 0.5:
+			photo += 1
+	return "%7.1f Myr  species %3d (ever %4d, photo %3d)  biomass %8.2f (land %7.2f)  tiles %4d" % [
+			b.year / 1.0e6, b.living_species(), b.reg.count, photo, b.total_biomass, land, occupied]
+
+
+func _checksum(b) -> int:
+	var h := 0
+	for i in b.slot_species.size():
+		h = (h * 31 + b.slot_species[i] + int(b.slot_biomass[i] * 1.0e6)) % 2147483647
+	return h
+
+
+func _args() -> Dictionary:
+	var out := {}
+	var a := OS.get_cmdline_user_args()
+	var i := 0
+	while i < a.size():
+		if a[i].begins_with("--") and i + 1 < a.size():
+			out[a[i].substr(2)] = a[i + 1]
+			i += 2
+		else:
+			i += 1
+	return out

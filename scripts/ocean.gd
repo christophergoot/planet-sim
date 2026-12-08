@@ -15,12 +15,22 @@ render_mode blend_mix, cull_back;
 uniform vec4 water : source_color = vec4(0.07, 0.30, 0.55, 0.82);
 uniform vec3 ice_color : source_color = vec3(0.86, 0.91, 0.96);
 %s
+%s
+void vertex() {
+	life_dir = VERTEX;
+}
+
 void fragment() {
 	float ice = frozen(temp_at(UV.x));
 	ALBEDO = mix(water.rgb, ice_color, ice);
 	ALPHA = mix(water.a, 1.0, ice);
 	ROUGHNESS = mix(0.15, 0.75, ice);
 	SPECULAR = mix(0.7, 0.3, ice);
+	if (life_mix > 0.0) {
+		vec4 life = life_at(life_dir);
+		ALBEDO = mix(ALBEDO, life.rgb, life.a * life_mix);
+		ALPHA = mix(ALPHA, 1.0, life.a * life_mix);
+	}
 }
 """
 
@@ -41,7 +51,7 @@ func _init() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var sh := Shader.new()
-	sh.code = OCEAN_SHADER % PlanetGenerator.TEMP_AT_GLSL
+	sh.code = OCEAN_SHADER % [PlanetGenerator.TEMP_AT_GLSL, PlanetGenerator.LIFE_GLSL]
 	shader_material = ShaderMaterial.new()
 	shader_material.shader = sh
 	material_override = shader_material
