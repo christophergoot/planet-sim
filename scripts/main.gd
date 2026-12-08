@@ -454,6 +454,7 @@ func _start_life() -> void:
 func _stop_life() -> void:
 	_biosphere = null
 	_life_throttled = false
+	_life_panel.set_tree_visible(false)
 	_life_panel.visible = false
 	for mat in [_planet_mat, _ocean.shader_material]:
 		mat.set_shader_parameter("life_mix", 0.0)

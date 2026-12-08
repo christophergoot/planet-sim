@@ -27,5 +27,15 @@ func _process(_delta: float) -> bool:
 		print("status: ", _main._life_panel._status.text)
 		print("stats: ", _main._life_panel._stats.text.replace("\n", " | "))
 		print("clock note: ", _main._panel._note_label.text)
+		# Family tree: open it and check that hovering finds species.
+		_main._life_panel.set_tree_visible(true)
+		var tree = _main._life_panel._tree
+		tree.size = Vector2(900, 700)
+		var hits := 0
+		for x in range(20, 880, 20):
+			for y in range(10, 680, 10):
+				if tree._pick(Vector2(x, y)) >= 0:
+					hits += 1
+		print("tree rows: %d, hover hits on a 43x67 grid: %d" % [tree._order.size(), hits])
 		return true
 	return false

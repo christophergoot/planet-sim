@@ -7,6 +7,8 @@ const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
 const HistoryGraph = preload("res://scripts/life/history_graph.gd")
 const Genome = preload("res://scripts/life/genome.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
+const FamilyTreeView = preload("res://scripts/life/family_tree_view.gd")
+const TREE_REFRESH_S := 1.0
 const TOP_SPECIES := 8
 const PANEL_WIDTH := 300.0
 const HEADER_COLOR := Color(0.55, 0.78, 1.0)
@@ -23,6 +25,10 @@ var _legend: Label
 var _species_graph: HistoryGraph
 var _biomass_graph: HistoryGraph
 var _top_box: VBoxContainer
+var _tree_popup: PanelContainer
+var _tree: FamilyTreeView
+var _tree_age := 0.0
+var _b                     ## Biosphere shown
 
 
 func _ready() -> void:
@@ -81,6 +87,13 @@ func _ready() -> void:
 	_box.add_child(_legend)
 	_update_legend()
 
+	var tree_btn := Button.new()
+	tree_btn.text = "Family tree…"
+	tree_btn.focus_mode = Control.FOCUS_NONE
+	tree_btn.tooltip_text = "Every species that ever lived, branching over time"
+	tree_btn.pressed.connect(func() -> void: set_tree_visible(not _tree_popup.visible))
+	_box.add_child(tree_btn)
+
 	_header("Biosphere")
 	_stats = Label.new()
 	_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -99,6 +112,64 @@ func _ready() -> void:
 	_top_box = VBoxContainer.new()
 	_top_box.add_theme_constant_override("separation", 4)
 	_box.add_child(_top_box)
+	_build_tree_popup()
+
+
+## The family tree opens over the planet, between the two side panels.
+func _build_tree_popup() -> void:
+	_tree_popup = PanelContainer.new()
+	_tree_popup.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_tree_popup.offset_left = 350.0
+	_tree_popup.offset_right = -PANEL_WIDTH - 10.0
+	_tree_popup.offset_top = 10.0
+	_tree_popup.offset_bottom = -10.0
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.05, 0.08, 0.97)
+	style.set_corner_radius_all(6)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 10
+	style.content_margin_bottom = 10
+	_tree_popup.add_theme_stylebox_override("panel", style)
+	_tree_popup.visible = false
+	add_child(_tree_popup)
+	var col := VBoxContainer.new()
+	_tree_popup.add_child(col)
+	var bar := HBoxContainer.new()
+	col.add_child(bar)
+	var title := Label.new()
+	title.text = "Family tree of life"
+	title.add_theme_font_size_override("font_size", 18)
+	bar.add_child(title)
+	var hint := Label.new()
+	hint.text = "   time →   ·   faded: extinct   ·   wheel: zoom, drag: pan, hover: details"
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.modulate = Color(1, 1, 1, 0.55)
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.add_child(hint)
+	var close := Button.new()
+	close.text = "Close"
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(func() -> void: set_tree_visible(false))
+	bar.add_child(close)
+	_tree = FamilyTreeView.new()
+	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(_tree)
+
+
+func set_tree_visible(on: bool) -> void:
+	_tree_popup.visible = on
+	if on and _b != null:
+		_tree.refresh(_b)
+		_tree_age = 0.0
+
+
+func _process(delta: float) -> void:
+	if _tree_popup != null and _tree_popup.visible and _b != null:
+		_tree_age += delta
+		if _tree_age >= TREE_REFRESH_S:
+			_tree_age = 0.0
+			_tree.refresh(_b)
 
 
 func overlay_mode() -> int:
@@ -115,6 +186,7 @@ func set_status(status: String, note: String, stats: String) -> void:
 
 ## Pulls the graphs and the species list from the biosphere.
 func show_biosphere(b) -> void:
+	_b = b
 	_update_legend()
 	_species_graph.set_data(b.hist_year, Array(b.hist_species))
 	_biomass_graph.set_data(b.hist_year, Array(b.hist_biomass))
