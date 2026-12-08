@@ -487,6 +487,7 @@ func _update_life_view() -> void:
 	var stats := "Species ever: %d (%d extinct)\nTotal biomass: %.2f\nOrigins of life: %d" % [
 			b.reg.count, b.reg.count - b.living_species(), b.total_biomass, b.origins]
 	_life_panel.set_status(status, note, stats)
+	_life_panel.show_biosphere(b)
 
 
 func _update_camera() -> void:

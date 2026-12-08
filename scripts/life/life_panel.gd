@@ -4,6 +4,10 @@ extends CanvasLayer
 signal overlay_mode_changed(mode: int)
 
 const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
+const HistoryGraph = preload("res://scripts/life/history_graph.gd")
+const Genome = preload("res://scripts/life/genome.gd")
+const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
+const TOP_SPECIES := 8
 const PANEL_WIDTH := 300.0
 const HEADER_COLOR := Color(0.55, 0.78, 1.0)
 const VALUE_COLOR := Color(0.85, 0.88, 0.95)
@@ -15,6 +19,10 @@ var _status: Label
 var _note: Label
 var _stats: Label
 var _mode: OptionButton
+var _legend: Label
+var _species_graph: HistoryGraph
+var _biomass_graph: HistoryGraph
+var _top_box: VBoxContainer
 
 
 func _ready() -> void:
@@ -61,14 +69,36 @@ func _ready() -> void:
 		_mode.add_item(BiosphereOverlay.MODE_NAMES[i], i)
 	_mode.select(BiosphereOverlay.Mode.BIOMASS)
 	_mode.focus_mode = Control.FOCUS_NONE
-	_mode.item_selected.connect(func(i: int) -> void: overlay_mode_changed.emit(i))
+	_mode.item_selected.connect(func(i: int) -> void:
+		_update_legend()
+		overlay_mode_changed.emit(i)
+	)
 	_box.add_child(_mode)
+	_legend = Label.new()
+	_legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_legend.add_theme_font_size_override("font_size", 12)
+	_legend.modulate = Color(1, 1, 1, 0.6)
+	_box.add_child(_legend)
+	_update_legend()
 
 	_header("Biosphere")
 	_stats = Label.new()
 	_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_stats.add_theme_font_size_override("font_size", 13)
 	_box.add_child(_stats)
+	_species_graph = HistoryGraph.new()
+	_species_graph.title = "Living species"
+	_species_graph.value_unit = " species"
+	_box.add_child(_species_graph)
+	_biomass_graph = HistoryGraph.new()
+	_biomass_graph.title = "Total biomass"
+	_biomass_graph.value_format = "%.1f"
+	_box.add_child(_biomass_graph)
+
+	_header("Most abundant species")
+	_top_box = VBoxContainer.new()
+	_top_box.add_theme_constant_override("separation", 4)
+	_box.add_child(_top_box)
 
 
 func overlay_mode() -> int:
@@ -81,6 +111,53 @@ func set_status(status: String, note: String, stats: String) -> void:
 	_note.text = note
 	_note.visible = note != ""
 	_stats.text = stats
+
+
+## Pulls the graphs and the species list from the biosphere.
+func show_biosphere(b) -> void:
+	_update_legend()
+	_species_graph.set_data(b.hist_year, Array(b.hist_species))
+	_biomass_graph.set_data(b.hist_year, Array(b.hist_biomass))
+	var ids := Array(b.reg.living)
+	ids.sort_custom(func(a: int, c: int) -> bool: return b.reg.biomass[a] > b.reg.biomass[c])
+	ids = ids.slice(0, TOP_SPECIES)
+	while _top_box.get_child_count() < ids.size():
+		_top_box.add_child(_species_row())
+	for k in _top_box.get_child_count():
+		var row: HBoxContainer = _top_box.get_child(k)
+		row.visible = k < ids.size()
+		if not row.visible:
+			continue
+		var id: int = ids[k]
+		(row.get_child(0) as ColorRect).color = b.reg.color(id)
+		var share: float = 100.0 * b.reg.biomass[id] / maxf(b.total_biomass, 1.0e-9)
+		(row.get_child(1) as Label).text = "%s · %.0f%% of biomass, %d populations\n%s" % [
+				SpeciesRegistry.name_of(id), share, b.reg.tiles[id],
+				Genome.describe(b.reg.mean_genome, id * Genome.SIZE)]
+
+
+func _species_row() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	var sw := ColorRect.new()
+	sw.custom_minimum_size = Vector2(12, 12)
+	sw.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	row.add_child(sw)
+	var l := Label.new()
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.add_theme_font_size_override("font_size", 12)
+	row.add_child(l)
+	return row
+
+
+func _update_legend() -> void:
+	match overlay_mode():
+		BiosphereOverlay.Mode.BIOMASS:
+			_legend.text = "Light orange: little life · dark orange: dense life (log scale). Uncoloured: lifeless."
+		BiosphereOverlay.Mode.DOMINANT:
+			_legend.text = "Each tile shows its most abundant species. Related species have similar colours; the list below names the largest."
+		_:
+			_legend.text = ""
 
 
 func _header(text: String) -> void:

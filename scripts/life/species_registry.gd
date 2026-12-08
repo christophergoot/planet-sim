@@ -35,7 +35,7 @@ func add(parent_id: int, year: float, g: PackedFloat32Array, o: int, rng: Random
 	if parent_id < 0:
 		hue.append(rng.randf())
 	else:
-		hue.append(fposmod(hue[parent_id] + rng.randfn(0.0, 0.07), 1.0))
+		hue.append(fposmod(hue[parent_id] + rng.randfn(0.0, 0.12), 1.0))
 	var base := founder_genome.size()
 	founder_genome.resize(base + Genome.SIZE)
 	mean_genome.resize(base + Genome.SIZE)
@@ -62,8 +62,12 @@ func mark_extinct(id: int, year: float, into := -1) -> void:
 		living.remove_at(i)
 
 
+## Display colour. Hues skip the cyan-blue band (0.47-0.72) so species stand
+## out on the ocean; value varies a little by id so siblings differ.
 func color(id: int, alpha := 1.0) -> Color:
-	return Color.from_hsv(hue[id], 0.62, 0.95, alpha)
+	var h := fposmod(0.72 + hue[id] * 0.75, 1.0)
+	var v := 0.78 + 0.2 * fposmod(float(id) * 0.618034, 1.0)
+	return Color.from_hsv(h, 0.7, v, alpha)
 
 
 ## Human-readable name: "Species 12".

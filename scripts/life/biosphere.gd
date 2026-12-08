@@ -86,6 +86,7 @@ var _mig_genome := PackedFloat32Array()
 # Speciation pass state.
 var _dist_w := Genome.weights()
 var _mean_w := PackedFloat32Array()
+var _mean_acc := PackedFloat32Array()  ## Mean genomes being accumulated (published when done)
 var _new_ids := PackedInt32Array()
 var _cap_merge_done := false
 
@@ -191,10 +192,8 @@ func _set_phase(p: int) -> void:
 	if p == Phase.MEANS:
 		_mean_w.resize(reg.count)
 		_mean_w.fill(0.0)
-		var mg := reg.mean_genome
-		for id in reg.living:
-			for k in G:
-				mg[id * G + k] = 0.0
+		_mean_acc.resize(reg.count * G)
+		_mean_acc.fill(0.0)
 	elif p == Phase.SPECIATE:
 		_new_ids.clear()
 		_cap_merge_done = false
@@ -538,7 +537,7 @@ func _migrate(m0: int, m1: int) -> void:
 
 ## MEANS: biomass-weighted mean genome of every living species (accumulate).
 func _accumulate_means(t0: int, t1: int) -> void:
-	var mg := reg.mean_genome
+	var mg := _mean_acc
 	var wsum := _mean_w
 	var sp := slot_species
 	var bm := slot_biomass
@@ -557,15 +556,13 @@ func _accumulate_means(t0: int, t1: int) -> void:
 
 func _finish_means() -> void:
 	var mg := reg.mean_genome
+	var acc := _mean_acc
 	for id in reg.living:
 		var w := _mean_w[id]
 		var o := id * G
-		if w <= 0.0:
+		if w > 0.0:
 			for k in G:
-				mg[o + k] = reg.founder_genome[o + k]
-		else:
-			for k in G:
-				mg[o + k] /= w
+				mg[o + k] = acc[o + k] / w
 
 
 ## SPECIATE for tiles t0..t1-1: populations that drifted far from their
