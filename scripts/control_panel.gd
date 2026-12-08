@@ -5,6 +5,7 @@ extends CanvasLayer
 
 signal terrain_changed   ## Planet mesh needs regenerating (debounced by main)
 signal moons_changed     ## Moon orbits / sizes changed
+signal climate_changed   ## Star, orbit, tilt or atmosphere changed
 signal lock_requested    ## Setup finished: freeze the planet and start the clock
 signal new_planet_requested
 signal speed_changed(sim_seconds_per_second: float)
@@ -33,6 +34,7 @@ var _readout: Label
 var _moons_box: VBoxContainer
 var _seed_label: Label
 var _moon_count := {"n": 0.0}
+var _orbit_slider: HSlider
 
 # Running-mode widgets
 var _clock_label: Label
@@ -146,7 +148,7 @@ func _build() -> void:
 	var presets := HBoxContainer.new()
 	var random_btn := Button.new()
 	random_btn.text = "Randomize"
-	random_btn.tooltip_text = "Random planet within ±50% of Earth, with 0–3 moons"
+	random_btn.tooltip_text = "Random planet within ±50% of Earth, with 0–3 moons,\naround a star within ±50% of the Sun, getting sunlight close to Earth's"
 	random_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	random_btn.pressed.connect(_on_randomize)
 	presets.add_child(random_btn)
@@ -163,6 +165,8 @@ func _build() -> void:
 			_fmt_km, "terrain_moons")
 	_slider(box, "Rotation", 0.00005, 0.05, 0.000001, cfg, "rotation_rpm", true,
 			_fmt_rpm, "")
+	_slider(box, "Axial tilt (seasons)", 0, 90, 0.5, cfg, "axial_tilt_deg", false,
+			_fmt_deg, "climate")
 
 	# --- Terrain ---
 	_header(box, "Terrain")
@@ -184,6 +188,18 @@ func _build() -> void:
 	seed_row.add_child(seed_btn)
 	box.add_child(seed_row)
 
+	# --- Atmosphere ---
+	_header(box, "Atmosphere")
+	_slider(box, "Surface pressure", 0.001, 100, 0.001, cfg, "pressure_atm", true,
+			_fmt_atm, "climate")
+	_slider(box, "Carbon dioxide (CO2)", 0.001, 100, 0.001, cfg, "co2_percent", true,
+			_fmt_gas_percent, "climate")
+	_slider(box, "Oxygen (O2)", 0, 40, 0.1, cfg, "o2_percent", false,
+			_fmt_gas_percent, "climate")
+	_slider(box, "Methane (CH4)", 0.1, 100000, 0.1, cfg, "ch4_ppm", true,
+			_fmt_ppm, "climate")
+	_hint(box, "Nitrogen fills the rest. Water vapour comes from\nthe oceans and rises with temperature.")
+
 	# --- Moons ---
 	_header(box, "Moons")
 	_moon_count["n"] = float(cfg.moons.size())
@@ -193,6 +209,22 @@ func _build() -> void:
 	_moons_box.add_theme_constant_override("separation", 6)
 	box.add_child(_moons_box)
 	_rebuild_moon_controls()
+
+	# --- Star ---
+	_header(box, "Star")
+	_slider(box, "Mass", 0.1, 3.0, 0.01, cfg, "star_mass_solar", true,
+			_fmt_solar, "climate")
+	_slider(box, "Age (share of its lifespan)", 0, 1, 0.01, cfg, "star_age_fraction", false,
+			_fmt_life, "climate")
+	_orbit_slider = _slider(box, "Orbit distance", 0.02, 20, 0.001, cfg, "orbit_au", true,
+			_fmt_au, "climate")
+	var hz_btn := Button.new()
+	hz_btn.text = "Move to Earth-like sunlight"
+	hz_btn.tooltip_text = "Sets the orbit distance so the planet gets as much light as Earth"
+	hz_btn.pressed.connect(func() -> void: _orbit_slider.value = cfg.earthlike_orbit_au())
+	box.add_child(hz_btn)
+	_slider(box, "Orbit eccentricity", 0, 0.6, 0.001, cfg, "eccentricity", false,
+			_fmt_ecc, "climate")
 
 	# --- Display ---
 	_header(box, "Display")
@@ -372,6 +404,11 @@ func _summary_text() -> String:
 	lines.append("Terrain height: %s" % _fmt_km1(cfg.terrain_height_km))
 	lines.append("Land grouping: %s" % _fmt_grouping(cfg.grouping))
 	lines.append("Seed: %d" % cfg.terrain_seed)
+	lines.append("Axial tilt: %s" % _fmt_deg(cfg.axial_tilt_deg))
+	lines.append("Air: %s, CO2 %s, O2 %s, CH4 %s" % [_fmt_atm(cfg.pressure_atm),
+			_fmt_gas_percent(cfg.co2_percent), _fmt_gas_percent(cfg.o2_percent), _fmt_ppm(cfg.ch4_ppm)])
+	lines.append("Star: %s, %s" % [_fmt_solar(cfg.star_mass_solar), _fmt_life(cfg.star_age_fraction)])
+	lines.append("Orbit: %s, eccentricity %s" % [_fmt_au(cfg.orbit_au), _fmt_ecc(cfg.eccentricity)])
 	for i in cfg.moons.size():
 		var m: Dictionary = cfg.moons[i]
 		lines.append("Moon %d: %s, %s, tilt %s" % [i + 1, _fmt_km(m["diameter_km"]),
@@ -409,7 +446,7 @@ func _header(parent: Control, text: String) -> void:
 
 
 ## A labelled slider bound to target[key] (target is a Dictionary or an Object).
-## kind: "terrain", "moons", "terrain_moons", "moon_count" or "" (read live, no rebuild).
+## kind: "terrain", "moons", "terrain_moons", "moon_count", "climate" or "" (read live, no rebuild).
 func _slider(parent: Control, title: String, min_v: float, max_v: float, step: float,
 		target, key: String, exp_edit: bool, fmt: Callable, kind: String) -> HSlider:
 	var row := VBoxContainer.new()
@@ -469,6 +506,8 @@ func _emit(kind: String) -> void:
 			moons_changed.emit()
 		"moon_count":
 			_resize_moons(int(_moon_count["n"]))
+		"climate":
+			climate_changed.emit()
 
 
 func _resize_moons(count: int) -> void:
@@ -500,6 +539,7 @@ func _rebuild_all() -> void:
 	_build()
 	terrain_changed.emit()
 	moons_changed.emit()
+	climate_changed.emit()
 
 
 # --- Value formatters -------------------------------------------------------
@@ -541,6 +581,47 @@ func _fmt_radii(v: float) -> String:
 
 func _fmt_deg(v: float) -> String:
 	return "%.1f°" % v
+
+
+func _fmt_atm(v: float) -> String:
+	if v < 0.01:
+		return "%.3f atm" % v
+	if v < 10.0:
+		return "%.2f atm" % v
+	return "%.0f atm" % v
+
+
+## v in percent; small amounts in ppm.
+func _fmt_gas_percent(v: float) -> String:
+	if v < 0.1:
+		return "%s ppm" % _thousands(v * 1.0e4)
+	if v < 10.0:
+		return "%.2f%%" % v
+	return "%.1f%%" % v
+
+
+func _fmt_ppm(v: float) -> String:
+	if v < 100.0:
+		return "%.1f ppm" % v
+	if v < 1000.0:
+		return "%d ppm" % int(v)
+	return "%.2f%%" % (v / 1.0e4)
+
+
+func _fmt_solar(v: float) -> String:
+	return "%.2f × Sun" % v
+
+
+func _fmt_life(v: float) -> String:
+	return "%d%%" % roundi(v * 100.0)
+
+
+func _fmt_au(v: float) -> String:
+	return "%.3f AU" % v if v < 0.1 else "%.2f AU" % v
+
+
+func _fmt_ecc(v: float) -> String:
+	return "%.3f" % v
 
 
 func _fmt_times(v: float) -> String:

@@ -15,7 +15,7 @@ const C_BEACH := Color(0.88, 0.82, 0.58)
 const C_GRASS := Color(0.36, 0.58, 0.24)
 const C_FOREST := Color(0.22, 0.42, 0.18)
 const C_ROCK := Color(0.48, 0.41, 0.34)
-const C_SNOW := Color(0.95, 0.96, 0.98)
+const C_HIGH_ROCK := Color(0.40, 0.36, 0.33)  ## Snow on top comes from the climate shader
 
 static var _ico_cache: Dictionary = {}
 
@@ -83,9 +83,10 @@ static func _midpoint(verts: Array[Vector3], cache: Dictionary, a: int, b: int) 
 
 
 ## Mesh arrays with one vertex per triangle corner and per-face normals.
-## face_colors may be empty (no colour channel).
+## face_colors and face_uv may be empty (channel left out). face_uv puts one
+## value per face into UV (the climate shaders read latitude and elevation).
 static func flat_arrays(positions: PackedVector3Array, tris: PackedInt32Array,
-		face_colors: PackedColorArray) -> Array:
+		face_colors: PackedColorArray, face_uv := PackedVector2Array()) -> Array:
 	var count := tris.size()
 	var out_v := PackedVector3Array()
 	var out_n := PackedVector3Array()
@@ -95,6 +96,10 @@ static func flat_arrays(positions: PackedVector3Array, tris: PackedInt32Array,
 	var out_c := PackedColorArray()
 	if use_colors:
 		out_c.resize(count)
+	var use_uv := not face_uv.is_empty()
+	var out_uv := PackedVector2Array()
+	if use_uv:
+		out_uv.resize(count)
 
 	var face := 0
 	for i in range(0, count, 3):
@@ -115,6 +120,11 @@ static func flat_arrays(positions: PackedVector3Array, tris: PackedInt32Array,
 			out_c[i] = col
 			out_c[i + 1] = col
 			out_c[i + 2] = col
+		if use_uv:
+			var uv := face_uv[face]
+			out_uv[i] = uv
+			out_uv[i + 1] = uv
+			out_uv[i + 2] = uv
 		face += 1
 
 	var arrays := []
@@ -123,14 +133,29 @@ static func flat_arrays(positions: PackedVector3Array, tris: PackedInt32Array,
 	arrays[Mesh.ARRAY_NORMAL] = out_n
 	if use_colors:
 		arrays[Mesh.ARRAY_COLOR] = out_c
+	if use_uv:
+		arrays[Mesh.ARRAY_TEX_UV] = out_uv
 	return arrays
 
 
 static func flat_mesh(positions: PackedVector3Array, tris: PackedInt32Array,
-		face_colors: PackedColorArray) -> ArrayMesh:
+		face_colors: PackedColorArray, face_uv := PackedVector2Array()) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, flat_arrays(positions, tris, face_colors))
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,
+			flat_arrays(positions, tris, face_colors, face_uv))
 	return mesh
+
+
+## Latitude (degrees) of each face's centre on a unit icosphere, in UV.x.
+static func face_latitudes(unit: PackedVector3Array, tris: PackedInt32Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	out.resize(tris.size() / 3)
+	var face := 0
+	for i in range(0, tris.size(), 3):
+		var c := (unit[tris[i]] + unit[tris[i + 1]] + unit[tris[i + 2]]).normalized()
+		out[face] = Vector2(rad_to_deg(asin(clampf(c.y, -1.0, 1.0))), 0.0)
+		face += 1
+	return out
 
 
 ## Builds the planet's terrain.
@@ -200,14 +225,17 @@ static func build_planet(cfg, vis_radius: float, km_per_unit: float) -> Dictiona
 
 	var face_colors := PackedColorArray()
 	face_colors.resize(tris.size() / 3)
+	# Per face: latitude (degrees) and real elevation (km), for snow and ice.
+	var face_uv := face_latitudes(unit, tris)
 	var face := 0
 	for i in range(0, tris.size(), 3):
 		var avg := (elev[tris[i]] + elev[tris[i + 1]] + elev[tris[i + 2]]) / 3.0
 		face_colors[face] = _jitter(_terrain_color(avg, depth, peak), face)
+		face_uv[face] = Vector2(face_uv[face].x, avg)
 		face += 1
 
 	return {
-		"mesh": flat_mesh(positions, tris, face_colors),
+		"mesh": flat_mesh(positions, tris, face_colors, face_uv),
 		"land_fraction": float(land) / float(n),
 	}
 
@@ -229,7 +257,7 @@ static func _terrain_color(e: float, depth: float, peak: float) -> Color:
 		return C_FOREST
 	if h < 0.78:
 		return C_ROCK
-	return C_SNOW
+	return C_HIGH_ROCK
 
 
 ## Small per-face brightness variation so flat areas still read as faceted.
@@ -267,6 +295,50 @@ static func build_rock(radius: float, seed_value: int) -> ArrayMesh:
 		face += 1
 
 	return flat_mesh(positions, tris, face_colors)
+
+
+## Linear interpolation of the per-band temperatures (K) at latitude lat
+## (degrees). Shared by the planet and ocean shaders.
+const TEMP_AT_GLSL := """
+uniform float band_temp[18];
+uniform float freeze_k = 271.0;
+
+float temp_at(float lat) {
+	float x = clamp((lat + 85.0) / 10.0, 0.0, 17.0);
+	int i = int(floor(x));
+	int j = min(i + 1, 17);
+	return mix(band_temp[i], band_temp[j], x - float(i));
+}
+
+float frozen(float t) {
+	return 1.0 - smoothstep(freeze_k - 1.5, freeze_k + 1.5, t);
+}
+"""
+
+## Terrain: vertex colours, turned to snow where the climate is below freezing.
+## UV.x = latitude (degrees), UV.y = elevation (km); air cools 6.5 K per km.
+const PLANET_SHADER := """
+shader_type spatial;
+uniform float lapse_k_per_km = 6.5;
+uniform vec3 snow_color : source_color = vec3(0.93, 0.95, 0.98);
+%s
+void fragment() {
+	vec3 c = COLOR.rgb;
+	c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+	float t = temp_at(UV.x) - lapse_k_per_km * max(UV.y, 0.0);
+	float snow = frozen(t);
+	ALBEDO = mix(c, snow_color, snow);
+	ROUGHNESS = mix(0.95, 0.7, snow);
+}
+"""
+
+
+static func planet_material() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = PLANET_SHADER % TEMP_AT_GLSL
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	return mat
 
 
 static func vertex_color_material(roughness: float) -> StandardMaterial3D:

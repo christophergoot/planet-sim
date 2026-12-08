@@ -3,13 +3,31 @@ extends MeshInstance3D
 ##
 ## The ocean does not rotate with the planet: the tidal bulges stay lined up
 ## with the moons while the continents turn underneath them, so coastlines
-## flood and drain twice a day.
+## flood and drain twice a day. Where the climate is below freezing it turns
+## to sea ice (latitude bands don't change as the planet turns).
 
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 const SUBDIV := 4  ## 5,120 triangles
 
+const OCEAN_SHADER := """
+shader_type spatial;
+render_mode blend_mix, cull_back;
+uniform vec4 water : source_color = vec4(0.07, 0.30, 0.55, 0.82);
+uniform vec3 ice_color : source_color = vec3(0.86, 0.91, 0.96);
+%s
+void fragment() {
+	float ice = frozen(temp_at(UV.x));
+	ALBEDO = mix(water.rgb, ice_color, ice);
+	ALPHA = mix(water.a, 1.0, ice);
+	ROUGHNESS = mix(0.15, 0.75, ice);
+	SPECULAR = mix(0.7, 0.3, ice);
+}
+"""
+
 var _unit: PackedVector3Array
 var _tris: PackedInt32Array
+var _face_lat: PackedVector2Array
+var shader_material: ShaderMaterial
 var _base_radius := 1.0
 var _mesh := ArrayMesh.new()
 
@@ -18,15 +36,15 @@ func _init() -> void:
 	var ico := PlanetGenerator.icosphere(SUBDIV)
 	_unit = ico["verts"]
 	_tris = ico["tris"]
+	_face_lat = PlanetGenerator.face_latitudes(_unit, _tris)
 	mesh = _mesh
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.07, 0.30, 0.55, 0.82)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.roughness = 0.15
-	mat.metallic_specular = 0.7
-	material_override = mat
+	var sh := Shader.new()
+	sh.code = OCEAN_SHADER % PlanetGenerator.TEMP_AT_GLSL
+	shader_material = ShaderMaterial.new()
+	shader_material.shader = sh
+	material_override = shader_material
 
 
 func set_base_radius(radius: float) -> void:
@@ -58,4 +76,4 @@ func update_tides(bulges: Array) -> void:
 
 	_mesh.clear_surfaces()
 	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,
-			PlanetGenerator.flat_arrays(pos, _tris, PackedColorArray()))
+			PlanetGenerator.flat_arrays(pos, _tris, PackedColorArray(), _face_lat))

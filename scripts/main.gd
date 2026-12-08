@@ -1,10 +1,11 @@
 extends Node3D
-## Builds the scene in code: space environment, rotating planet, tidal ocean,
-## moons, the camera and the control panel, and runs the simulation.
+## Builds the scene in code: space environment, star, rotating planet, tidal
+## ocean, atmosphere, moons, the camera and the control panel, and runs the
+## simulation.
 ##
 ## Two phases: SETUP (edit the planet; a preview animates it) and RUNNING (the
-## planet is locked in, the clock runs at the chosen speed and tides slowly
-## evolve the spin and moon orbits).
+## planet is locked in, the clock runs at the chosen speed, tides slowly
+## evolve the spin and moon orbits, and the star slowly brightens with age).
 
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
@@ -13,6 +14,9 @@ const MoonBody = preload("res://scripts/moon_body.gd")
 const ControlPanel = preload("res://scripts/control_panel.gd")
 const TidalEvolution = preload("res://scripts/tidal_evolution.gd")
 const TimeFormat = preload("res://scripts/time_format.gd")
+const Climate = preload("res://scripts/climate.gd")
+const SunBody = preload("res://scripts/sun_body.gd")
+const AtmosphereShell = preload("res://scripts/atmosphere_shell.gd")
 
 enum Phase { SETUP, RUNNING }
 
@@ -30,12 +34,18 @@ const START_SPEED := 3600.0            ## Clock speed when a planet is locked in
 ## this, motion would alias into a meaningless flicker, so it is slowed down.
 const MAX_VISUAL_RATE := 12.0
 const DRAG_SENSITIVITY := 0.005    ## Radians of view rotation per pixel dragged
+## Where the year starts: the star 20° before the spring equinox, which puts it
+## to the right of and slightly in front of the planet in the default view.
+const START_SUN_LONGITUDE_DEG := -20.0
 
 var cfg: PlanetConfig
 
 var _planet_pivot: Node3D
 var _planet_mesh: MeshInstance3D
+var _planet_mat: ShaderMaterial
 var _ocean: Ocean
+var _atmosphere: AtmosphereShell
+var _sun: SunBody
 var _moons_root: Node3D
 var _moons: Array = []
 var _camera: Camera3D
@@ -49,6 +59,11 @@ var _sim_time := 0.0
 var _spin_angle := 0.0            ## Planet rotation (kept in double precision)
 var _motion_slowed := false
 var _events := PackedStringArray()
+var _orbit_m := 0.0               ## Planet's mean anomaly: where it is in its year
+var _insolation: Dictionary       ## Climate.insolation_table() for this planet
+var _climate: Dictionary          ## Climate.solve() result
+var _regime := ""
+var _initial_climate: Dictionary  ## The climate when the planet was locked in
 
 var _follow := true               ## Camera co-rotates with the planet (geosynchronous)
 var _view_basis := Basis()        ## Camera orientation, in the planet's frame when following
@@ -75,12 +90,17 @@ func _ready() -> void:
 	_planet_pivot.name = "Planet"
 	add_child(_planet_pivot)
 	_planet_mesh = MeshInstance3D.new()
-	_planet_mesh.material_override = PlanetGenerator.vertex_color_material(0.95)
+	_planet_mat = PlanetGenerator.planet_material()
+	_planet_mesh.material_override = _planet_mat
 	_planet_pivot.add_child(_planet_mesh)
 
 	_ocean = Ocean.new()
 	_ocean.name = "Ocean"
 	add_child(_ocean)
+
+	_atmosphere = AtmosphereShell.new()
+	add_child(_atmosphere)
+	_reset_year()
 
 	_moons_root = Node3D.new()
 	_moons_root.name = "Moons"
@@ -98,6 +118,7 @@ func _ready() -> void:
 	_panel.setup(cfg)
 	_panel.terrain_changed.connect(func() -> void: _regen_countdown = REGEN_DELAY)
 	_panel.moons_changed.connect(_sync_moons)
+	_panel.climate_changed.connect(func() -> void: _update_climate(true))
 	_panel.lock_requested.connect(_lock_in)
 	_panel.new_planet_requested.connect(_new_planet)
 	_panel.speed_changed.connect(_set_speed)
@@ -128,6 +149,7 @@ func _process(delta: float) -> void:
 
 	if dt_sim > 0.0:
 		_animate(dt_sim, MAX_VISUAL_RATE * delta)
+	_update_sky()
 	_update_camera()
 
 	_tide_timer -= delta
@@ -138,6 +160,8 @@ func _process(delta: float) -> void:
 	_readout_timer -= delta
 	if _readout_timer <= 0.0:
 		_readout_timer = READOUT_INTERVAL
+		if _phase == Phase.RUNNING and not _paused:
+			_update_climate(false)
 		_panel.set_readout(_build_readout())
 		if _phase == Phase.RUNNING:
 			var note := ""
@@ -148,19 +172,31 @@ func _process(delta: float) -> void:
 			_panel.set_clock(TimeFormat.clock(_sim_time), note)
 
 
-## Turns the planet and moves the moons, capping each at max_step radians.
+## Turns the planet, moves the moons and the planet along its year, capping
+## each at max_step radians.
 func _animate(dt_sim: float, max_step: float) -> void:
 	var spin_step := cfg.omega() * dt_sim
 	_motion_slowed = spin_step > max_step
 	_spin_angle = fposmod(_spin_angle + minf(spin_step, max_step), TAU)
 	_planet_pivot.rotation.y = _spin_angle
+	var year_step := TAU * dt_sim / cfg.year_s()
+	if year_step > max_step:
+		year_step = max_step
+		_motion_slowed = true
+	_orbit_m = fposmod(_orbit_m + year_step, TAU)
 	for m in _moons:
 		if m.advance(dt_sim, max_step):
 			_motion_slowed = true
 
 
-## Long-term tidal evolution of spin and orbits, plus the event log.
+## Long-term evolution: the star ages, tides change the spin and orbits; plus
+## the event log.
 func _evolve(dt_sim: float) -> void:
+	var age_before := cfg.star_age_fraction
+	cfg.star_age_fraction = minf(age_before + dt_sim / cfg.star_lifetime_s(), 1.0)
+	if age_before < 1.0 and cfg.star_age_fraction >= 1.0:
+		_log_event("The star has used up the hydrogen in its core and would now swell into a red giant (not simulated yet: its brightness stays at %.2f × the Sun)." % cfg.star_luminosity_solar())
+
 	var events := TidalEvolution.advance(cfg, dt_sim)
 	for ev in events:
 		if ev.has("removed_index"):
@@ -183,6 +219,7 @@ func _lock_in() -> void:
 		_regenerate_planet()
 	for i in cfg.moons.size():
 		cfg.moons[i]["label"] = "Moon %d" % (i + 1)
+	_update_climate(true)
 	_initial = cfg.clone()
 	_phase = Phase.RUNNING
 	_sim_time = 0.0
@@ -190,7 +227,10 @@ func _lock_in() -> void:
 	_time_scale = START_SPEED
 	_events.clear()
 	_panel.show_running(_initial, _time_scale, _paused)
-	_log_event("Planet locked in. Day length %s." % TimeFormat.duration(cfg.day_length_s()))
+	_log_event("Planet locked in. Day length %s, average temperature %s. Climate: %s." % [
+			TimeFormat.duration(cfg.day_length_s()), _fmt_c(_climate["t_global"]),
+			_regime.to_lower()])
+	_initial_climate = _climate
 	_evolve(0.0)
 
 
@@ -202,6 +242,7 @@ func _new_planet() -> void:
 	for m in _moons:
 		m.queue_free()
 	_moons.clear()
+	_reset_year()
 	_panel.show_setup(cfg)
 	_regenerate_planet()
 
@@ -285,6 +326,10 @@ func _regenerate_planet() -> void:
 	_land_fraction = result["land_fraction"]
 	_ocean.set_base_radius(r)
 	_ocean.visible = cfg.water_percent > 0.0
+	# Just above the highest possible peak (terrain is drawn exaggerated).
+	var peak := cfg.terrain_height_km * 0.45 * cfg.vertical_exaggeration / KM_PER_UNIT
+	_atmosphere.set_radius(r, r * 1.035 + peak)
+	_update_climate(true)
 	_sync_moons()
 
 
@@ -311,6 +356,51 @@ func _update_tides() -> void:
 		if p.length_squared() > 0.0:
 			bulges.append({"dir": p.normalized(), "amp": m.tide_amp_m * tide_scale})
 	_ocean.update_tides(bulges)
+
+
+func _reset_year() -> void:
+	_orbit_m = fposmod(deg_to_rad(START_SUN_LONGITUDE_DEG - PlanetConfig.PERIHELION_LONGITUDE_DEG), TAU)
+
+
+## Recomputes the climate. fresh: start from scratch (setup edits, using the
+## current tilt and orbit); otherwise continue from the current climate, so a
+## frozen or overheated planet stays that way until it is pushed far enough.
+func _update_climate(fresh: bool) -> void:
+	if fresh or _insolation.is_empty():
+		_insolation = Climate.insolation_table(cfg)
+	var prev := -1.0 if (fresh or _climate.is_empty()) else float(_climate["t_global"])
+	_climate = Climate.solve(cfg, _insolation, prev)
+	var regime: String = _climate["regime"]
+	if _phase == Phase.RUNNING and not fresh and regime != _regime:
+		_log_event("Climate changed to %s (average %s)." % [regime.to_lower(), _fmt_c(_climate["t_global"])])
+	_regime = regime
+	_sun.configure(cfg.star_color(), cfg.star_angular_diameter(),
+			cfg.mean_flux() / PlanetConfig.EARTH_FLUX)
+	_atmosphere.configure(cfg, _climate["tau"])
+	_update_sky()
+
+
+## Moves the star around the sky over the year (seasons come from the axial
+## tilt) and updates snow and sea ice for the time of year.
+func _update_sky() -> void:
+	if _climate.is_empty():
+		return
+	var orb := Climate.orbit_position(cfg, _orbit_m)
+	var lon: float = orb["longitude"]
+	var tilt := deg_to_rad(cfg.axial_tilt_deg)
+	var dir := Basis(Vector3.RIGHT, tilt) * Vector3(cos(lon), 0.0, -sin(lon))
+	_sun.set_direction(dir)
+	_atmosphere.set_sun_direction(dir)
+
+	var temps: PackedFloat32Array
+	if cfg.water_percent <= 0.0:
+		temps = PackedFloat32Array()
+		temps.resize(Climate.BANDS)
+		temps.fill(1000.0)  # No water: no snow or ice
+	else:
+		temps = Climate.ice_temps(_climate, _orbit_m / TAU)
+	_planet_mat.set_shader_parameter("band_temp", temps)
+	_ocean.shader_material.set_shader_parameter("band_temp", temps)
 
 
 func _update_camera() -> void:
@@ -340,13 +430,8 @@ func _build_environment() -> void:
 	world_env.environment = env
 	add_child(world_env)
 
-	var sun := DirectionalLight3D.new()
-	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-15.0, 70.0, 0.0)  # Light from the right, slightly in front
-	sun.light_energy = 1.3
-	sun.shadow_enabled = true  # Moons cast eclipse shadows
-	sun.directional_shadow_max_distance = 500.0
-	add_child(sun)
+	_sun = SunBody.new()
+	add_child(_sun)
 
 	add_child(_make_starfield())
 
@@ -384,6 +469,10 @@ func _make_starfield() -> MeshInstance3D:
 func _build_readout() -> String:
 	var running := _phase == Phase.RUNNING
 	var lines := PackedStringArray()
+	_star_readout(lines, running)
+	lines.append("")
+	_climate_readout(lines, running)
+	lines.append("")
 	var g := cfg.surface_gravity()
 	lines.append("Mass: %.2f Earths" % (cfg.mass_kg() / PlanetConfig.EARTH_MASS))
 	lines.append("Surface gravity: %.2f m/s² (%.2f g)" % [g, g / 9.81])
@@ -445,6 +534,109 @@ func _build_readout() -> String:
 		lines.append("")
 		lines.append("No moons left: the spin will no longer change.")
 	return "\n".join(lines)
+
+
+func _star_readout(lines: PackedStringArray, running: bool) -> void:
+	var cls: Array = cfg.star_class()
+	lines.append("Star: %s-type %s, %s K" % [cls[0], cls[1],
+			TimeFormat.thousands(roundf(cfg.star_temperature_k()))])
+	var bright := "Brightness: %.2f × Sun" % cfg.star_luminosity_solar()
+	if running:
+		bright += "  (started %.2f)" % _initial.star_luminosity_solar()
+	lines.append(bright)
+	lines.append("Star age: %s (%d%% of its %s life)" % [_fmt_gyr(cfg.star_age_s()),
+			int(cfg.star_age_fraction * 100.0), _fmt_gyr(cfg.star_lifetime_s())])
+	lines.append("Year: %s" % TimeFormat.duration(cfg.year_s()))
+	var e := cfg.eccentricity
+	var s_mean := cfg.flux_at_mean_distance() / PlanetConfig.EARTH_FLUX
+	var s_line := "Sunlight: %.2f × Earth's" % (cfg.mean_flux() / PlanetConfig.EARTH_FLUX)
+	if e >= 0.005:
+		s_line += " (%.2f–%.2f over the year)" % [s_mean / pow(1.0 + e, 2.0), s_mean / pow(1.0 - e, 2.0)]
+	lines.append(s_line)
+	var hz := cfg.habitable_zone_au()
+	var where := "inside it"
+	if cfg.orbit_au < hz.x:
+		where = "planet is too close"
+	elif cfg.orbit_au > hz.y:
+		where = "planet is too far"
+	lines.append("Habitable zone: %s–%s AU (%s)" % [_fmt_au(hz.x), _fmt_au(hz.y), where])
+
+
+func _climate_readout(lines: PackedStringArray, running: bool) -> void:
+	var c := _climate
+	var t: float = c["t_global"]
+	var avg := "Average temperature: %s" % _fmt_c(t)
+	if running and not _initial_climate.is_empty():
+		avg += "  (started %s)" % _fmt_c(_initial_climate["t_global"])
+	lines.append(avg)
+	lines.append("Climate: %s" % c["regime"])
+	var t_eq: float = c["t_no_greenhouse"]
+	lines.append("Without greenhouse: %s (greenhouse adds %+.0f °C)" % [_fmt_c(t_eq), t - t_eq])
+	var ba: PackedFloat32Array = c["band_annual"]
+	var n := Climate.BANDS
+	lines.append("Yearly average: equator %s, north pole %s, south pole %s" % [
+			_fmt_c((ba[n / 2 - 1] + ba[n / 2]) * 0.5), _fmt_c(ba[n - 1]), _fmt_c(ba[0])])
+	# Seasons at 45° in each hemisphere (bands centred on ±45°).
+	for pair in [[13, "45° N"], [4, "45° S"]]:
+		var lo := INF
+		var hi := -INF
+		for k in Climate.STEPS:
+			var v := Climate.season_temp(c, pair[0], float(k) / Climate.STEPS)
+			lo = minf(lo, v)
+			hi = maxf(hi, v)
+		lines.append("Seasons at %s: %s to %s" % [pair[1], _fmt_c(lo), _fmt_c(hi)])
+	if cfg.water_percent > 0.0:
+		lines.append("Ice cover: %d%% of the surface" % roundi(float(c["ice_fraction"]) * 100.0))
+		if cfg.pressure_atm < 0.00604:
+			lines.append("Air pressure is below water's triple point: ice turns straight to vapour, no liquid water.")
+		else:
+			lines.append("Water boils at %s here" % _fmt_c(c["boiling_k"]))
+	var mix := cfg.atmosphere_mix()
+	lines.append("Air: %s atm. N2 %s, O2 %s, CO2 %s, CH4 %s" % [_fmt_atm(cfg.pressure_atm),
+			_fmt_pct(mix["n2"]), _fmt_pct(mix["o2"]), _fmt_pct(mix["co2"]), _fmt_pct(mix["ch4"])])
+	var tau: Dictionary = c["tau"]
+	lines.append("Greenhouse strength: water vapour %.2f, CO2 %.2f, CH4 %.2f, dense air %.2f" % [
+			tau["h2o"], tau["co2"], tau["ch4"], tau["cia"]])
+	lines.append("Albedo (light reflected): %d%%" % roundi(float(c["albedo"]) * 100.0))
+
+
+static func _fmt_c(k: float) -> String:
+	return "%.0f °C" % (k - 273.15)
+
+
+static func _fmt_gyr(s: float) -> String:
+	var gyr := s / PlanetConfig.YEAR_S / 1.0e9
+	if gyr >= 1000.0:
+		return "%s billion years" % TimeFormat.thousands(roundf(gyr))
+	if gyr >= 1.0:
+		return "%.2f billion years" % gyr
+	return "%.0f million years" % (gyr * 1000.0)
+
+
+static func _fmt_au(v: float) -> String:
+	return "%.3f" % v if v < 0.1 else "%.2f" % v
+
+
+static func _fmt_atm(v: float) -> String:
+	if v < 0.01:
+		return "%.3f" % v
+	if v < 10.0:
+		return "%.2f" % v
+	return "%.0f" % v
+
+
+## A gas share given in percent: small amounts in ppm.
+static func _fmt_pct(v: float) -> String:
+	if v <= 0.0:
+		return "0"
+	var ppm := v * 1.0e4
+	if ppm < 100.0:
+		return "%.1f ppm" % ppm
+	if v < 0.1:
+		return "%s ppm" % TimeFormat.thousands(ppm)
+	if v < 10.0:
+		return "%.2f%%" % v
+	return "%.1f%%" % v
 
 
 func _initial_distance(d: Dictionary) -> float:
