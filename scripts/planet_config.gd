@@ -27,8 +27,7 @@ const MAX_MOONS := 4
 ## distance_radii is the orbit radius measured in planet radii.
 @export var moons: Array[Dictionary] = []
 
-# --- Simulation / presentation --------------------------------------------
-@export var time_speed_hours: float = 4.0       ## Simulated hours per real second
+# --- Presentation (display only; locked in with the planet) ---------------
 @export var vertical_exaggeration: float = 25.0 ## Terrain height multiplier for display
 @export var tide_exaggeration: float = 10000.0  ## Extra multiplier on tides for display
 
@@ -44,11 +43,27 @@ func reset_earth_like() -> void:
 	terrain_height_km = 20.0
 	grouping = 35.0
 	terrain_seed = 1337
-	time_speed_hours = 4.0
 	vertical_exaggeration = 25.0
 	tide_exaggeration = 10000.0
 	moons.clear()
 	moons.append(default_moon(0))
+
+
+## Independent copy (moons included), used to remember the planet as it was locked in.
+func clone() -> Resource:
+	var c: Resource = get_script().new()
+	c.diameter_km = diameter_km
+	c.rotation_rpm = rotation_rpm
+	c.water_percent = water_percent
+	c.terrain_height_km = terrain_height_km
+	c.grouping = grouping
+	c.terrain_seed = terrain_seed
+	c.vertical_exaggeration = vertical_exaggeration
+	c.tide_exaggeration = tide_exaggeration
+	c.moons.clear()
+	for m in moons:
+		c.moons.append(m.duplicate())
+	return c
 
 
 static func default_moon(index: int) -> Dictionary:

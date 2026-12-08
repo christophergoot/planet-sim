@@ -51,10 +51,19 @@ static func compress_distance(distance_radii: float) -> float:
 	return 1.0 + pow(maxf(distance_radii - 1.0, 0.0), 0.65)
 
 
-func advance(dt_sim: float) -> void:
+## Moves the moon along its orbit. The step is capped at max_angle radians so
+## very fast time speeds don't turn the orbit into a random flicker; returns
+## true when the cap kicked in (motion on screen is slower than real).
+func advance(dt_sim: float, max_angle: float = INF) -> bool:
+	var capped := false
 	if period_s > 0.0:
-		angle = fposmod(angle + TAU * dt_sim / period_s, TAU)
+		var step := TAU * dt_sim / period_s
+		if step > max_angle:
+			step = max_angle
+			capped = true
+		angle = fposmod(angle + step, TAU)
 	_place()
+	return capped
 
 
 func _place() -> void:

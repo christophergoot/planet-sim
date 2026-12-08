@@ -26,8 +26,12 @@ export.
 
 ## Controls
 
-The left panel edits the planet live. Terrain rebuilds about 0.2 s after you
-stop dragging a slider.
+The sim has two phases.
+
+### 1. Setup
+
+The left panel edits the planet live, and a preview animates it at 4 h/s.
+Terrain rebuilds about 0.2 s after you stop dragging a slider.
 
 | Setting | Range | Notes |
 |---|---|---|
@@ -38,11 +42,39 @@ stop dragging a slider.
 | Land grouping | 0 – 100 | 0 = one supercontinent, 100 = archipelago |
 | New world | — | New random terrain seed |
 | Moons | 0 – 4 | Each with diameter, orbit distance (in planet radii) and orbit tilt |
-| Time speed | 3 min – 10 days per second | Simulated time per real second |
 | Terrain / tide exaggeration | — | Display-only multipliers (see below) |
 
-**Mouse wheel** zooms. The camera stays just above the equator while the
-planet turns beneath it.
+**Lock in planet and start time** freezes every setting (display ones too) and
+starts the clock at year 0.
+
+### 2. Running
+
+The planet can no longer be edited; it evolves on its own (see *Tidal
+evolution*).
+
+- **Timeline:** a clock and speed presets from **1:1 (real time)** through
+  1 min/s, 1 h/s, 1 day/s, 1 yr/s and 1 kyr/s up to **1 million years per
+  second**, plus a log slider for anything in between, and pause.
+  Keyboard: **Space** pauses, **[** / **]** (or **−** / **+**) step to the next
+  slower or faster preset.
+- **Events** logs what happened and when: moons torn apart, tidal lock.
+- **Physics (live)** shows the current day length and moon orbits next to
+  their starting values, and how fast they are changing.
+- **New planet…** (with a confirmation) discards the running planet and goes
+  back to setup, starting from the settings you locked in.
+
+When the spin or an orbit would turn more than ~2 times per second on screen,
+it's drawn slowed down so it doesn't alias into flicker, and a note says so.
+The physics always runs at full speed.
+
+### View
+
+The camera **rotates with the planet** (a geosynchronous view), so the surface
+stays still while the sun, moons and tidal bulges move across it. Untick
+**Rotate with planet** to watch it spin from a fixed point instead.
+
+**Click and drag** rotates the view freely, **mouse wheel** zooms and
+**Reset view** puts the poles back at top and bottom.
 
 ## Physics
 
@@ -58,6 +90,29 @@ Physics uses real SI units (`scripts/planet_config.gd`):
 - **Readouts** include the shortest possible day before the planet flies apart,
   the synchronous-orbit radius (moons inside it spiral in, outside drift out)
   and the Roche limit.
+
+### Tidal evolution
+
+Once time runs, tides slowly trade angular momentum between the planet's spin
+and the moon orbits (`scripts/tidal_evolution.gd`). It uses the constant-Q
+model:
+
+`da/dt = ±3 (k₂/Q) (m/M) R⁵ √(G(M+m)) a^(−11/2)`
+
+with k₂ = 0.3 and Q = 12 (present-day Earth). Each orbit is advanced exactly
+(a^(13/2) changes linearly in time), and the spin follows from conservation of
+angular momentum, so huge time steps at 1 Myr/s are still accurate.
+
+- Moons **outside** the synchronous orbit drift outward and the day gets longer.
+  Earth's Moon recedes 3.7 cm/yr and the day grows ~2 ms per century, close
+  to the measured 3.8 cm/yr and ~2.3 ms.
+- Moons **inside** it spiral in, spin the planet up and are **torn apart** at
+  the Roche limit.
+- When the spin slows to match a moon's orbit, the two become **tidally
+  locked** (day = month). Left alone, the Earth–Moon system locks after about
+  15 billion years with a 47-day day.
+
+The Sun's tides and moon–moon interactions are not modelled yet.
 
 With the default Earth-like settings this gives g ≈ 9.8 m/s², a 27.3-day month
 and a ±0.36 m lunar tide, matching the real values.
@@ -78,12 +133,14 @@ The physics numbers are not affected.
 ```
 project.godot
 scenes/main.tscn            # Root node, runs main.gd
-scripts/main.gd             # Scene setup, simulation loop, camera, readouts
+scripts/main.gd             # Scene setup, setup/running phases, timeline, camera, readouts
 scripts/planet_config.gd    # Settings + all physics formulas
 scripts/planet_generator.gd # Icosphere, noise terrain, flat-shaded low-poly meshes
 scripts/ocean.gd            # Tidal ocean shell, re-deformed 30×/s
 scripts/moon_body.gd        # Kepler orbit, tidally locked moon
-scripts/control_panel.gd    # Slider UI
+scripts/tidal_evolution.gd  # Long-term spin and orbit evolution, events
+scripts/time_format.gd      # Clock, speed and duration formatting
+scripts/control_panel.gd    # Setup sliders and running-mode timeline UI
 export_presets.cfg          # "Web" export preset used by CI
 .github/workflows/deploy-web.yml  # Web export + GitHub Pages deploy
 ```

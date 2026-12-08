@@ -1,28 +1,53 @@
 extends CanvasLayer
-## Left-hand panel of sliders. Edits the PlanetConfig in place and emits
-## signals so main.gd knows what to rebuild.
+## Left-hand panel. Two modes:
+##  - Setup: sliders that edit the PlanetConfig in place, and a "Lock in" button.
+##  - Running: the planet is frozen; timeline controls, event log and readouts.
 
 signal terrain_changed   ## Planet mesh needs regenerating (debounced by main)
 signal moons_changed     ## Moon orbits / sizes changed
+signal lock_requested    ## Setup finished: freeze the planet and start the clock
+signal new_planet_requested
+signal speed_changed(sim_seconds_per_second: float)
 signal pause_toggled(paused: bool)
+signal speed_stepped(direction: int)  ## -1 slower preset, +1 faster preset
+signal view_reset
+signal follow_toggled(on: bool)
 
 const PlanetConfig = preload("res://scripts/planet_config.gd")
+const TimeFormat = preload("res://scripts/time_format.gd")
 const PANEL_WIDTH := 340.0
 const HEADER_COLOR := Color(0.55, 0.78, 1.0)
 const VALUE_COLOR := Color(0.85, 0.88, 0.95)
+const NOTE_COLOR := Color(1.0, 0.78, 0.45)
+
+## Simulated seconds per real second for the preset buttons.
+const SPEED_PRESETS := [1.0, 60.0, 3600.0, 86400.0, TimeFormat.YEAR,
+		1000.0 * TimeFormat.YEAR, 1.0e6 * TimeFormat.YEAR]
+const SPEED_PRESET_NAMES := ["1:1", "1 min/s", "1 h/s", "1 day/s", "1 yr/s", "1 kyr/s", "1 Myr/s"]
+const MAX_SPEED := 1.0e6 * TimeFormat.YEAR
 
 var cfg  ## PlanetConfig
-var paused := false
+var follow_planet := true
 
 var _readout: Label
 var _moons_box: VBoxContainer
 var _seed_label: Label
 var _moon_count := {"n": 0.0}
 
+# Running-mode widgets
+var _clock_label: Label
+var _note_label: Label
+var _speed_label: Label
+var _speed_slider: HSlider
+var _preset_buttons: Array = []
+var _pause_btn: Button
+var _events_label: Label
+var _confirm: ConfirmationDialog
+var _footer: VBoxContainer
+
 
 func setup(config) -> void:
-	cfg = config
-	_build()
+	show_setup(config)
 
 
 func set_readout(text: String) -> void:
@@ -30,9 +55,51 @@ func set_readout(text: String) -> void:
 		_readout.text = text
 
 
-func _build() -> void:
+func show_setup(config) -> void:
+	cfg = config
+	_build()
+
+
+## initial: the PlanetConfig as it was locked in (for the summary).
+func show_running(initial, speed: float, paused: bool) -> void:
+	cfg = initial
+	_build_running()
+	set_time_state(speed, paused)
+
+
+func set_clock(text: String, note: String) -> void:
+	if is_instance_valid(_clock_label):
+		_clock_label.text = text
+		_note_label.text = note
+		_note_label.visible = note != ""
+
+
+func set_time_state(speed: float, paused: bool) -> void:
+	if not is_instance_valid(_speed_slider):
+		return
+	_speed_slider.set_value_no_signal(log(speed) / log(10.0))
+	_speed_label.text = TimeFormat.speed(speed)
+	for i in _preset_buttons.size():
+		var on := absf(speed / SPEED_PRESETS[i] - 1.0) < 0.02
+		_preset_buttons[i].set_pressed_no_signal(on)
+	_pause_btn.set_pressed_no_signal(paused)
+	_pause_btn.text = "Resume" if paused else "Pause"
+
+
+## lines: newest last.
+func set_events(lines: PackedStringArray) -> void:
+	if not is_instance_valid(_events_label):
+		return
+	var shown := PackedStringArray()
+	for i in range(lines.size() - 1, maxi(lines.size() - 12, 0) - 1, -1):
+		shown.append(lines[i])
+	_events_label.text = "\n\n".join(shown)
+
+
+func _make_panel() -> VBoxContainer:
 	for c in get_children():
 		c.queue_free()
+	_preset_buttons.clear()
 
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_LEFT_WIDE)
@@ -46,9 +113,15 @@ func _build() -> void:
 	panel.add_theme_stylebox_override("panel", style)
 	add_child(panel)
 
+	var outer := VBoxContainer.new()
+	panel.add_child(outer)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer.add_child(scroll)
+	# Always-visible strip under the scrolling area for the main action.
+	_footer = VBoxContainer.new()
+	outer.add_child(_footer)
 
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -59,6 +132,17 @@ func _build() -> void:
 	title.text = "Planet Simulator"
 	title.add_theme_font_size_override("font_size", 22)
 	box.add_child(title)
+	return box
+
+
+func _build() -> void:
+	var box := _make_panel()
+	var phase := Label.new()
+	phase.text = "Step 1: design your planet. Once you lock it in, it can't be changed and time starts running."
+	phase.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	phase.add_theme_font_size_override("font_size", 13)
+	phase.add_theme_color_override("font_color", NOTE_COLOR)
+	box.add_child(phase)
 
 	# --- Planet ---
 	_header(box, "Planet")
@@ -97,33 +181,27 @@ func _build() -> void:
 	box.add_child(_moons_box)
 	_rebuild_moon_controls()
 
-	# --- Simulation ---
-	_header(box, "Simulation")
-	_slider(box, "Time speed", 0.05, 240, 0.01, cfg, "time_speed_hours", true,
-			_fmt_speed, "")
+	# --- Display ---
+	_header(box, "Display")
 	_slider(box, "Terrain exaggeration", 1, 100, 1, cfg, "vertical_exaggeration", false,
 			_fmt_times, "terrain")
 	_slider(box, "Tide exaggeration", 0, 50000, 100, cfg, "tide_exaggeration", false,
 			_fmt_times, "")
 
-	var buttons := HBoxContainer.new()
-	var pause_btn := Button.new()
-	pause_btn.toggle_mode = true
-	pause_btn.button_pressed = paused
-	pause_btn.text = "Resume" if paused else "Pause"
-	pause_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pause_btn.toggled.connect(func(on: bool) -> void:
-		paused = on
-		pause_btn.text = "Resume" if on else "Pause"
-		pause_toggled.emit(on)
-	)
-	buttons.add_child(pause_btn)
 	var reset_btn := Button.new()
-	reset_btn.text = "Reset (Earth-like)"
-	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reset_btn.text = "Reset to Earth-like"
 	reset_btn.pressed.connect(_on_reset)
-	buttons.add_child(reset_btn)
-	box.add_child(buttons)
+	box.add_child(reset_btn)
+
+	_view_controls(box)
+
+	var lock_btn := Button.new()
+	lock_btn.text = "Lock in planet and start time"
+	lock_btn.custom_minimum_size = Vector2(0, 44)
+	lock_btn.add_theme_font_size_override("font_size", 16)
+	lock_btn.pressed.connect(func() -> void: lock_requested.emit())
+	_footer.add_child(HSeparator.new())
+	_footer.add_child(lock_btn)
 
 	# --- Readouts ---
 	_header(box, "Physics")
@@ -131,12 +209,167 @@ func _build() -> void:
 	_readout.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_readout.add_theme_font_size_override("font_size", 13)
 	box.add_child(_readout)
+	_hint(box, "Drag: rotate view · Mouse wheel: zoom\nPreview runs at 4 h/s")
 
+
+func _build_running() -> void:
+	var box := _make_panel()
+
+	# --- Timeline ---
+	_header(box, "Timeline")
+	_clock_label = Label.new()
+	_clock_label.add_theme_font_size_override("font_size", 20)
+	_clock_label.add_theme_color_override("font_color", VALUE_COLOR)
+	box.add_child(_clock_label)
+
+	var speed_row := HBoxContainer.new()
+	var speed_name := Label.new()
+	speed_name.text = "Speed"
+	speed_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	speed_row.add_child(speed_name)
+	_speed_label = Label.new()
+	_speed_label.add_theme_color_override("font_color", VALUE_COLOR)
+	speed_row.add_child(_speed_label)
+	box.add_child(speed_row)
+
+	_speed_slider = HSlider.new()
+	_speed_slider.min_value = 0.0
+	_speed_slider.max_value = log(MAX_SPEED) / log(10.0)
+	_speed_slider.step = 0.01
+	_speed_slider.focus_mode = Control.FOCUS_NONE
+	_speed_slider.value_changed.connect(func(v: float) -> void:
+		speed_changed.emit(minf(pow(10.0, v), MAX_SPEED))
+	)
+	box.add_child(_speed_slider)
+
+	var grid := GridContainer.new()
+	grid.columns = 4
+	for i in SPEED_PRESETS.size():
+		var b := Button.new()
+		b.text = SPEED_PRESET_NAMES[i]
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var v: float = SPEED_PRESETS[i]
+		b.pressed.connect(func() -> void: speed_changed.emit(v))
+		grid.add_child(b)
+		_preset_buttons.append(b)
+	box.add_child(grid)
+
+	var transport := HBoxContainer.new()
+	var slower := Button.new()
+	slower.text = "« Slower"
+	slower.focus_mode = Control.FOCUS_NONE
+	slower.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slower.pressed.connect(func() -> void: speed_stepped.emit(-1))
+	transport.add_child(slower)
+	_pause_btn = Button.new()
+	_pause_btn.toggle_mode = true
+	_pause_btn.focus_mode = Control.FOCUS_NONE
+	_pause_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pause_btn.toggled.connect(func(on: bool) -> void: pause_toggled.emit(on))
+	transport.add_child(_pause_btn)
+	var faster := Button.new()
+	faster.text = "Faster »"
+	faster.focus_mode = Control.FOCUS_NONE
+	faster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	faster.pressed.connect(func() -> void: speed_stepped.emit(1))
+	transport.add_child(faster)
+	box.add_child(transport)
+
+	_note_label = Label.new()
+	_note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_note_label.add_theme_font_size_override("font_size", 12)
+	_note_label.add_theme_color_override("font_color", NOTE_COLOR)
+	_note_label.visible = false
+	box.add_child(_note_label)
+	_hint(box, "Space: pause · [ and ]: slower / faster")
+
+	_view_controls(box)
+
+	# --- Events ---
+	_header(box, "Events")
+	_events_label = Label.new()
+	_events_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_events_label.add_theme_font_size_override("font_size", 13)
+	box.add_child(_events_label)
+
+	# --- Readouts ---
+	_header(box, "Physics (live)")
+	_readout = Label.new()
+	_readout.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_readout.add_theme_font_size_override("font_size", 13)
+	box.add_child(_readout)
+
+	# --- Locked settings ---
+	_header(box, "Planet as locked in")
+	var summary := Label.new()
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	summary.add_theme_font_size_override("font_size", 13)
+	summary.modulate = Color(1, 1, 1, 0.75)
+	summary.text = _summary_text()
+	box.add_child(summary)
+
+	var new_btn := Button.new()
+	new_btn.text = "New planet…"
+	new_btn.focus_mode = Control.FOCUS_NONE
+	new_btn.pressed.connect(func() -> void: _confirm.popup_centered())
+	box.add_child(new_btn)
+
+	_confirm = ConfirmationDialog.new()
+	_confirm.title = "Start a new planet?"
+	_confirm.dialog_text = "This discards the running planet and its history.\nSetup starts from the settings you locked in."
+	_confirm.ok_button_text = "Discard and set up"
+	_confirm.confirmed.connect(func() -> void: new_planet_requested.emit())
+	add_child(_confirm)
+
+
+func _view_controls(box: VBoxContainer) -> void:
+	_header(box, "View")
+	var row := HBoxContainer.new()
+	var follow := CheckBox.new()
+	follow.text = "Rotate with planet"
+	follow.button_pressed = follow_planet
+	follow.focus_mode = Control.FOCUS_NONE
+	follow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	follow.tooltip_text = "On: geosynchronous view, the surface stays still and the sun and moons move.\nOff: fixed view, the planet turns beneath you."
+	follow.toggled.connect(func(on: bool) -> void:
+		follow_planet = on
+		follow_toggled.emit(on)
+	)
+	row.add_child(follow)
+	var reset := Button.new()
+	reset.text = "Reset view"
+	reset.focus_mode = Control.FOCUS_NONE
+	reset.tooltip_text = "Poles at top and bottom"
+	reset.pressed.connect(func() -> void: view_reset.emit())
+	row.add_child(reset)
+	box.add_child(row)
+
+
+func _hint(box: VBoxContainer, text: String) -> void:
 	var hint := Label.new()
-	hint.text = "Mouse wheel: zoom"
+	hint.text = text
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.5)
 	box.add_child(hint)
+
+
+func _summary_text() -> String:
+	var lines := PackedStringArray()
+	lines.append("Diameter: %s" % _fmt_km(cfg.diameter_km))
+	lines.append("Day length: %s" % TimeFormat.duration(cfg.day_length_s()))
+	lines.append("Surface water: %s" % _fmt_percent(cfg.water_percent))
+	lines.append("Terrain height: %s" % _fmt_km1(cfg.terrain_height_km))
+	lines.append("Land grouping: %s" % _fmt_grouping(cfg.grouping))
+	lines.append("Seed: %d" % cfg.terrain_seed)
+	for i in cfg.moons.size():
+		var m: Dictionary = cfg.moons[i]
+		lines.append("Moon %d: %s, %s, tilt %s" % [i + 1, _fmt_km(m["diameter_km"]),
+				_fmt_radii(m["distance_radii"]), _fmt_deg(m["inclination_deg"])])
+	lines.append("Terrain ×%s, tides ×%s" % [TimeFormat.thousands(cfg.vertical_exaggeration),
+			TimeFormat.thousands(cfg.tide_exaggeration)])
+	return "\n".join(lines)
 
 
 func _rebuild_moon_controls() -> void:
@@ -262,7 +495,7 @@ func _fmt_km1(v: float) -> String:
 
 
 func _fmt_rpm(v: float) -> String:
-	return "%.5f rpm (day %s)" % [v, fmt_hours(1.0 / v / 60.0)]
+	return "%.5f rpm (day %s)" % [v, TimeFormat.duration(60.0 / v)]
 
 
 func _fmt_percent(v: float) -> String:
@@ -292,29 +525,9 @@ func _fmt_deg(v: float) -> String:
 	return "%.1f°" % v
 
 
-func _fmt_speed(v: float) -> String:
-	return "%s / sec" % fmt_hours(v)
-
-
 func _fmt_times(v: float) -> String:
-	return "×%s" % _thousands(v)
-
-
-static func fmt_hours(h: float) -> String:
-	if h < 1.0:
-		return "%.0f min" % (h * 60.0)
-	if h < 72.0:
-		return "%.1f h" % h
-	return "%.1f days" % (h / 24.0)
+	return "×%s" % TimeFormat.thousands(v)
 
 
 static func _thousands(v: float) -> String:
-	var s := str(int(round(v)))
-	var out := ""
-	var count := 0
-	for i in range(s.length() - 1, -1, -1):
-		out = s[i] + out
-		count += 1
-		if count % 3 == 0 and i > 0 and s[i - 1] != "-":
-			out = "," + out
-	return out
+	return TimeFormat.thousands(v)
