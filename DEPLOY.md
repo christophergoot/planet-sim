@@ -3,11 +3,9 @@
 Planet Sim is exported to WebAssembly by Godot and published to GitHub Pages by
 the workflow in `.github/workflows/deploy-web.yml`.
 
-Once it's set up, the live URL is:
-
-```
-https://<your-github-username>.github.io/planet-sim/
-```
+Live URL: **https://planet.christophergoot.com/**
+(the default `https://christophergoot.github.io/planet-sim/` redirects there once
+the custom domain is set up).
 
 ---
 
@@ -52,6 +50,72 @@ Pages wasn't enabled yet. Re-run it:
 When it turns green, the URL appears on the **deploy** job and under
 **Settings → Pages**. The first build takes about 2–3 minutes. Later builds
 take about 1 minute because Godot is cached.
+
+---
+
+## Custom domain: planet.christophergoot.com (Cloudflare DNS)
+
+Do these steps after the first successful deploy to `github.io`.
+
+### 1. (Recommended) Verify the domain with GitHub
+
+This stops anyone else's GitHub Pages site from claiming a subdomain of
+`christophergoot.com`.
+
+1. GitHub → your **profile picture → Settings → Pages** (account settings, not
+   repo settings) → **Add a domain** → enter `christophergoot.com`.
+2. GitHub shows a TXT record, something like
+   `_github-pages-challenge-christophergoot` with a random value.
+3. In **Cloudflare → christophergoot.com → DNS → Records → Add record**:
+   - Type **TXT**, Name `_github-pages-challenge-christophergoot`,
+     Content: the value GitHub showed.
+4. Back in GitHub, click **Verify**. DNS can take a few minutes.
+
+### 2. Add the DNS record in Cloudflare
+
+**Cloudflare → christophergoot.com → DNS → Records → Add record**:
+
+| Type | Name | Target | Proxy status | TTL |
+|---|---|---|---|---|
+| `CNAME` | `planet` | `christophergoot.github.io` | **DNS only** (grey cloud) | Auto |
+
+- The target is your GitHub user domain only: no `/planet-sim`, no `https://`.
+- Keep the proxy **off** (grey cloud). GitHub needs to see its own IPs to issue
+  the HTTPS certificate, and the orange-cloud proxy hides them.
+
+### 3. Set the custom domain on the repo
+
+1. **Repo → Settings → Pages → Custom domain** → enter
+   `planet.christophergoot.com` → **Save**.
+2. Wait for the DNS check to pass (green "DNS check successful"). This usually
+   takes a few minutes, up to an hour.
+3. Wait for the certificate. When **Enforce HTTPS** becomes clickable
+   (usually 15–60 minutes), tick it.
+
+This site deploys from GitHub Actions, so the domain lives in the repo
+settings, not in a `CNAME` file. GitHub ignores `CNAME` files for Actions
+deployments, so there's nothing to commit.
+
+### 4. Check it
+
+```bash
+dig +short planet.christophergoot.com CNAME   # -> christophergoot.github.io.
+curl -sI https://planet.christophergoot.com | head -1   # -> HTTP/2 200
+```
+
+### Optional: turning the Cloudflare proxy on later
+
+Once **Enforce HTTPS** is ticked and working, you *may* switch the record to
+**Proxied** (orange cloud) for Cloudflare caching. If you do, set
+**SSL/TLS → Overview → Encryption mode** to **Full (strict)**. "Flexible" causes
+an endless redirect loop with GitHub's HTTPS enforcement. If you leave the
+proxy on, GitHub can't renew its certificate, so DNS-only is the simplest
+setup.
+
+A proxied record also lets Cloudflare add the `Cross-Origin-Opener-Policy` and
+`Cross-Origin-Embedder-Policy` headers (via **Rules → Transform Rules → Modify
+Response Header**), which multi-threaded Godot web builds need. This MVP is
+single-threaded, so it isn't needed now.
 
 ---
 
@@ -127,4 +191,7 @@ Alternatively, with a Web export preset present, the editor's **Remote Debug /
 | Export step: preset "Web" not found | `export_presets.cfg` must be committed (it is not git-ignored in this repo). |
 | Page shows "The following features required to run Godot projects on the Web are missing: Cross Origin Isolation / SharedArrayBuffer" | Thread support got switched back on in the export preset. Turn **Thread Support** off in the Web preset and commit `export_presets.cfg`. |
 | Page shows WebGL 2 errors | The browser or GPU has no WebGL 2. Try a current Chrome, Firefox or Edge, or Safari 15+. |
+| Custom domain: "DNS check unsuccessful" / "improperly configured" | The `planet` CNAME must point to `christophergoot.github.io` with the Cloudflare proxy **off**. Wait for DNS to propagate, then click **Check again** or remove and re-add the domain. |
+| Custom domain: "Enforce HTTPS" stays greyed out | Certificate not issued yet. Keep the record DNS-only and wait up to 24 h. Removing and re-adding the custom domain restarts issuance. |
+| `ERR_TOO_MANY_REDIRECTS` on the custom domain | Cloudflare proxy is on with SSL mode "Flexible". Switch the record to DNS only, or set SSL mode to **Full (strict)**. |
 | Old version still showing after a deploy | Hard-refresh (Ctrl/Cmd+Shift+R). Pages caches for up to ~10 minutes. |

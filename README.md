@@ -17,7 +17,7 @@ Everything is built in code from `scenes/main.tscn` → `scripts/main.gd`.
 ### In the browser
 
 Every push to `main` is exported to WebAssembly and published to GitHub Pages at
-`https://<your-github-username>.github.io/planet-sim/`. See **[DEPLOY.md](DEPLOY.md)**
+**https://planet.christophergoot.com/**. See **[DEPLOY.md](DEPLOY.md)**
 for the one-time setup, how the pipeline works, local web testing and
 troubleshooting.
 
