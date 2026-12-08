@@ -130,8 +130,8 @@ extends Resource
 ## more than half a terrain vertex per step).
 @export var plate_step_years: float = 1.0e6
 ## Uplift where continents collide / at volcanic arcs (km per million years).
-@export var collision_uplift_km_per_myr: float = 0.4
-@export var arc_uplift_km_per_myr: float = 0.15
+@export var collision_uplift_km_per_myr: float = 1.5
+@export var arc_uplift_km_per_myr: float = 0.5
 ## Depth of new crust at mid-ocean ridges, as a share of the deepest ocean.
 @export var ridge_depth_fraction: float = 0.45
 ## Share of the remaining depth/height lost per million years: ocean floor

@@ -1,0 +1,119 @@
+# Tuning life and evolution
+
+Every parameter lives in `config/biosphere.tres` (open it in the Godot
+inspector; each field has a tooltip). The script defaults in
+`scripts/life/biosphere_config.gd` match that file.
+
+A healthy biosphere sits between two failure modes:
+
+- **Collapse**: biomass or species count falls to almost nothing and stays there.
+- **Monoculture**: one species takes most of the planet and new species can't
+  hold on.
+
+## Measure first
+
+Tune with the headless runner rather than by watching the window. It is
+deterministic, so the same settings always give the same result.
+
+```bash
+godot --headless -s tools/life_headless.gd -- --ticks 3000 --every 250
+```
+
+Try a change without editing the config:
+
+```bash
+godot --headless -s tools/life_headless.gd -- --ticks 3000 --every 250 --set niche_width=0.15,mutation_rate_per_myr=3
+```
+
+Other options: `--planet N` (terrain seed), `--seed N` (life RNG seed).
+
+How to read a line:
+
+| Column | Meaning | Healthy (Earth defaults, 300–550 Myr) |
+|---|---|---|
+| `species` | living species (capped at `max_species`) | climbs toward the cap |
+| `ever` | species that ever existed | keeps rising: turnover is happening |
+| `eff` | effective number of species (inverse Simpson on biomass) | 15–35; below ~5 means monoculture |
+| `top` | biomass share of the largest species | under ~25% |
+| `photo` | species that mainly photosynthesise | appears after a few hundred Myr |
+| `biomass` | total biomass (1.0 = one tile at full capacity) | grows, then levels off |
+| `ms/tick` | cost of a tick | 30–55 ms on a desktop |
+
+Reference results with the defaults (one tick = 100,000 years):
+
+| Run | 550 Myr species | eff | top |
+|---|---|---|---|
+| Earth defaults | 198 | 32.6 | 10% |
+| `speciation_distance=0.3` | 59 | 8.9 | 24% |
+| planet 7 (17% land), 450 Myr | 189 | 21.3 | 15% |
+
+## Knobs to try first
+
+1. **`origin_delay_years`** (1e8). Set it to `1e7` to see life almost
+   immediately. Raise `origin_chance_per_myr` if the first cell is slow to arrive.
+2. **`years_per_tick`** (100,000) and **`frame_budget_ms`** (10). These set
+   speed against smoothness. A bigger tick makes evolution faster per frame
+   but coarser. The main clock slows itself down to match how many years
+   evolution has finished (the clock note says so).
+3. **`niche_width`** (0.12). This is the main lever on diversity. Narrower
+   niches mean species compete less, so more of them coexist. Wider niches
+   push toward monoculture.
+4. **`speciation_distance`** (0.22). This is the genetic distance at which a
+   population becomes a new species. Raise it for fewer, broader species;
+   lower it for a bushier tree, which reaches the cap sooner.
+5. **`mutation_rate_per_myr`** and **`mutation_size`** (2, 0.06). Together
+   they set the pace of change. Too low and nothing speciates; too high and
+   species lose their adaptations.
+
+## If life collapses
+
+- Lower **`extinction_biomass`**. Sparse populations are removed less often.
+- Raise **`chemo_yield`**. Vent life is the bootstrap; if it can't hold on,
+  nothing else follows.
+- Lower **`tolerance_cost`**, **`reproduction_cost`** and
+  **`dispersal_cost`**. Every trait divides energy; when costs are too high,
+  no genome breaks even.
+- Raise **`dispersal_rate`**, or lower **`min_migrant_factor`**, so
+  populations can reach new tiles and refill empty ones.
+- Check **plates**: high `vent_decay_per_myr` with few ridges starves vent life.
+
+## If one species takes over
+
+- Narrow **`niche_width`**.
+- Lower **`speciation_distance`**, or raise the mutation settings.
+- Raise **`tolerance_cost`**. Generalists pay more, so specialists win locally.
+- Lower **`size_advantage`**. Big bodies win competition; a lower value
+  weakens that edge.
+- Lower **`dispersal_rate`**. Isolation gives local species time to diverge.
+
+## Photosynthesis and land
+
+- **`photo_threshold`** / **`photo_full`** set how much light photosynthesis
+  needs. A lower threshold makes it appear sooner.
+- **`photo_yield`** compared with **`chemo_yield`** decides how much
+  photosynthesis pays off. It needs to beat chemosynthesis away from vents.
+- Land is hard on purpose: dryness, UV and the habitat gene all count against
+  it. To make land easier, lower **`uv_base`**, lower
+  **`uv_tolerance_cost`**, or raise **`coast_moisture_hops`**. Land
+  colonisation is rare with the defaults.
+
+## Species cap and speed
+
+- **`max_species`** (200). With the defaults the cap is reached around
+  450–500 Myr. After that, near-identical species merge (within
+  **`cap_merge_distance`**). A higher cap costs CPU: tick time grows with
+  species count.
+- **`slots_per_tile`** (6). This is how many populations a tile can hold. It
+  is the biggest single cost in the hot loop.
+- **`speciation_interval_ticks`** and **`environment_interval_ticks`** control
+  how often the expensive passes run.
+
+## Plates
+
+- **`plate_count`** and **`plate_speed_*`** set how fast basins open and
+  close. Splitting and joining continents drives speciation by isolation.
+- **`collision_uplift_km_per_myr`**, **`erosion_per_myr`** and
+  **`slope_smoothing_per_myr`** together set mountain height. Check them with
+  `tools/plates_headless.gd`.
+- Set **`plates_enabled`** to false to freeze the terrain. This makes runs
+  cheaper and easier to compare.

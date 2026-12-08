@@ -1,9 +1,9 @@
 # Planet Sim
 
-A Godot 4 planet simulator. The long-term goal is life and evolution; this MVP
-covers the physical world: a configurable rocky, ocean-covered planet with
-moons, real-physics orbits and tides, a star, an atmosphere and a climate
-with seasons, ice caps and greenhouse warming.
+A Godot 4 planet simulator: a configurable rocky, ocean-covered planet with
+moons, real-physics orbits and tides, a star, an atmosphere, a climate with
+seasons, ice caps and greenhouse warming, drifting tectonic plates, and life
+that starts as vent microbes and evolves over geological time.
 
 ![icon](icon.svg)
 
@@ -100,6 +100,97 @@ spread and retreat. Untick
 
 **Click and drag** rotates the view freely, **mouse wheel** zooms and
 **Reset view** puts the poles back at top and bottom.
+
+## Life and evolution
+
+Once a planet is locked in, life can begin (`scripts/life/`). Every tuning
+parameter is in **`config/biosphere.tres`** (open it in the Godot inspector);
+**[docs/LIFE_TUNING.md](docs/LIFE_TUNING.md)** explains which ones to change
+and why.
+
+**What happens.** After `origin_delay_years` (100 million years by default),
+chemosynthetic microbes appear at a hydrothermal vent in liquid water. They
+spread across the sea floor, mutate, adapt to local temperatures and split
+into species. Photosynthesis is a "leap": it only pays off once the
+photosynthesis gene passes a threshold, so it takes a long time (often a few
+hundred million years) to appear, and then life spreads into the sunlit
+ocean. The event log notes the milestones: the origin of life, the first new
+species, species counts, photosynthesis, aerobic life, life on land and mass
+extinctions.
+
+**The Life panel** (right):
+
+- **Map overlay**: *Biomass* (light to dark orange, log scale), *Dominant
+  species* (each tile in the colour of its most abundant species; related
+  species have similar colours), *Plates*, or *Off*.
+- **Graphs** of living species and total biomass over time (hover for values).
+- **Most abundant species**, with a plain description of each genome.
+- **Family tree…**: every species that ever lived, branching over time;
+  extinct branches are faded. Mouse wheel zooms, drag pans, hover for details.
+
+**Time.** Evolution runs in fixed ticks of `years_per_tick` (100,000 years),
+separate from the frame rate, within `frame_budget_ms` per frame (a tick can
+pause mid-way and resume next frame). When it can't keep up with the chosen
+speed, the clock slows to match and the panel says so: at full speed expect
+roughly 0.3–2 million years per second depending on how much life there is
+and the machine (slower in the browser). Runs are reproducible: the same
+planet, config and `rng_seed` give the same history.
+
+### How it works
+
+- **Tiles**: the 2,562 vertices of a subdivided icosahedron (~200,000 km²
+  each on Earth). Each tile reads its temperature (from the climate band,
+  minus 6.5 °C/km on land), sunlight, a moisture estimate (coasts and rain
+  belts), nutrients (rich shelves, poor open ocean), UV (star temperature,
+  ozone from O2), habitat (open ocean → coast → highlands), salinity and vent
+  energy (`scripts/life/tile_environment.gd`).
+- **Genome** (`scripts/life/genome.gd`): 20 floats in 0..1. Environment:
+  optimal temperature and tolerance, moisture and tolerance, salinity,
+  habitat and tolerance, UV tolerance. Metabolism: chemosynthesis,
+  photosynthesis and heterotrophy weights (their shares split the energy
+  budget) and aerobic. Ecology: body size, reproduction rate, dispersal, diet.
+  Body plan (stored for later): symmetry, segments, limbs, pigment hue.
+- **Populations** live in flat arrays: each tile has 6 slots, each holding a
+  species id, a biomass and the population's own genome
+  (`scripts/life/biosphere.gd`). Per tick:
+  1. **Fitness and capacity**: Gaussian match of temperature, moisture,
+     salinity and habitat, a UV penalty, times energy (vent energy for
+     chemosynthesis, sunlight × nutrients for photosynthesis, an aerobic
+     bonus when there's oxygen), times trait costs.
+  2. **Growth and competition**: Lotka–Volterra with niche overlap from
+     resource use (energy source and habitat zone), as a stable
+     Beverton–Holt step. Bigger bodies compete harder but grow slower.
+  3. **Dispersal** to a random neighbour; migrants into unsuitable habitat or
+     salinity die (land–sea barriers). Arriving migrants blend their genes
+     into the local population of their species (gene flow).
+  4. **Mutation**: large populations spin off variants with 1–3 changed genes,
+     which compete with the parent (selection).
+  5. **Speciation**: every 10 ticks, populations that have drifted past
+     `speciation_distance` from their species' mean genome become a new
+     species. Isolation (plates, barriers, distance, climate) lets that happen.
+  6. **Extinction**: populations below `extinction_biomass` die; a species
+     with none left is extinct. At `max_species` near-identical species merge.
+- **Trade-offs** keep any one species from winning everywhere: wide
+  tolerances lower peak fitness, fast reproduction and dispersal cost
+  capacity, UV tolerance costs energy, and photosynthesis competes with
+  chemosynthesis for the same energy budget.
+
+Not modelled yet (planned): consumers and food webs, life changing the
+atmosphere (O2, CO2), multicellularity, individual creatures, and biome
+colours from pigments.
+
+### Plate tectonics
+
+With `plates_enabled` (on by default), the continents drift
+(`scripts/geology/plates.gd`). The crust is a set of particles on 8 rigid
+plates turning about their own poles at 2–8 cm per year. Where plates
+converge, ocean crust subducts under continents (volcanic arcs) and
+continents collide (mountain belts); where they separate, new ocean crust
+forms at mid-ocean ridges with hydrothermal vents, which is where life finds
+chemical energy. Old sea floor sinks, mountains erode, and sea level is kept at
+the planet's water share. The terrain mesh is redrawn every couple of
+seconds. The climate still only knows latitude bands, so moving continents
+change life's habitats but not the temperature.
 
 ## Physics
 
@@ -219,9 +310,56 @@ scripts/climate.gd          # Energy-balance climate: temperature, seasons, ice
 scripts/tidal_evolution.gd  # Long-term spin and orbit evolution, events
 scripts/time_format.gd      # Clock, speed and duration formatting
 scripts/control_panel.gd    # Setup sliders and running-mode timeline UI
+scripts/geology/plates.gd   # Plate tectonics: drifting crust, ridges, arcs, mountains
+scripts/life/               # Life and evolution:
+  biosphere_config.gd       #   every tuning parameter (values in config/biosphere.tres)
+  genome.gd                 #   20-gene float genome helpers (flat arrays)
+  tile_grid.gd              #   2,562-tile icosphere grid, neighbours, nearest lookup
+  tile_environment.gd       #   per-tile temperature, light, moisture, nutrients, UV, vents
+  species_registry.gd       #   every species ever: parent, origin, extinction, colour
+  biosphere.gd              #   the simulation: growth, dispersal, mutation, speciation
+  biosphere_overlay.gd      #   map overlay texture (biomass, dominant species, plates)
+  life_panel.gd             #   right-hand Life panel
+  history_graph.gd          #   species / biomass graphs
+  family_tree_view.gd       #   family tree of all species
+config/biosphere.tres       # Life and plate tuning parameters
+docs/LIFE_TUNING.md         # Tuning guide: collapse vs monoculture
+tools/                      # Headless checks (see below)
 export_presets.cfg          # "Web" export preset used by CI
 .github/workflows/deploy-web.yml  # Web export + GitHub Pages deploy
 ```
+
+## Headless tools
+
+Run these from the project folder with the Godot binary (`godot` below):
+
+```bash
+godot --headless -s tools/life_headless.gd -- --ticks 3000 --every 300
+```
+
+runs life on the Earth-like planet without graphics and prints species
+counts, diversity, biomass, plates and timing; `--planet N` uses random planet
+`N`, `--seed N` a different life seed, `--set name=value,...` overrides config
+values. Same arguments give the same checksum.
+
+```bash
+godot --headless -s tools/plates_headless.gd
+```
+
+prints relief, collisions and ridges every 100 million years.
+
+```bash
+godot --headless -s tools/scene_smoke.gd
+```
+
+runs the real scene at top speed with life starting at once.
+
+```bash
+xvfb-run godot -s tools/screenshot.gd -- --out shot.png --frames 1500 --mode 2
+```
+
+saves a screenshot (needs a display; `--mode` 0 off, 1 biomass, 2 dominant
+species, 3 plates; `--tree 1` opens the family tree).
 
 ## Roadmap ideas
 
@@ -229,4 +367,9 @@ export_presets.cfg          # "Web" export preset used by CI
 - Red giant phase, binary stars
 - Climate: rainfall and biomes, CO2 weathering thermostat, oceans boiling away
 - Intertidal zones as habitat, which would link tides to the start of life
-- Life and evolution simulation (may move hot loops to C# or GDExtension)
+- Life, next steps: consumers and food webs, atmosphere feedback (Great
+  Oxidation, CO2 drawdown), multicellularity and land plants, zoom-in
+  creatures, biome colours from pigments
+- Move the life hot loops (`biosphere.gd` `_grow`, `_migrate`) to a
+  GDExtension; the data is already in flat arrays
+- Climate that sees continents (land vs sea per band), rainfall

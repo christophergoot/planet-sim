@@ -1,6 +1,7 @@
 extends SceneTree
 ## Headless run of the life simulation, without the 3D scene.
 ##   godot --headless -s tools/life_headless.gd -- [--ticks N] [--seed S] [--planet S] [--every N]
+##       [--set name=value,name=value]   (override BiosphereConfig values)
 ## Builds an Earth-like planet (or a random one with --planet), starts life
 ## straight away, runs N ticks and prints a line every --every ticks.
 ## Prints a checksum at the end: two runs with the same arguments must match.
@@ -26,6 +27,11 @@ func _init() -> void:
 	bio.max_ticks_per_frame = 1 << 30
 	if args.has("seed"):
 		bio.rng_seed = int(args["seed"])
+	if args.has("set"):
+		for pair in String(args["set"]).split(","):
+			var kv := pair.split("=")
+			bio.set(kv[0], str_to_var(kv[1]))
+			print("set %s = %s" % [kv[0], bio.get(kv[0])])
 	var built := PlanetGenerator.build_planet(cfg, 6.371, 1000.0)
 	var t0 := Time.get_ticks_msec()
 	var b := Biosphere.new(cfg, bio, built["elev"])
@@ -72,8 +78,17 @@ func _line(b) -> String:
 			if e >= 0.0:
 				landv += 1
 		geo = "  [land %.0f%%, peak %.1f km, plate steps %d]" % [100.0 * landv / b.plates.elev.size(), hi, b.plates.steps]
-	return "%7.1f Myr  species %3d (ever %4d, photo %3d)  biomass %8.2f (land %7.2f)  tiles %4d%s" % [
-			b.year / 1.0e6, b.living_species(), b.reg.count, photo, b.total_biomass, land, occupied, geo]
+	# Monoculture check: the largest species' share of biomass, and the
+	# effective number of species (inverse Simpson index).
+	var top := 0.0
+	var simpson := 0.0
+	for id in b.reg.living:
+		var share: float = b.reg.biomass[id] / maxf(b.total_biomass, 1.0e-9)
+		top = maxf(top, share)
+		simpson += share * share
+	return "%7.1f Myr  species %3d (ever %4d, eff %5.1f, top %3d%%, photo %3d)  biomass %7.1f (land %5.1f)  tiles %4d%s" % [
+			b.year / 1.0e6, b.living_species(), b.reg.count, 1.0 / maxf(simpson, 1.0e-9), roundi(top * 100.0),
+			photo, b.total_biomass, land, occupied, geo]
 
 
 ## Biomass-weighted average of each gene over all populations, and tile stats.
