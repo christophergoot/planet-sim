@@ -63,7 +63,9 @@ var _tide_interval := TIDE_INTERVAL
 
 
 func _ready() -> void:
+	randomize()
 	cfg = PlanetConfig.new()
+	cfg.randomize_earthlike()
 	if OS.has_feature("web"):
 		_tide_interval = TIDE_INTERVAL_WEB
 	_view_basis = _default_view()
@@ -193,10 +195,8 @@ func _lock_in() -> void:
 
 
 func _new_planet() -> void:
-	cfg = _initial.clone()
-	for m in cfg.moons:
-		m.erase("label")
-		m.erase("lock_logged")
+	cfg = PlanetConfig.new()
+	cfg.randomize_earthlike()
 	_phase = Phase.SETUP
 	_events.clear()
 	for m in _moons:

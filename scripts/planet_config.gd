@@ -66,6 +66,31 @@ func clone() -> Resource:
 	return c
 
 
+## A random planet that stays familiar: every physical setting is drawn
+## uniformly within ±50% of Earth's value, with 0–3 moons each within ±50% of
+## the Moon. Display settings are left at their defaults.
+func randomize_earthlike() -> void:
+	reset_earth_like()
+	diameter_km = _vary(12742.0)
+	rotation_rpm = _vary(1.0 / 1436.0)
+	water_percent = minf(roundf(_vary(71.0)), 100.0)
+	terrain_height_km = snappedf(_vary(20.0), 0.5)
+	grouping = roundf(_vary(35.0))
+	terrain_seed = randi() % 100000
+	moons.clear()
+	for i in randi_range(0, MAX_MOONS - 1):
+		moons.append({
+			"diameter_km": snappedf(_vary(3474.0), 10.0),
+			"distance_radii": snappedf(_vary(60.3), 0.1),
+			"inclination_deg": snappedf(_vary(5.1), 0.5),
+		})
+
+
+## Uniform random value within ±50% of v.
+static func _vary(v: float) -> float:
+	return v * randf_range(0.5, 1.5)
+
+
 static func default_moon(index: int) -> Dictionary:
 	var diameters := [3474.0, 1500.0, 900.0, 400.0]
 	var distances := [60.3, 20.0, 35.0, 9.0]

@@ -143,6 +143,19 @@ func _build() -> void:
 	phase.add_theme_font_size_override("font_size", 13)
 	phase.add_theme_color_override("font_color", NOTE_COLOR)
 	box.add_child(phase)
+	var presets := HBoxContainer.new()
+	var random_btn := Button.new()
+	random_btn.text = "Randomize"
+	random_btn.tooltip_text = "Random planet within ±50% of Earth, with 0–3 moons"
+	random_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	random_btn.pressed.connect(_on_randomize)
+	presets.add_child(random_btn)
+	var reset_btn := Button.new()
+	reset_btn.text = "Earth-like"
+	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reset_btn.pressed.connect(_on_reset)
+	presets.add_child(reset_btn)
+	box.add_child(presets)
 
 	# --- Planet ---
 	_header(box, "Planet")
@@ -188,10 +201,6 @@ func _build() -> void:
 	_slider(box, "Tide exaggeration", 0, 50000, 100, cfg, "tide_exaggeration", false,
 			_fmt_times, "")
 
-	var reset_btn := Button.new()
-	reset_btn.text = "Reset to Earth-like"
-	reset_btn.pressed.connect(_on_reset)
-	box.add_child(reset_btn)
 
 	_view_controls(box)
 
@@ -318,7 +327,7 @@ func _build_running() -> void:
 
 	_confirm = ConfirmationDialog.new()
 	_confirm.title = "Start a new planet?"
-	_confirm.dialog_text = "This discards the running planet and its history.\nSetup starts from the settings you locked in."
+	_confirm.dialog_text = "This discards the running planet and its history.\nSetup starts with a new random planet."
 	_confirm.ok_button_text = "Discard and set up"
 	_confirm.confirmed.connect(func() -> void: new_planet_requested.emit())
 	add_child(_confirm)
@@ -479,6 +488,15 @@ func _on_new_seed() -> void:
 
 func _on_reset() -> void:
 	cfg.reset_earth_like()
+	_rebuild_all()
+
+
+func _on_randomize() -> void:
+	cfg.randomize_earthlike()
+	_rebuild_all()
+
+
+func _rebuild_all() -> void:
 	_build()
 	terrain_changed.emit()
 	moons_changed.emit()

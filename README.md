@@ -30,6 +30,13 @@ The sim has two phases.
 
 ### 1. Setup
 
+Each setup starts with a **random planet** that stays familiar: every physical
+setting is drawn within ±50% of Earth's value (diameter, day length, water,
+terrain height, land grouping), with a new terrain seed and 0–3 moons, each
+within ±50% of the Moon's size, distance and tilt. **Randomize** rolls a new
+one and **Earth-like** loads Earth. The display exaggerations keep their
+defaults.
+
 The left panel edits the planet live, and a preview animates it at 4 h/s.
 Terrain rebuilds about 0.2 s after you stop dragging a slider.
 
@@ -61,7 +68,7 @@ evolution*).
 - **Physics (live)** shows the current day length and moon orbits next to
   their starting values, and how fast they are changing.
 - **New planet…** (with a confirmation) discards the running planet and goes
-  back to setup, starting from the settings you locked in.
+  back to setup with a new random planet.
 
 When the spin or an orbit would turn more than ~2 times per second on screen,
 it's drawn slowed down so it doesn't alias into flicker, and a note says so.
