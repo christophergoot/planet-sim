@@ -1,0 +1,186 @@
+extends RefCounted
+## The genome: a fixed-size block of floats, every gene in 0..1.
+##
+## Genomes are never objects. They live in flat PackedFloat32Arrays (one
+## block of SIZE floats per population or species), and these static helpers
+## take the array plus an offset, so the hot loops stay data-oriented and the
+## layout ports directly to a GDExtension / compute version.
+##
+## Real-world meaning of each gene (see the *_k / *_m helpers):
+##   Environment: optimal temperature + tolerance, moisture + tolerance,
+##                salinity, habitat (open ocean 0 .. coast 0.5 .. highlands 1)
+##                + tolerance, UV tolerance
+##   Metabolism:  CHEMO, PHOTO, HETERO are weights (their shares split the
+##                energy budget, so they can evolve smoothly), AEROBIC
+##   Ecology:     body size, reproduction rate, dispersal, diet (unused yet)
+##   Body plan:   symmetry, segments, limbs, pigment hue (stored for later)
+
+enum {
+	TEMP_OPT, TEMP_TOL, MOIST_OPT, MOIST_TOL, SALT_OPT, HABITAT_OPT, HABITAT_TOL, UV_TOL,
+	CHEMO, PHOTO, HETERO, AEROBIC,
+	BODY_SIZE, REPRO, DISPERSAL, DIET,
+	SYMMETRY, SEGMENTS, LIMBS, PIGMENT,
+}
+const SIZE := 20
+
+const NAMES := [
+	"Optimal temperature", "Temperature tolerance", "Moisture preference", "Moisture tolerance",
+	"Salinity preference", "Habitat (ocean → land)", "Habitat tolerance", "UV tolerance",
+	"Chemosynthesis", "Photosynthesis", "Heterotrophy", "Aerobic",
+	"Body size", "Reproduction rate", "Dispersal", "Diet",
+	"Symmetry", "Segments", "Limbs", "Pigment hue",
+]
+
+## Weight of each gene in the genetic distance. Ecological genes count fully;
+## body-plan genes drift neutrally for now and count less.
+const DISTANCE_WEIGHTS := [
+	1.0, 0.6, 0.6, 0.4, 0.6, 1.0, 0.4, 0.4,
+	1.0, 1.0, 0.6, 0.8,
+	0.8, 0.6, 0.4, 0.2,
+	0.3, 0.3, 0.3, 0.3,
+]
+
+## Relative mutation step per gene (x BiosphereConfig.mutation_size).
+const MUTATION_SCALE := [
+	0.6, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+	1.0, 1.0, 1.0, 1.0,
+	1.0, 1.0, 1.0, 1.0,
+	1.5, 1.5, 1.5, 1.5,
+]
+
+const TEMP_MIN_K := 240.0
+const TEMP_RANGE_K := 140.0
+
+
+# --- Gene -> real units --------------------------------------------------------
+
+static func temp_opt_k(g: float) -> float:
+	return TEMP_MIN_K + TEMP_RANGE_K * g
+
+
+static func temp_opt_gene(k: float) -> float:
+	return clampf((k - TEMP_MIN_K) / TEMP_RANGE_K, 0.0, 1.0)
+
+
+## Temperature tolerance (Gaussian sigma, K).
+static func temp_tol_k(g: float) -> float:
+	return 2.0 + 28.0 * g
+
+
+static func moist_tol(g: float) -> float:
+	return 0.05 + 0.6 * g
+
+
+static func habitat_tol(g: float) -> float:
+	return 0.03 + 0.35 * g
+
+
+## Body length in metres: 1 µm (gene 0) to 1 m (gene 1), logarithmic.
+static func body_size_m(g: float) -> float:
+	return pow(10.0, -6.0 + 6.0 * g)
+
+
+## Shares of the metabolism weights {chemo, photo, hetero}, summing to 1.
+static func metabolism_shares(g: PackedFloat32Array, o: int) -> Vector3:
+	var c := g[o + CHEMO]
+	var p := g[o + PHOTO]
+	var h := g[o + HETERO]
+	var s := c + p + h
+	if s < 1.0e-6:
+		return Vector3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+	return Vector3(c / s, p / s, h / s)
+
+
+# --- Operations ------------------------------------------------------------------
+
+static func weights() -> PackedFloat32Array:
+	return PackedFloat32Array(DISTANCE_WEIGHTS)
+
+
+## Weighted Euclidean distance between genome a[ao..] and b[bo..].
+static func distance(a: PackedFloat32Array, ao: int, b: PackedFloat32Array, bo: int,
+		w: PackedFloat32Array) -> float:
+	var s := 0.0
+	for i in SIZE:
+		var d := a[ao + i] - b[bo + i]
+		s += w[i] * d * d
+	return sqrt(s)
+
+
+## Copies one genome block.
+static func copy(src: PackedFloat32Array, so: int, dst: PackedFloat32Array, do: int) -> void:
+	for i in SIZE:
+		dst[do + i] = src[so + i]
+
+
+## dst = (dst * wd + src * ws) / (wd + ws): gene flow when populations mix.
+static func blend(dst: PackedFloat32Array, do: int, wd: float,
+		src: PackedFloat32Array, so: int, ws: float) -> void:
+	var t := ws / maxf(wd + ws, 1.0e-12)
+	for i in SIZE:
+		dst[do + i] += (src[so + i] - dst[do + i]) * t
+
+
+## Changes 1-3 random genes by a Gaussian step, reflected into 0..1.
+static func mutate(g: PackedFloat32Array, o: int, rng: RandomNumberGenerator, size: float) -> void:
+	var n := 1 + rng.randi() % 3
+	for _k in n:
+		var i := rng.randi() % SIZE
+		var v: float = g[o + i] + rng.randfn(0.0, size * float(MUTATION_SCALE[i]))
+		if v < 0.0:
+			v = -v
+		if v > 1.0:
+			v = 2.0 - v
+		g[o + i] = clampf(v, 0.0, 1.0)
+
+
+## The first microbe: a chemosynthetic vent dweller adapted to its birthplace.
+static func founder(g: PackedFloat32Array, o: int, rng: RandomNumberGenerator,
+		temp_k: float, habitat: float) -> void:
+	g[o + TEMP_OPT] = temp_opt_gene(temp_k)
+	g[o + TEMP_TOL] = 0.3
+	g[o + MOIST_OPT] = 1.0
+	g[o + MOIST_TOL] = 0.3
+	g[o + SALT_OPT] = 1.0
+	g[o + HABITAT_OPT] = habitat
+	g[o + HABITAT_TOL] = 0.3
+	g[o + UV_TOL] = 0.2
+	g[o + CHEMO] = 1.0
+	g[o + PHOTO] = 0.0
+	g[o + HETERO] = 0.0
+	g[o + AEROBIC] = 0.0
+	g[o + BODY_SIZE] = 0.02
+	g[o + REPRO] = 0.6
+	g[o + DISPERSAL] = 0.5
+	g[o + DIET] = 0.0
+	g[o + SYMMETRY] = rng.randf() * 0.2
+	g[o + SEGMENTS] = rng.randf() * 0.1
+	g[o + LIMBS] = 0.0
+	g[o + PIGMENT] = rng.randf()
+
+
+## One-line plain description of a genome, for tooltips and the tree.
+static func describe(g: PackedFloat32Array, o: int) -> String:
+	var sh := metabolism_shares(g, o)
+	var food := "chemosynthetic"
+	if sh.y >= sh.x and sh.y >= sh.z:
+		food = "photosynthetic"
+	elif sh.z > sh.x:
+		food = "heterotroph"
+	var hab := g[o + HABITAT_OPT]
+	var where := "open ocean"
+	if hab > 0.55:
+		where = "land"
+	elif hab > 0.25:
+		where = "coastal seas"
+	return "%s%s, %s, %.0f °C ±%.0f, %s" % [
+		"aerobic " if g[o + AEROBIC] > 0.5 else "", food, where,
+		temp_opt_k(g[o + TEMP_OPT]) - 273.15, temp_tol_k(g[o + TEMP_TOL]), _fmt_size(body_size_m(g[o + BODY_SIZE]))]
+
+
+static func _fmt_size(m: float) -> String:
+	if m < 1.0e-3:
+		return "%.0f µm" % (m * 1.0e6)
+	if m < 1.0:
+		return "%.0f mm" % (m * 1.0e3)
+	return "%.1f m" % m

@@ -159,7 +159,9 @@ static func face_latitudes(unit: PackedVector3Array, tris: PackedInt32Array) -> 
 
 
 ## Builds the planet's terrain.
-## cfg is a PlanetConfig. Returns {"mesh": ArrayMesh, "land_fraction": float}.
+## cfg is a PlanetConfig. Returns {"mesh": ArrayMesh, "land_fraction": float,
+## "elev": PackedFloat32Array (real elevation in km of every icosphere vertex;
+## the life grid reads the first 2,562)}.
 static func build_planet(cfg, vis_radius: float, km_per_unit: float) -> Dictionary:
 	var ico := icosphere(PLANET_SUBDIV)
 	var unit: PackedVector3Array = ico["verts"]
@@ -237,6 +239,7 @@ static func build_planet(cfg, vis_radius: float, km_per_unit: float) -> Dictiona
 	return {
 		"mesh": flat_mesh(positions, tris, face_colors, face_uv),
 		"land_fraction": float(land) / float(n),
+		"elev": elev,
 	}
 
 
