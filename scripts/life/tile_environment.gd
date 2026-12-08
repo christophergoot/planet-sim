@@ -164,7 +164,7 @@ static func procedural_vents(grid, elev: PackedFloat32Array, seed_value: int) ->
 	out.resize(grid.count)
 	for t in grid.count:
 		var d: Vector3 = grid.dirs[t]
-		var ridge := clampf(1.0 - absf(noise.get_noise_3dv(d)) * 3.5, 0.0, 1.0)
+		var ridge := clampf(1.0 - absf(noise.get_noise_3dv(d)) * 6.0, 0.0, 1.0)
 		ridge = pow(ridge, 1.5)
 		var hot := 0.0
 		for h in hotspots:

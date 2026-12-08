@@ -42,6 +42,7 @@ func _init() -> void:
 			print(_line(b) + "  (%.1f ms/tick)" % (float(now - last) / every))
 			last = now
 	print("total %.2f s for %d ticks" % [(Time.get_ticks_msec() - t0) / 1000.0, ticks])
+	_genes(b)
 	print("checksum %d" % _checksum(b))
 	quit()
 
@@ -64,6 +65,33 @@ func _line(b) -> String:
 			photo += 1
 	return "%7.1f Myr  species %3d (ever %4d, photo %3d)  biomass %8.2f (land %7.2f)  tiles %4d" % [
 			b.year / 1.0e6, b.living_species(), b.reg.count, photo, b.total_biomass, land, occupied]
+
+
+## Biomass-weighted average of each gene over all populations, and tile stats.
+func _genes(b) -> void:
+	var sum := PackedFloat64Array()
+	sum.resize(Genome.SIZE)
+	var w := 0.0
+	for i in b.slot_species.size():
+		if b.slot_species[i] < 0:
+			continue
+		var m: float = b.slot_biomass[i]
+		w += m
+		for k in Genome.SIZE:
+			sum[k] += b.slot_genome[i * Genome.SIZE + k] * m
+	var parts := PackedStringArray()
+	for k in Genome.SIZE:
+		parts.append("%s %.2f" % [Genome.NAMES[k], sum[k] / maxf(w, 1e-9)])
+	print("genes: " + ", ".join(parts))
+	var tb: PackedFloat32Array = b.tile_biomass()
+	var mx := 0.0
+	var slots_used := 0
+	for t in tb.size():
+		mx = maxf(mx, tb[t])
+	for i in b.slot_species.size():
+		if b.slot_species[i] >= 0:
+			slots_used += 1
+	print("max tile biomass %.3f, slots used %d" % [mx, slots_used])
 
 
 func _checksum(b) -> int:

@@ -10,7 +10,7 @@ extends Resource
 ## Seed for the life RNG. The same planet + config + seed gives the same history.
 @export var rng_seed: int = 12345
 ## Simulated years per evolution tick. Bigger = faster deep time, coarser steps.
-@export var years_per_tick: float = 50000.0
+@export var years_per_tick: float = 100000.0
 ## Real milliseconds per frame the evolution may use. When it can't keep up,
 ## the clock is held back so planet time and evolution time stay in step.
 @export var frame_budget_ms: float = 10.0
@@ -24,11 +24,11 @@ extends Resource
 # --- Tiles -------------------------------------------------------------------
 @export_group("Tiles")
 ## Population slots per tile: how many species/variants can share a tile.
-@export var slots_per_tile: int = 8
+@export var slots_per_tile: int = 6
 ## Biomass of a fully productive tile (arbitrary units: 1 = a rich tile).
 @export var capacity_scale: float = 1.0
 ## Below this a population dies out.
-@export var extinction_biomass: float = 0.002
+@export var extinction_biomass: float = 0.0005
 
 # --- Origin of life ------------------------------------------------------------
 @export_group("Origin of life")
@@ -46,16 +46,17 @@ extends Resource
 ## Growth rate per tick at the fastest reproduction gene (populations relax
 ## toward carrying capacity; a tick is far longer than a generation).
 @export var growth_rate: float = 0.8
-## Niche width: how different two populations must be (niche genes) to stop
-## competing. Smaller = more coexistence, larger = more competitive exclusion.
+## Niche width: how different two populations' resource use (energy-source
+## shares, habitat zone) must be to stop competing. Smaller = more
+## coexistence on a tile, larger = more competitive exclusion.
 @export var niche_width: float = 0.12
 ## Yield of chemosynthesis from vent energy.
-@export var chemo_yield: float = 1.0
+@export var chemo_yield: float = 0.5
 ## Yield of photosynthesis from light x nutrients.
 @export var photo_yield: float = 1.0
 ## Photosynthesis only works once the PHOTO gene passes this (a "leap": a
 ## fitness valley that must be crossed by drift).
-@export var photo_threshold: float = 0.15
+@export var photo_threshold: float = 0.1
 ## PHOTO gene value at which photosynthesis reaches full efficiency.
 @export var photo_full: float = 0.5
 ## Extra energy from aerobic respiration when oxygen is plentiful.
@@ -84,7 +85,7 @@ extends Resource
 ## highest dispersal gene.
 @export var dispersal_rate: float = 0.12
 ## Migrants smaller than this multiple of extinction_biomass don't settle.
-@export var min_migrant_factor: float = 1.5
+@export var min_migrant_factor: float = 1.0
 
 # --- Mutation and speciation -------------------------------------------------
 @export_group("Evolution")
@@ -101,7 +102,7 @@ extends Resource
 ## Variants of one species on one tile closer than this are merged back.
 @export var variant_merge_distance: float = 0.02
 ## Check for speciation every this many ticks.
-@export var speciation_interval_ticks: int = 4
+@export var speciation_interval_ticks: int = 10
 ## Hard cap on living species. At the cap, species closer than
 ## cap_merge_distance are merged; if none are, new species wait.
 @export var max_species: int = 200
