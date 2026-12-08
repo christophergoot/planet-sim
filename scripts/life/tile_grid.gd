@@ -1,6 +1,7 @@
 extends RefCounted
 ## The life grid: the vertices of a subdivision-4 icosphere (2,562 tiles, each
 ## ~200,000 km² on an Earth-sized planet), with 5 or 6 neighbours each.
+## Plate tectonics uses the same class at subdivision 5 (the terrain vertices).
 ##
 ## The terrain mesh is a subdivision-5 icosphere built by the same code, whose
 ## first 2,562 vertices are exactly these tiles, so tile i reads the terrain
@@ -20,8 +21,8 @@ var nbr := PackedInt32Array()
 var _hint := PackedInt32Array()       ## Lat/lon cell -> a tile near it
 
 
-func _init() -> void:
-	var ico := PlanetGenerator.icosphere(SUBDIV)
+func _init(subdiv := SUBDIV) -> void:
+	var ico := PlanetGenerator.icosphere(subdiv)
 	dirs = ico["verts"]
 	var tris: PackedInt32Array = ico["tris"]
 	count = dirs.size()
@@ -65,9 +66,10 @@ func _init() -> void:
 			last = _hint[c]
 
 
-## Index of the tile nearest to unit vector d (greedy walk from a hint).
-func nearest(d: Vector3) -> int:
-	var cur := _hint[_cell(d)]
+## Index of the tile nearest to unit vector d: a greedy walk from `start`
+## (a tile known to be close), or from a lat/lon hint.
+func nearest(d: Vector3, start := -1) -> int:
+	var cur := start if start >= 0 else _hint[_cell(d)]
 	var best := dirs[cur].dot(d)
 	while true:
 		var nxt := -1

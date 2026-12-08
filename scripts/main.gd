@@ -76,6 +76,8 @@ var _life_panel: LifePanel
 var _terrain_elev := PackedFloat32Array()  ## Elevation (km) of every terrain vertex
 var _life_throttled := false      ## Evolution held the clock back this frame
 var _effective_speed := 0.0       ## Smoothed sim seconds per real second
+var _terrain_shown := -1          ## Biosphere terrain_version drawn on the mesh
+var _terrain_cooldown := 0.0      ## Seconds until the mesh may be rebuilt again
 
 var _follow := true               ## Camera co-rotates with the planet (geosynchronous)
 var _view_basis := Basis()        ## Camera orientation, in the planet's frame when following
@@ -176,6 +178,10 @@ func _process(delta: float) -> void:
 		if _biosphere != null:
 			for e in _biosphere.take_events():
 				_log_event(e)
+	_terrain_cooldown -= delta
+	if _biosphere != null and _biosphere.plates != null \
+			and _biosphere.terrain_version != _terrain_shown and _terrain_cooldown <= 0.0:
+		_show_drifted_terrain()
 
 	if dt_sim > 0.0:
 		_animate(dt_sim, MAX_VISUAL_RATE * delta)
@@ -446,9 +452,24 @@ func _start_life() -> void:
 	for mat in [_planet_mat, _ocean.shader_material]:
 		mat.set_shader_parameter("life_tex", _overlay.texture)
 	_life_panel.visible = true
+	_terrain_shown = _biosphere.terrain_version
+	if _biosphere.plates != null:
+		_log_event("%d tectonic plates drift at %.0f–%.0f cm per year." % [_biosphere.plates.plate_count,
+				_bio_cfg.plate_speed_min_cm_yr, _bio_cfg.plate_speed_max_cm_yr])
 	_log_event("Life can start %s after lock-in, once vents in liquid water allow it." % TimeFormat.duration(
 			_bio_cfg.origin_delay_years * PlanetConfig.YEAR_S))
 	_update_life_view()
+
+
+## Rebuilds the terrain mesh after the plates have moved (at most every 2 s).
+func _show_drifted_terrain() -> void:
+	_terrain_shown = _biosphere.terrain_version
+	_terrain_cooldown = 2.0
+	var result := PlanetGenerator.build_mesh_from_elevation(cfg, _biosphere.plates.elev,
+			_vis_radius(), KM_PER_UNIT)
+	_planet_mesh.mesh = result["mesh"]
+	_land_fraction = result["land_fraction"]
+	_terrain_elev = result["elev"]
 
 
 func _stop_life() -> void:

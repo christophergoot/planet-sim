@@ -228,6 +228,8 @@ func _update_legend() -> void:
 			_legend.text = "Light orange: little life · dark orange: dense life (log scale). Uncoloured: lifeless."
 		BiosphereOverlay.Mode.DOMINANT:
 			_legend.text = "Each tile shows its most abundant species. Related species have similar colours; the list below names the largest."
+		BiosphereOverlay.Mode.PLATES:
+			_legend.text = "Each colour is a tectonic plate. White: active vents at mid-ocean ridges and volcanic arcs."
 		_:
 			_legend.text = ""
 

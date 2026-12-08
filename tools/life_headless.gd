@@ -63,8 +63,17 @@ func _line(b) -> String:
 	for id in b.reg.living:
 		if Genome.metabolism_shares(b.reg.mean_genome, id * Genome.SIZE).y > 0.5:
 			photo += 1
-	return "%7.1f Myr  species %3d (ever %4d, photo %3d)  biomass %8.2f (land %7.2f)  tiles %4d" % [
-			b.year / 1.0e6, b.living_species(), b.reg.count, photo, b.total_biomass, land, occupied]
+	var geo := ""
+	if b.plates != null:
+		var hi := -INF
+		var landv := 0
+		for e in b.plates.elev:
+			hi = maxf(hi, e)
+			if e >= 0.0:
+				landv += 1
+		geo = "  [land %.0f%%, peak %.1f km, plate steps %d]" % [100.0 * landv / b.plates.elev.size(), hi, b.plates.steps]
+	return "%7.1f Myr  species %3d (ever %4d, photo %3d)  biomass %8.2f (land %7.2f)  tiles %4d%s" % [
+			b.year / 1.0e6, b.living_species(), b.reg.count, photo, b.total_biomass, land, occupied, geo]
 
 
 ## Biomass-weighted average of each gene over all populations, and tile stats.

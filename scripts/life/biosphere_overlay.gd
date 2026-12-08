@@ -8,9 +8,14 @@ extends RefCounted
 ##              lot, on a log scale); tiles without life stay transparent
 ##   DOMINANT - the colour of the species with the most biomass on each tile
 ##              (related species share similar hues)
+##   PLATES   - tectonic plates (categorical colours), active ridges and
+##              volcanic arcs in white
 
-enum Mode { OFF, BIOMASS, DOMINANT }
-const MODE_NAMES := ["Off", "Biomass", "Dominant species"]
+enum Mode { OFF, BIOMASS, DOMINANT, PLATES }
+const MODE_NAMES := ["Off", "Biomass", "Dominant species", "Plates"]
+## Categorical palette (dark-surface steps), in its fixed order.
+const PLATE_COLORS := [Color("#338ced"), Color("#e76624"), Color("#00a888"), Color("#d28e05"),
+		Color("#e24d8b"), Color("#0aac23"), Color("#9887ef"), Color("#eb6263")]
 
 const W := 256
 const H := 128
@@ -58,6 +63,18 @@ func update(biosphere, mode: int) -> void:
 		for t in dom.size():
 			if dom[t] >= 0:
 				_put(t, biosphere.reg.color(dom[t]), clampf(0.6 + tb[t], 0.6, 0.95))
+	elif mode == Mode.PLATES:
+		var pl: PackedInt32Array = biosphere.tile_plates()
+		var vents: PackedFloat32Array = biosphere.env.vent
+		for t in pl.size():
+			if pl[t] < 0:
+				continue
+			var c: Color = PLATE_COLORS[pl[t] % PLATE_COLORS.size()]
+			if pl[t] >= PLATE_COLORS.size():
+				c = c.darkened(0.35)  # More plates than palette slots: a darker step
+			if vents[t] >= 0.7:
+				c = c.lerp(Color.WHITE, 0.7)
+			_put(t, c, 0.7)
 	var tr := _tile_rgba
 	var data := _data
 	var tt := _texel_tile

@@ -59,7 +59,9 @@ func _init(n: int) -> void:
 	coast_hops.resize(n)
 
 
-## elev: terrain elevation (km) per tile. vents: 0..1 per tile.
+## elev: terrain elevation (km) per tile. vents: raw vent energy 0..1 per
+## tile (from plates or procedural_vents); here it is weakened on land (hot
+## springs) and in shallow seas, and every sea floor gets a little seepage.
 func set_terrain(grid, elev: PackedFloat32Array, vents: PackedFloat32Array) -> void:
 	var oceans := 0
 	for t in count:
@@ -76,7 +78,14 @@ func set_terrain(grid, elev: PackedFloat32Array, vents: PackedFloat32Array) -> v
 			depth_km[t] = 0.0
 			habitat[t] = 0.58 + 0.42 * clampf(e / 4.0, 0.0, 1.0)
 			salinity[t] = 0.05
-		vent[t] = vents[t]
+		var v := vents[t]
+		if not sea:
+			v *= 0.2
+		else:
+			if e > -1.0:
+				v *= 0.6
+			v = maxf(v, SEEP_VENT)  # Weak seepage everywhere on the sea floor
+		vent[t] = v
 	ocean_fraction = float(oceans) / float(count)
 	# Coast distance: from tiles that touch the other kind.
 	var shore := PackedByteArray()
@@ -147,8 +156,8 @@ func set_climate(grid, cfg, climate: Dictionary, insol: Dictionary, bio) -> void
 			uv[t] = uv_surface
 
 
-## Stand-in for geology until plates exist: narrow "mid-ocean ridges" from
-## noise on deep sea floor, weak hot springs on land, and a few hotspots.
+## Stand-in for geology when plates are off: narrow "mid-ocean ridges" from
+## noise and a few hotspots (raw energy; set_terrain applies land/sea).
 static func procedural_vents(grid, elev: PackedFloat32Array, seed_value: int) -> PackedFloat32Array:
 	var noise := FastNoiseLite.new()
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -169,12 +178,5 @@ static func procedural_vents(grid, elev: PackedFloat32Array, seed_value: int) ->
 		var hot := 0.0
 		for h in hotspots:
 			hot = maxf(hot, exp(-(1.0 - d.dot(h)) / 0.002))
-		var v := maxf(ridge, hot)
-		if elev[t] >= 0.0:
-			v *= 0.2
-		else:
-			if elev[t] > -1.0:
-				v *= 0.6
-			v = maxf(v, SEEP_VENT)  # Weak seepage everywhere on the sea floor
-		out[t] = v
+		out[t] = maxf(ridge, hot)
 	return out

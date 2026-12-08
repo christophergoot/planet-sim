@@ -163,9 +163,13 @@ static func face_latitudes(unit: PackedVector3Array, tris: PackedInt32Array) -> 
 ## "elev": PackedFloat32Array (real elevation in km of every icosphere vertex;
 ## the life grid reads the first 2,562)}.
 static func build_planet(cfg, vis_radius: float, km_per_unit: float) -> Dictionary:
+	return build_mesh_from_elevation(cfg, generate_elevation(cfg), vis_radius, km_per_unit)
+
+
+## Real elevation (km) of every vertex of the planet's icosphere, from noise.
+static func generate_elevation(cfg) -> PackedFloat32Array:
 	var ico := icosphere(PLANET_SUBDIV)
 	var unit: PackedVector3Array = ico["verts"]
-	var tris: PackedInt32Array = ico["tris"]
 	var n := unit.size()
 
 	var noise := FastNoiseLite.new()
@@ -205,24 +209,39 @@ static func build_planet(cfg, vis_radius: float, km_per_unit: float) -> Dictiona
 	var peak: float = cfg.terrain_height_km * 0.45
 	var below := maxf(sea - lo, 1e-6)
 	var above := maxf(hi - sea, 1e-6)
-	var height_scale: float = cfg.vertical_exaggeration / km_per_unit
 
 	var elev := PackedFloat32Array()
 	elev.resize(n)
+	for i in n:
+		var v := raw[i]
+		if v >= sea:
+			# Flatter lowlands, steeper mountains.
+			elev[i] = peak * pow((v - sea) / above, 1.6)
+		else:
+			# Steep continental shelf, then wide abyssal plains.
+			elev[i] = -depth * pow((sea - v) / below, 0.7)
+	return elev
+
+
+## The terrain mesh for a given elevation (km per icosphere vertex), e.g.
+## after plates have moved the crust.
+static func build_mesh_from_elevation(cfg, elev: PackedFloat32Array, vis_radius: float,
+		km_per_unit: float) -> Dictionary:
+	var ico := icosphere(PLANET_SUBDIV)
+	var unit: PackedVector3Array = ico["verts"]
+	var tris: PackedInt32Array = ico["tris"]
+	var n := unit.size()
+	var depth: float = cfg.terrain_height_km * 0.55
+	var peak: float = cfg.terrain_height_km * 0.45
+	var height_scale: float = cfg.vertical_exaggeration / km_per_unit
+
 	var positions := PackedVector3Array()
 	positions.resize(n)
 	var land := 0
 	for i in n:
-		var v := raw[i]
-		var e: float
-		if v >= sea:
-			# Flatter lowlands, steeper mountains.
-			e = peak * pow((v - sea) / above, 1.6)
+		var e := elev[i]
+		if e >= 0.0:
 			land += 1
-		else:
-			# Steep continental shelf, then wide abyssal plains.
-			e = -depth * pow((sea - v) / below, 0.7)
-		elev[i] = e
 		positions[i] = unit[i] * (vis_radius + e * height_scale)
 
 	var face_colors := PackedColorArray()

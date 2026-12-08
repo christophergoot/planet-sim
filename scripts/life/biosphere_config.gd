@@ -118,3 +118,28 @@ extends Resource
 @export var ozone_half_o2: float = 0.5
 ## Share of surface UV that reaches life in the sea.
 @export var uv_ocean_factor: float = 0.15
+
+# --- Plate tectonics -------------------------------------------------------------
+@export_group("Plates")
+## Drift the continents (scripts/geology/plates.gd). Off = static terrain.
+@export var plates_enabled: bool = true
+@export var plate_count: int = 8
+@export var plate_speed_min_cm_yr: float = 2.0
+@export var plate_speed_max_cm_yr: float = 8.0
+## Years between plate steps (shortened automatically so crust never jumps
+## more than half a terrain vertex per step).
+@export var plate_step_years: float = 1.0e6
+## Uplift where continents collide / at volcanic arcs (km per million years).
+@export var collision_uplift_km_per_myr: float = 0.4
+@export var arc_uplift_km_per_myr: float = 0.15
+## Depth of new crust at mid-ocean ridges, as a share of the deepest ocean.
+@export var ridge_depth_fraction: float = 0.45
+## Share of the remaining depth/height lost per million years: ocean floor
+## sinking as it cools, mountains eroding.
+@export var subsidence_per_myr: float = 0.01
+@export var erosion_per_myr: float = 0.01
+## How fast peaks slump toward their neighbours' height (per million years):
+## spreads collision uplift into ranges instead of single spikes.
+@export var slope_smoothing_per_myr: float = 0.1
+## Vents fade by this share per million years once the crust moves on.
+@export var vent_decay_per_myr: float = 0.7

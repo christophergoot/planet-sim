@@ -32,6 +32,7 @@ const TileEnvironment = preload("res://scripts/life/tile_environment.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
 const Climate = preload("res://scripts/climate.gd")
 const PlanetConfig = preload("res://scripts/planet_config.gd")
+const Plates = preload("res://scripts/geology/plates.gd")
 
 const G := Genome.SIZE
 const SALT_WIDTH := 0.25
@@ -55,6 +56,8 @@ var year := 0.0               ## Years since lock-in, as far as evolution has go
 var tick := 0
 var total_biomass := 0.0
 var origins := 0              ## Times life has started
+var plates: Plates            ## Plate tectonics (null when disabled)
+var terrain_version := 0      ## Bumped whenever the terrain changes
 
 # History (for graphs), sampled every history_interval_ticks; halved when full.
 var hist_year := PackedFloat64Array()
@@ -69,6 +72,8 @@ var _pending := 0.0           ## Years received but not yet simulated
 var _events := PackedStringArray()
 var _milestones := {}
 var _phase := Phase.IDLE
+var _last_plate_year := 0.0
+var _next_plate_year := 0.0
 var _cursor := 0
 
 # Per-tile scratch (size = slots).
@@ -116,6 +121,9 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	_mig_tile.resize(n)
 	_mig_amount.resize(n)
 	_mig_genome.resize(n * G)
+	if bio.plates_enabled:
+		plates = Plates.new(planet_cfg, bio, terrain_elev)
+		_next_plate_year = _plate_interval()
 	set_terrain(terrain_elev)
 	_insol = Climate.insolation_table(_cfg)
 	_refresh_environment()
@@ -125,7 +133,17 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 ## New terrain (elevation per terrain vertex, km): rebuilds tile habitats.
 func set_terrain(terrain_elev: PackedFloat32Array) -> void:
 	var elev := terrain_elev.slice(0, grid.count)
-	env.set_terrain(grid, elev, TileEnvironment.procedural_vents(grid, elev, _cfg.terrain_seed))
+	var vents: PackedFloat32Array
+	if plates != null:
+		vents = plates.tile_vents(grid.count)
+	else:
+		vents = TileEnvironment.procedural_vents(grid, elev, _cfg.terrain_seed)
+	env.set_terrain(grid, elev, vents)
+	terrain_version += 1
+
+
+func _plate_interval() -> float:
+	return maxf(minf(bio.plate_step_years, plates.max_step_years()), bio.years_per_tick)
 
 
 ## Feeds `years` of planet time and simulates for up to the frame budget.
@@ -174,7 +192,13 @@ func has_life() -> bool:
 func _begin_tick() -> void:
 	tick += 1
 	year += bio.years_per_tick
-	if tick % maxi(bio.environment_interval_ticks, 1) == 0:
+	if plates != null and year >= _next_plate_year:
+		plates.step(year - _last_plate_year)
+		_last_plate_year = year
+		_next_plate_year = year + _plate_interval()
+		set_terrain(plates.elev)
+		_refresh_environment()
+	elif tick % maxi(bio.environment_interval_ticks, 1) == 0:
 		_refresh_environment()
 	if reg.living.is_empty():
 		_try_origin()
@@ -718,6 +742,7 @@ func _check_milestones(land_biomass: float) -> void:
 			_events.append("%d species are alive at once." % goal)
 	var photo_bm := 0.0
 	var aerobic_bm := 0.0
+	var land_species_bm := 0.0
 	for id in reg.living:
 		var o := id * G
 		var sh := Genome.metabolism_shares(reg.mean_genome, o)
@@ -725,13 +750,16 @@ func _check_milestones(land_biomass: float) -> void:
 			photo_bm += reg.biomass[id]
 		if reg.mean_genome[o + Genome.AEROBIC] > 0.5:
 			aerobic_bm += reg.biomass[id]
+		if reg.mean_genome[o + Genome.HABITAT_OPT] > 0.55:
+			land_species_bm += reg.biomass[id]
 	if photo_bm > 0.05 * total_biomass and not _milestones.has("photo"):
 		_milestones["photo"] = true
 		_events.append("Photosynthesis: microbes have learned to live on sunlight.")
 	if aerobic_bm > 0.05 * total_biomass and not _milestones.has("aerobic"):
 		_milestones["aerobic"] = true
 		_events.append("Aerobic life: microbes now burn oxygen for energy.")
-	if land_biomass > 1.0 and not _milestones.has("land"):
+	# Land: species adapted to land (not sea life stranded on new coast).
+	if land_biomass > 1.0 and land_species_bm > 1.0 and not _milestones.has("land"):
 		_milestones["land"] = true
 		_events.append("Life has colonised the land.")
 	# Mass extinction: a large share of species lost within ~5 million years.
@@ -778,6 +806,16 @@ func tile_biomass() -> PackedFloat32Array:
 				s += slot_biomass[i]
 		out[t] = s
 	return out
+
+
+## Plate id per tile (-1 without plates).
+func tile_plates() -> PackedInt32Array:
+	if plates == null:
+		var none := PackedInt32Array()
+		none.resize(grid.count)
+		none.fill(-1)
+		return none
+	return plates.tile_plates(grid.count)
 
 
 ## Species with the most biomass on each tile (-1 if none).
