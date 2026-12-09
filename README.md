@@ -130,9 +130,19 @@ extinctions.
   species is the trunk at the bottom, time runs upward, and each new species
   branches off its parent when it split. Bigger clades have thicker limbs,
   extinct branches are faded, names run along the branches. Mouse wheel zooms,
-  drag pans, hover for details.
-- **Naming species**: click a species in the tree or in the most-abundant
-  list to rename it. The name is used everywhere: the tree, the list and the
+  drag pans, hover for a description of the species and what is new compared
+  with its parent.
+- **Species personality**: every species has a trait sheet (size, form, body
+  covering, colour, movement, feeding, senses, habitat) that it inherits from its parent. A
+  daughter keeps most of her mother's traits and changes one or two, and the
+  change is explained by the planet's state where and when she appeared (ice,
+  UV, oxygen, a mass extinction, a vent). The sheet also gives structured
+  image fields (`SpeciesTraits.visual_fields`) and a ready-made prompt for
+  richer AI-written prose (`SpeciesTraits.ai_prompt`), for later use. All of it
+  is procedural and works offline.
+- **Species card and naming**: click a species in the tree or in the
+  most-abundant list to open its card (appearance, way of life, habitat,
+  origin, link to its parent) and rename it. The name is used everywhere: the tree, the list and the
   planet's hover label ("Default name" goes back to "Species N").
 
 **Time.** Evolution runs in fixed ticks of `years_per_tick` (100,000 years),
@@ -323,7 +333,8 @@ scripts/life/               # Life and evolution:
   genome.gd                 #   20-gene float genome helpers (flat arrays)
   tile_grid.gd              #   2,562-tile icosphere grid, neighbours, nearest lookup
   tile_environment.gd       #   per-tile temperature, light, moisture, nutrients, UV, vents
-  species_registry.gd       #   every species ever: parent, origin, extinction, colour
+  species_registry.gd       #   every species ever: parent, origin, extinction, colour, birth conditions
+  species_traits.gd         #   inherited trait sheets, descriptions, image fields, AI prompt
   biosphere.gd              #   the simulation: growth, dispersal, mutation, speciation
   biosphere_overlay.gd      #   map overlay texture (biomass, dominant species, plates)
   life_panel.gd             #   right-hand Life panel
@@ -366,7 +377,7 @@ xvfb-run godot -s tools/screenshot.gd -- --out shot.png --frames 1500 --mode 2
 ```
 
 saves a screenshot (needs a display; `--mode` 0 off, 1 biomass, 2 dominant
-species, 3 plates; `--tree 1` opens the family tree).
+species, 3 plates; `--tree 1` opens the family tree, `--card 1` the species card, `--earth 1` loads Earth).
 
 ## Roadmap ideas
 

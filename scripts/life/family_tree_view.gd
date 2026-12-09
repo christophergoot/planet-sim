@@ -19,6 +19,7 @@ signal species_clicked(id: int, at: Vector2)
 
 const Genome = preload("res://scripts/life/genome.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
+const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const HistoryGraph = preload("res://scripts/life/history_graph.gd")
 
 const TEXT := Color(0.85, 0.88, 0.95)
@@ -379,6 +380,22 @@ func _draw_labels(font: Font) -> void:
 		draw_set_transform(Vector2.ZERO)
 
 
+## Word-wraps text to lines no wider than max_w pixels.
+static func _wrap(font: Font, text: String, fs: int, max_w: float) -> PackedStringArray:
+	var out := PackedStringArray()
+	var line := ""
+	for word in text.split(" "):
+		var trial := word if line == "" else line + " " + word
+		if line != "" and font.get_string_size(trial, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > max_w:
+			out.append(line)
+			line = word
+		else:
+			line = trial
+	if line != "":
+		out.append(line)
+	return out
+
+
 func _tooltip(font: Font, id: int) -> void:
 	var reg: SpeciesRegistry = _b.reg
 	var lines := PackedStringArray()
@@ -399,9 +416,17 @@ func _tooltip(font: Font, id: int) -> void:
 		span += ", alive: %.0f%% of biomass" % (100.0 * reg.biomass[id] / maxf(_b.total_biomass, 1.0e-9))
 	lines.append(span)
 	lines.append("Peak biomass %.2f · %d descendant species" % [reg.peak_biomass[id], _size[id] - 1])
-	lines.append(Genome.describe(reg.mean_genome, id * Genome.SIZE))
-	lines.append("Click to rename")
 	var fs := 12
+	var wrap_w := 360.0
+	var news := PackedStringArray()   # Lines drawn highlighted
+	for l in _wrap(font, SpeciesTraits.summary(reg, id), fs, wrap_w):
+		lines.append(l)
+	var inn := SpeciesTraits.innovation_line(reg, id)
+	if inn != "":
+		for l in _wrap(font, inn, fs, wrap_w):
+			news.append(l)
+			lines.append(l)
+	lines.append("Click for details and to rename")
 	var w := 0.0
 	for l in lines:
 		w = maxf(w, font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
@@ -416,6 +441,8 @@ func _tooltip(font: Font, id: int) -> void:
 	draw_rect(Rect2(bx, by, 4, h), reg.color(id))
 	for k in lines.size():
 		var c := TEXT if k == 0 else TEXT_DIM
+		if lines[k] in news:
+			c = Color(0.7, 0.92, 0.72)
 		if k == lines.size() - 1:
 			c = Color(0.55, 0.78, 1.0)
 		draw_string(font, Vector2(bx + 10, by + 18 + k * 16), lines[k], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, c)

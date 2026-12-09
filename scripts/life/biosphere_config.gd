@@ -79,6 +79,28 @@ extends Resource
 @export var size_advantage: float = 1.0
 @export var size_growth_cost: float = 0.6
 
+# --- Body plan -----------------------------------------------------------------
+@export_group("Body plan")
+## Symmetry, segments and limbs only matter for bodies big enough to have a
+## plan: their effect fades in between these two BODY_SIZE gene values
+## (0.4 is about 4 mm, 0.75 about 3 cm). Set every effect below to 0 to switch
+## the body plan off.
+@export var body_gate_lo: float = 0.4
+@export var body_gate_hi: float = 0.75
+## Pigment density: UV dose blocked at full density, and the share of light
+## lost to photosynthesis at full density (dark under strong UV, pale in dim light).
+@export var pigment_uv_shield: float = 0.8
+@export var pigment_light_cost: float = 0.25
+## Segmented bodies make size cheaper: the growth penalty of size shrinks by this share.
+@export var segment_size_relief: float = 0.5
+## Bilateral bodies move purposefully: the dispersal cost shrinks by this share.
+@export var symmetry_dispersal_relief: float = 0.5
+## Limbs: capacity bonus on land and shore, and capacity lost to drag in open water.
+@export var limb_land_bonus: float = 0.3
+@export var limb_sea_cost: float = 0.3
+## Capacity lost at the most elaborate body plan (segments, symmetry and limbs all at 1).
+@export var body_upkeep: float = 0.1
+
 # --- Dispersal -----------------------------------------------------------------
 @export_group("Dispersal")
 ## Share of a population that moves to a neighbouring tile per tick, at the

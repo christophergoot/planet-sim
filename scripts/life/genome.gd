@@ -13,7 +13,10 @@ extends RefCounted
 ##   Metabolism:  CHEMO, PHOTO, HETERO are weights (their shares split the
 ##                energy budget, so they can evolve smoothly), AEROBIC
 ##   Ecology:     body size, reproduction rate, dispersal, diet (unused yet)
-##   Body plan:   symmetry, segments, limbs, pigment hue (stored for later)
+##   Body plan:   symmetry (radial 0 .. bilateral 1), segments, limbs, pigment
+##                density (pale 0 .. dark 1). These act on fitness once a body is
+##                big enough (see BiosphereConfig "Body plan") and set how the
+##                species is described (species_traits.gd).
 
 enum {
 	TEMP_OPT, TEMP_TOL, MOIST_OPT, MOIST_TOL, SALT_OPT, HABITAT_OPT, HABITAT_TOL, UV_TOL,
@@ -28,16 +31,16 @@ const NAMES := [
 	"Salinity preference", "Habitat (ocean → land)", "Habitat tolerance", "UV tolerance",
 	"Chemosynthesis", "Photosynthesis", "Heterotrophy", "Aerobic",
 	"Body size", "Reproduction rate", "Dispersal", "Diet",
-	"Symmetry", "Segments", "Limbs", "Pigment hue",
+	"Symmetry", "Segments", "Limbs", "Pigment density",
 ]
 
 ## Weight of each gene in the genetic distance. Ecological genes count fully;
-## body-plan genes drift neutrally for now and count less.
+## body-plan genes count a little less.
 const DISTANCE_WEIGHTS := [
 	1.0, 0.6, 0.6, 0.4, 0.6, 1.0, 0.4, 0.4,
 	1.0, 1.0, 0.6, 0.8,
 	0.8, 0.6, 0.4, 0.2,
-	0.3, 0.3, 0.3, 0.3,
+	0.5, 0.5, 0.5, 0.5,
 ]
 
 ## Relative mutation step per gene (x BiosphereConfig.mutation_size).
@@ -45,7 +48,7 @@ const MUTATION_SCALE := [
 	0.6, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
 	1.0, 1.0, 1.0, 1.0,
 	1.0, 1.0, 1.0, 1.0,
-	1.5, 1.5, 1.5, 1.5,
+	1.0, 1.0, 1.0, 1.0,
 ]
 
 const TEMP_MIN_K := 240.0
@@ -156,7 +159,7 @@ static func founder(g: PackedFloat32Array, o: int, rng: RandomNumberGenerator,
 	g[o + SYMMETRY] = rng.randf() * 0.2
 	g[o + SEGMENTS] = rng.randf() * 0.1
 	g[o + LIMBS] = 0.0
-	g[o + PIGMENT] = rng.randf()
+	g[o + PIGMENT] = 0.05 + 0.15 * rng.randf()
 
 
 ## One-line plain description of a genome, for tooltips and the tree.
