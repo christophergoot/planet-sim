@@ -71,10 +71,13 @@ The planet can no longer be edited; it evolves on its own (see *Tidal
 evolution*).
 
 - **Timeline:** a clock and speed presets from **1:1 (real time)** through
-  1 min/s, 1 h/s, 1 day/s, 1 yr/s and 1 kyr/s up to **1 million years per
+  1 min/s, 1 h/s, 1 day/s, 1 yr/s and 1 kyr/s up to **100 million years per
   second**, plus a log slider for anything in between, and pause.
   Keyboard: **Space** pauses, **[** / **]** (or **−** / **+**) step to the next
-  slower or faster preset.
+  slower or faster preset. The living-planet simulation (plate tectonics,
+  climate and, once it exists, evolution) sets the limit: when it can't keep up
+  the clock is held back to what it can simulate and a note says so, so the
+  fastest presets are a ceiling, not a guarantee. How fast it gets depends on the machine.
 - **Events** logs what happened and when: moons torn apart, tidal lock.
 - **Physics (live)** shows the current day length, moon orbits, star brightness
   and average temperature next to their starting values, and how fast they are
@@ -234,7 +237,7 @@ model:
 
 with k₂ = 0.3 and Q = 12 (present-day Earth). Each orbit is advanced exactly
 (a^(13/2) changes linearly in time), and the spin follows from conservation of
-angular momentum, so huge time steps at 1 Myr/s are still accurate.
+angular momentum, so huge time steps at 100 Myr/s are still accurate.
 
 - Moons **outside** the synchronous orbit drift outward and the day gets longer.
   Earth's Moon recedes 3.7 cm/yr and the day grows ~2 ms per century, close

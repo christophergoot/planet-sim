@@ -23,9 +23,9 @@ const NOTE_COLOR := Color(1.0, 0.78, 0.45)
 
 ## Simulated seconds per real second for the preset buttons.
 const SPEED_PRESETS := [1.0, 60.0, 3600.0, 86400.0, TimeFormat.YEAR,
-		1000.0 * TimeFormat.YEAR, 1.0e6 * TimeFormat.YEAR]
-const SPEED_PRESET_NAMES := ["1:1", "1 min/s", "1 h/s", "1 day/s", "1 yr/s", "1 kyr/s", "1 Myr/s"]
-const MAX_SPEED := 1.0e6 * TimeFormat.YEAR
+		1000.0 * TimeFormat.YEAR, 1.0e6 * TimeFormat.YEAR, 10.0e6 * TimeFormat.YEAR, 100.0e6 * TimeFormat.YEAR]
+const SPEED_PRESET_NAMES := ["1:1", "1 min/s", "1 h/s", "1 day/s", "1 yr/s", "1 kyr/s", "1 Myr/s", "10 Myr/s", "100 Myr/s"]
+const MAX_SPEED := 100.0e6 * TimeFormat.YEAR
 
 var cfg  ## PlanetConfig
 var follow_planet := true
