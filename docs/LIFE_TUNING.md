@@ -124,7 +124,7 @@ the AI prompt. The run also prints how many living species fall in each trait ti
 
 ## Species cap and speed
 
-- **`max_species`** (200). With the defaults the cap is reached around
+- **`max_species`** (2000, was 200). With the old default of 200 the cap was reached around
   450–500 Myr. After that, near-identical species merge (within
   **`cap_merge_distance`**). A higher cap costs CPU: tick time grows with
   species count.

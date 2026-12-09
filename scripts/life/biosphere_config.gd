@@ -188,7 +188,7 @@ extends Resource
 @export var speciation_interval_ticks: int = 10
 ## Hard cap on living species. At the cap, species closer than
 ## cap_merge_distance are merged; if none are, new species wait.
-@export var max_species: int = 200
+@export var max_species: int = 2000
 @export var cap_merge_distance: float = 0.12
 
 # --- Environment ---------------------------------------------------------------
