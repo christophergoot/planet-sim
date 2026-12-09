@@ -14,14 +14,19 @@ extends RefCounted
 ##                energy budget, so they can evolve smoothly), AEROBIC
 ##   Ecology:     body size, reproduction rate, dispersal, diet (unused yet)
 ##   Body plan:   symmetry, segments, limbs, pigment hue (stored for later)
+##   Cell type:   OXYGENIC (photosynthesis that splits water and releases O2),
+##                EUKARYOTE (complex cell: bigger, gets more from oxygen),
+##                PLASTID (chloroplast; only gained by endosymbiosis, never by
+##                mutation), VASCULAR (roots and stem; needs a plastid)
 
 enum {
 	TEMP_OPT, TEMP_TOL, MOIST_OPT, MOIST_TOL, SALT_OPT, HABITAT_OPT, HABITAT_TOL, UV_TOL,
 	CHEMO, PHOTO, HETERO, AEROBIC,
 	BODY_SIZE, REPRO, DISPERSAL, DIET,
 	SYMMETRY, SEGMENTS, LIMBS, PIGMENT,
+	OXYGENIC, EUKARYOTE, PLASTID, VASCULAR,
 }
-const SIZE := 20
+const SIZE := 24
 
 const NAMES := [
 	"Optimal temperature", "Temperature tolerance", "Moisture preference", "Moisture tolerance",
@@ -29,6 +34,7 @@ const NAMES := [
 	"Chemosynthesis", "Photosynthesis", "Heterotrophy", "Aerobic",
 	"Body size", "Reproduction rate", "Dispersal", "Diet",
 	"Symmetry", "Segments", "Limbs", "Pigment hue",
+	"Oxygenic photosynthesis", "Eukaryote", "Chloroplast", "Vascular",
 ]
 
 ## Weight of each gene in the genetic distance. Ecological genes count fully;
@@ -38,6 +44,7 @@ const DISTANCE_WEIGHTS := [
 	1.0, 1.0, 0.6, 0.8,
 	0.8, 0.6, 0.4, 0.2,
 	0.3, 0.3, 0.3, 0.3,
+	0.8, 0.8, 1.0, 0.8,
 ]
 
 ## Relative mutation step per gene (x BiosphereConfig.mutation_size).
@@ -46,6 +53,7 @@ const MUTATION_SCALE := [
 	1.0, 1.0, 1.0, 1.0,
 	1.0, 1.0, 1.0, 1.0,
 	1.5, 1.5, 1.5, 1.5,
+	1.0, 1.0, 0.0, 1.0,
 ]
 
 const TEMP_MIN_K := 240.0
@@ -157,14 +165,24 @@ static func founder(g: PackedFloat32Array, o: int, rng: RandomNumberGenerator,
 	g[o + SEGMENTS] = rng.randf() * 0.1
 	g[o + LIMBS] = 0.0
 	g[o + PIGMENT] = rng.randf()
+	g[o + OXYGENIC] = 0.0
+	g[o + EUKARYOTE] = 0.0
+	g[o + PLASTID] = 0.0
+	g[o + VASCULAR] = 0.0
 
 
 ## One-line plain description of a genome, for tooltips and the tree.
 static func describe(g: PackedFloat32Array, o: int) -> String:
 	var sh := metabolism_shares(g, o)
+	var euk: bool = g[o + EUKARYOTE] > 0.5
 	var food := "chemosynthetic"
 	if sh.y >= sh.x and sh.y >= sh.z:
-		food = "photosynthetic"
+		if g[o + PLASTID] > 0.5:
+			food = "land plant" if g[o + VASCULAR] > 0.5 and g[o + HABITAT_OPT] > 0.55 else "alga"
+		elif g[o + OXYGENIC] > 0.5:
+			food = "oxygen-producing (cyanobacteria-like)"
+		else:
+			food = "photosynthetic (no oxygen)"
 	elif sh.z > sh.x:
 		food = "heterotroph"
 	var hab := g[o + HABITAT_OPT]
@@ -173,9 +191,10 @@ static func describe(g: PackedFloat32Array, o: int) -> String:
 		where = "land"
 	elif hab > 0.25:
 		where = "coastal seas"
-	return "%s%s, %s, %.0f °C ±%.0f, %s" % [
-		"aerobic " if g[o + AEROBIC] > 0.5 else "", food, where,
-		temp_opt_k(g[o + TEMP_OPT]) - 273.15, temp_tol_k(g[o + TEMP_TOL]), _fmt_size(body_size_m(g[o + BODY_SIZE]))]
+	return "%s%s%s, %s, %.0f °C ±%.0f, %s" % [
+		"aerobic " if g[o + AEROBIC] > 0.5 else "", "complex-cell " if euk and g[o + PLASTID] <= 0.5 else "",
+		food, where, temp_opt_k(g[o + TEMP_OPT]) - 273.15, temp_tol_k(g[o + TEMP_TOL]),
+		_fmt_size(body_size_m(g[o + BODY_SIZE]))]
 
 
 static func _fmt_size(m: float) -> String:

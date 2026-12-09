@@ -56,6 +56,8 @@ var year := 0.0               ## Years since lock-in, as far as evolution has go
 var tick := 0
 var total_biomass := 0.0
 var origins := 0              ## Times life has started
+var o2_percent := 0.0         ## Oxygen in the air (% of the atmosphere), built by life
+var co2_percent := 0.0        ## Carbon dioxide in the air (%), drawn down by life
 var plates: Plates            ## Plate tectonics (null when disabled)
 var terrain_version := 0      ## Bumped whenever the terrain changes
 
@@ -63,6 +65,7 @@ var terrain_version := 0      ## Bumped whenever the terrain changes
 var hist_year := PackedFloat64Array()
 var hist_species := PackedInt32Array()
 var hist_biomass := PackedFloat32Array()
+var hist_o2 := PackedFloat32Array()
 
 var _cfg                      ## Private copy of the PlanetConfig: the climate at evolution time
 var _initial_age := 0.0
@@ -94,6 +97,20 @@ var _mean_w := PackedFloat32Array()
 var _mean_acc := PackedFloat32Array()  ## Mean genomes being accumulated (published when done)
 var _new_ids := PackedInt32Array()
 var _cap_merge_done := false
+# Atmosphere: per-slot scratch for photosynthetic flux, flux accumulated since
+# the last atmosphere update, and the budget state.
+var _oxy := PackedFloat32Array()     ## Oxygen released per unit biomass, per slot
+var _plantness := PackedFloat32Array()  ## 1 for chloroplast bearers on land, per slot
+var _flux_oxy := 0.0
+var _flux_plant := 0.0
+var _flux_ticks := 0
+var _atm_year := 0.0
+var _o2_sink := 0.0           ## O2 the rocks can still absorb (% of the air)
+var _co2_ref := 0.0
+var _t_ref := -1.0
+var _land_ref := 0.0
+var _next_endo_year := 0.0
+var _endosymbioses := 0
 
 
 ## planet_cfg: the locked-in PlanetConfig. bio_cfg: BiosphereConfig.
@@ -117,6 +134,8 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	_weight.resize(slots)
 	_niche.resize(slots * 4)
 	_next.resize(slots)
+	_oxy.resize(slots)
+	_plantness.resize(slots)
 	_mig_species.resize(n)
 	_mig_tile.resize(n)
 	_mig_amount.resize(n)
@@ -126,7 +145,13 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 		_next_plate_year = _plate_interval()
 	set_terrain(terrain_elev)
 	_insol = Climate.insolation_table(_cfg)
+	o2_percent = _cfg.o2_percent
+	co2_percent = _cfg.co2_percent
+	_co2_ref = maxf(co2_percent, 1.0e-4)
+	_o2_sink = bio.o2_sink_reservoir if o2_percent < 0.5 else 0.0
 	_refresh_environment()
+	_t_ref = _prev_t
+	_land_ref = maxf(1.0 - env.ocean_fraction, 0.02)
 	_record_history()
 
 
@@ -207,6 +232,7 @@ func _begin_tick() -> void:
 			_record_history()
 		return   # Nothing to simulate: the tick is done.
 	_mig_count = 0
+	_flux_ticks += 1
 	_set_phase(Phase.GROW)
 
 
@@ -273,11 +299,126 @@ func _run_phase(deadline: int) -> void:
 
 ## Climate at the current evolution time (the star brightens with age).
 func _refresh_environment() -> void:
+	_update_atmosphere()
 	var age: float = _initial_age + year * PlanetConfig.YEAR_S / _cfg.star_lifetime_s()
 	_cfg.star_age_fraction = minf(age, 1.0)
 	var climate := Climate.solve(_cfg, _insol, _prev_t)
 	_prev_t = climate["t_global"]
 	env.set_climate(grid, _cfg, climate, _insol, bio)
+
+
+## Life changes the air. O2 comes from oxygenic photosynthesis (land plants
+## bury more carbon), but the rocks and volcanic gases soak it up first (a
+## finite reservoir, which is why oxygen stays near zero for a long time), and
+## weathering takes a share back. CO2 follows the balance between volcanic
+## outgassing and silicate weathering, which warm, wet land with plants speeds
+## up (the temperature term is the planet's thermostat). The values go back
+## into the private PlanetConfig, so the climate, ozone and aerobic metabolism
+## all follow.
+func _update_atmosphere() -> void:
+	if not bio.atmosphere_feedback or _t_ref < 0.0:
+		return
+	var dt_myr := (year - _atm_year) / 1.0e6
+	if dt_myr <= 0.0:
+		return
+	_atm_year = year
+	var ticks := maxi(_flux_ticks, 1)
+	var f_oxy := _flux_oxy / ticks
+	var f_plant := _flux_plant / ticks
+	_flux_oxy = 0.0
+	_flux_plant = 0.0
+	_flux_ticks = 0
+	var ref := maxf(bio.flux_reference, 1.0e-6)
+	var plant_share := clampf(f_plant / ref, 0.0, 1.0)
+	var photo_share := clampf(f_oxy / ref, 0.0, 1.0)
+	# --- Oxygen
+	var source: float = bio.o2_per_flux * f_oxy * (1.0 + bio.o2_plant_boost * plant_share) * dt_myr
+	var absorbed := minf(_o2_sink, source)
+	_o2_sink -= absorbed
+	source -= absorbed
+	o2_percent = (o2_percent + source) / (1.0 + bio.o2_weathering * dt_myr)
+	o2_percent = clampf(o2_percent, 0.0, 40.0)
+	# --- Carbon dioxide
+	var land_f := clampf((1.0 - env.ocean_fraction) / _land_ref, 0.2, 3.0)
+	var warm := exp(clampf((_prev_t - _t_ref) / maxf(bio.co2_temp_scale, 0.1), -3.0, 3.0))
+	var strength := land_f * warm * (1.0 + bio.co2_plant_weathering * plant_share + bio.co2_photo_drawdown * photo_share)
+	var target := clampf(_co2_ref / (strength * strength), bio.co2_min_percent, 100.0)
+	target = minf(target, maxf(_co2_ref, bio.co2_min_percent)) if strength >= 1.0 else target
+	co2_percent += (target - co2_percent) * minf(dt_myr / maxf(bio.co2_relax_myr, 0.1), 1.0)
+	_cfg.o2_percent = o2_percent
+	_cfg.co2_percent = co2_percent
+
+
+## Rare: a complex aerobic cell swallows an oxygen-producing microbe on a
+## shared tile and keeps it as a chloroplast, founding the algae.
+func _try_endosymbiosis() -> void:
+	if year < _next_endo_year:
+		return
+	_next_endo_year = year + 1.0e6
+	if rng.randf() >= bio.endosymbiosis_chance_per_myr:
+		return
+	var K := slots
+	var gn := slot_genome
+	var min_b: float = bio.endosymbiosis_min_biomass
+	var cands := PackedInt32Array()   # host slot, symbiont slot, pairs
+	for t in grid.count:
+		var base := t * K
+		for s in K:
+			var h := base + s
+			if slot_species[h] < 0 or slot_biomass[h] < min_b:
+				continue
+			var ho := h * G
+			if gn[ho + Genome.EUKARYOTE] < bio.endosymbiosis_host_eukaryote \
+					or gn[ho + Genome.AEROBIC] < bio.endosymbiosis_host_aerobic \
+					or gn[ho + Genome.PLASTID] > 0.5:
+				continue
+			for u in K:
+				var m := base + u
+				if u == s or slot_species[m] < 0 or slot_biomass[m] < min_b:
+					continue
+				var mo := m * G
+				if gn[mo + Genome.OXYGENIC] > 0.5 and gn[mo + Genome.PHOTO] > bio.photo_threshold \
+						and gn[mo + Genome.EUKARYOTE] < 0.5:
+					cands.append(h)
+					cands.append(m)
+					break
+	if cands.is_empty():
+		return
+	var pick := (rng.randi() % (cands.size() / 2)) * 2
+	var h := cands[pick]
+	var m := cands[pick + 1]
+	var t := h / K
+	var base := t * K
+	# A slot for the newcomer: a free one, or displace the smallest that is not the partners.
+	var target := -1
+	var smallest := INF
+	for u in K:
+		var j := base + u
+		if j == h or j == m:
+			continue
+		if slot_species[j] < 0:
+			target = j
+			break
+		if slot_biomass[j] < smallest:
+			smallest = slot_biomass[j]
+			target = j
+	if target < 0:
+		return
+	var o := target * G
+	Genome.copy(gn, h * G, gn, o)
+	var mo := m * G
+	gn[o + Genome.PHOTO] = maxf(gn[o + Genome.PHOTO], 0.8)
+	gn[o + Genome.CHEMO] = gn[o + Genome.CHEMO] * 0.3
+	gn[o + Genome.OXYGENIC] = 1.0
+	gn[o + Genome.PLASTID] = 1.0
+	gn[o + Genome.PIGMENT] = gn[mo + Genome.PIGMENT]
+	var host_id := slot_species[h]
+	var id := reg.add(host_id, year, gn, o, rng)
+	slot_species[target] = id
+	slot_biomass[target] = minf(slot_biomass[h], 0.05)
+	_endosymbioses += 1
+	if _endosymbioses == 1:
+		_events.append("Endosymbiosis: a complex cell has swallowed an oxygen-producing microbe and kept it as a chloroplast, the first alga (%s)." % reg.name_of(id))
 
 
 func _try_origin() -> void:
@@ -354,6 +495,20 @@ func _grow(t0: int, t1: int) -> void:
 	var p_span: float = maxf(bio.photo_full - p_thr, 1.0e-3)
 	var a_bonus: float = bio.aerobic_bonus
 	var o2a := clampf(env.o2_percent / maxf(bio.aerobic_o2_full, 1.0e-6), 0.0, 1.0)
+	var o2t := clampf(env.o2_percent / maxf(bio.o2_toxic_full, 1.0e-6), 0.0, 1.0) * bio.o2_toxicity
+	var anoxy: float = bio.anoxygenic_yield
+	var euk_cost: float = bio.eukaryote_cost
+	var euk_boost: float = bio.eukaryote_aerobic_boost
+	var size_cap0: float = bio.prokaryote_size_cap
+	var pl_cost: float = bio.plastid_cost
+	var vas_m: float = bio.vascular_moisture
+	var vas_h: float = bio.vascular_height
+	var vas_c: float = bio.vascular_cost
+	var oxy_s := _oxy
+	var plant_s := _plantness
+	var e_ocean := env.is_ocean
+	var flux_oxy := 0.0
+	var flux_plant := 0.0
 	var capscale: float = bio.capacity_scale
 	var inv_w2 := 1.0 / maxf(bio.niche_width * bio.niche_width, 1.0e-9)
 	var ext: float = bio.extinction_biomass
@@ -391,7 +546,9 @@ func _grow(t0: int, t1: int) -> void:
 			var g_mtol := gn[o + Genome.MOIST_TOL]
 			var g_htol := gn[o + Genome.HABITAT_TOL]
 			var dT := (T - (Genome.TEMP_MIN_K + Genome.TEMP_RANGE_K * gn[o + Genome.TEMP_OPT])) / (2.0 + 28.0 * g_ttol)
-			var dM := (M - gn[o + Genome.MOIST_OPT]) / (0.05 + 0.6 * g_mtol)
+			var g_plast := gn[o + Genome.PLASTID]
+			var g_vasc := gn[o + Genome.VASCULAR] * g_plast   # Roots and stems need a chloroplast
+			var dM := (M - gn[o + Genome.MOIST_OPT]) / (0.05 + 0.6 * g_mtol + vas_m * g_vasc)
 			var dS := (S - gn[o + Genome.SALT_OPT]) / SALT_WIDTH
 			var dH := (H - gn[o + Genome.HABITAT_OPT]) / (0.03 + 0.35 * g_htol)
 			var g_uv := gn[o + Genome.UV_TOL]
@@ -401,20 +558,30 @@ func _grow(t0: int, t1: int) -> void:
 			var gp := gn[o + Genome.PHOTO]
 			var gsum := maxf(gc + gp + gn[o + Genome.HETERO], 1.0e-6)
 			var p_eff := clampf((gp - p_thr) / p_span, 0.0, 1.0)
-			var energy := (gc * V + gp * LN * p_eff) / gsum
+			# Water-splitting photosynthesis gets the full light energy; without
+			# it only a fraction. A chloroplast does the same job as OXYGENIC.
+			var g_oxy := maxf(gn[o + Genome.OXYGENIC], g_plast)
+			var photo_e := gp * LN * p_eff * lerpf(anoxy, 1.0, g_oxy)
+			var energy := (gc * V + photo_e) / gsum
 			var ga := gn[o + Genome.AEROBIC]
+			var g_euk := gn[o + Genome.EUKARYOTE]
 			var g_rep := gn[o + Genome.REPRO]
-			var g_size := gn[o + Genome.BODY_SIZE]
-			energy *= (1.0 + a_bonus * ga * o2a) * (1.0 - ga * (1.0 - o2a)) \
+			var g_size := minf(gn[o + Genome.BODY_SIZE], size_cap0 + (1.0 - size_cap0) * g_euk)
+			energy *= (1.0 + a_bonus * (1.0 + euk_boost * g_euk) * ga * o2a) * (1.0 - ga * (1.0 - o2a)) \
+					* (1.0 - o2t * (1.0 - ga)) \
+					* (1.0 - euk_cost * g_euk) * (1.0 - pl_cost * g_plast) * (1.0 - vas_c * g_vasc) \
 					* (1.0 - uv_c * g_uv) * (1.0 - rep_c * g_rep) \
 					* (1.0 - dis_c * gn[o + Genome.DISPERSAL])
+			# Oxygen released per unit biomass: the oxygenic share of the light energy used.
+			oxy_s[s] = (gp * LN * p_eff * g_oxy / gsum) if g_oxy > 0.5 else 0.0
+			plant_s[s] = 1.0 if (g_plast > 0.5 and e_ocean[t] == 0) else 0.0
 			if liquid and energy > 0.0:
 				cap[s] = capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
 						/ ((1.0 + tol_c * g_ttol) * (1.0 + tol_c * g_mtol) * (1.0 + tol_c * g_htol))
 			else:
 				cap[s] = 0.0
 			rate[s] = gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size)
-			wgt[s] = 1.0 + size_adv * g_size
+			wgt[s] = 1.0 + size_adv * g_size + vas_h * g_vasc
 			# Niche = what it consumes and where in the tile it lives: the energy
 			# source shares and the habitat zone. Populations that eat the same
 			# thing compete fully, whatever their temperature preferences.
@@ -464,6 +631,9 @@ func _grow(t0: int, t1: int) -> void:
 				bm[i] = 0.0
 				continue
 			var o := i * G
+			var made: float = B * oxy_s[s]
+			flux_oxy += made
+			flux_plant += made * plant_s[s]
 			if B > mut_min and rng.randf() < mut_p * (0.5 + gn[o + Genome.REPRO]):
 				var split := B * mut_split
 				var target := -1
@@ -501,6 +671,8 @@ func _grow(t0: int, t1: int) -> void:
 					mg_gn[mo + k] = gn[o + k]
 				B -= out
 			bm[i] = B
+	_flux_oxy += flux_oxy
+	_flux_plant += flux_plant
 
 
 ## MIGRATE for migrants m0..m1-1. Unsuitable habitat or salinity at the
@@ -730,6 +902,8 @@ func _census() -> void:
 			reg.peak_biomass[id] = reg.biomass[id]
 	if reg.living.is_empty():
 		_events.append("Life died out: every species is extinct.")
+	if bio.atmosphere_feedback:
+		_try_endosymbiosis()
 	_record_history()
 	_check_milestones(land)
 
@@ -778,18 +952,22 @@ func _record_history() -> void:
 	hist_year.append(year)
 	hist_species.append(reg.living.size())
 	hist_biomass.append(total_biomass)
+	hist_o2.append(o2_percent)
 	if hist_year.size() >= HISTORY_MAX:
 		# Keep every other point: the graphs cover all of time at half the detail.
 		var y := PackedFloat64Array()
 		var s := PackedInt32Array()
 		var b := PackedFloat32Array()
+		var ox := PackedFloat32Array()
 		for i in range(0, hist_year.size(), 2):
 			y.append(hist_year[i])
 			s.append(hist_species[i])
 			b.append(hist_biomass[i])
+			ox.append(hist_o2[i])
 		hist_year = y
 		hist_species = s
 		hist_biomass = b
+		hist_o2 = ox
 
 
 # --- Queries for the overlay and UI ---------------------------------------------
@@ -805,6 +983,20 @@ func tile_biomass() -> PackedFloat32Array:
 			if slot_species[i] >= 0:
 				s += slot_biomass[i]
 		out[t] = s
+	return out
+
+
+## Biomass of chloroplast bearers (algae and plants) on each tile.
+func tile_plant_biomass() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(grid.count)
+	for t in grid.count:
+		var sum := 0.0
+		for k in slots:
+			var i := t * slots + k
+			if slot_species[i] >= 0 and slot_genome[i * G + Genome.PLASTID] > 0.5:
+				sum += slot_biomass[i]
+		out[t] = sum
 	return out
 
 

@@ -64,6 +64,67 @@ extends Resource
 ## O2 (% of air) at which aerobic metabolism gets its full benefit.
 @export var aerobic_o2_full: float = 2.0
 
+# --- Oxygen, cells and plants ---------------------------------------------------
+@export_group("Oxygen and cells")
+## Share of the light energy that photosynthesis WITHOUT water-splitting (no
+## O2 released) gets, relative to oxygenic photosynthesis (1.0).
+@export var anoxygenic_yield: float = 0.4
+## Energy lost by non-aerobic life at full O2 toxicity (oxygen poisons
+## anaerobes: the Great Oxidation is a crisis for them).
+@export var o2_toxicity: float = 0.6
+## O2 (% of air) at which the toxicity is at its full effect.
+@export var o2_toxic_full: float = 2.0
+## Energy cost of the complex eukaryote cell, at the highest EUKARYOTE gene.
+@export var eukaryote_cost: float = 0.15
+## Extra aerobic bonus for eukaryotes (x aerobic_bonus, at the highest gene).
+@export var eukaryote_aerobic_boost: float = 1.5
+## Body size an eukaryote can reach beyond the prokaryote limit (gene units).
+@export var prokaryote_size_cap: float = 0.4
+## Chloroplast (plastid) bearers: energy lost at the highest gene.
+@export var plastid_cost: float = 0.05
+## Vascular plants (needs a chloroplast): moisture tolerance added to the
+## width of the moisture niche (gene units), light competition weight added,
+## and energy cost.
+@export var vascular_moisture: float = 0.5
+@export var vascular_height: float = 1.5
+@export var vascular_cost: float = 0.15
+## Chance per million years that an endosymbiosis happens (a complex aerobic
+## cell swallows an oxygenic microbe on a shared tile and becomes an alga).
+@export var endosymbiosis_chance_per_myr: float = 0.15
+## Biomass of both partners needed on the tile for an endosymbiosis.
+@export var endosymbiosis_min_biomass: float = 0.02
+## EUKARYOTE / AEROBIC gene a host must have.
+@export var endosymbiosis_host_eukaryote: float = 0.4
+@export var endosymbiosis_host_aerobic: float = 0.3
+
+# --- The atmosphere ------------------------------------------------------------------
+@export_group("Atmosphere")
+## Life changes the air: oxygen from oxygenic photosynthesis, CO2 drawn down
+## by weathering that life speeds up. Off = the setup values stay fixed.
+@export var atmosphere_feedback: bool = true
+## O2 (% of the air) released per million years per unit of oxygenic photosynthesis
+## (summed biomass x sunlight), after burial of the carbon.
+@export var o2_per_flux: float = 0.002
+## Fresh land plants bury more carbon: O2 source multiplier at full plant share.
+@export var o2_plant_boost: float = 2.0
+## O2 (% of the air) that rock and volcanic gases absorb before any
+## accumulates (the lag before the Great Oxidation).
+@export var o2_sink_reservoir: float = 3.0
+## Loss of O2 per million years, as a share of what is there (weathering).
+@export var o2_weathering: float = 0.05
+## Oxygenic production (flux units) at which "full plant share" is reached.
+@export var flux_reference: float = 100.0
+## CO2 weathering: how much faster silicate weathering gets with full plant share
+## (roots, soils), and with full ocean photosynthesis.
+@export var co2_plant_weathering: float = 4.0
+@export var co2_photo_drawdown: float = 0.5
+## Weathering speeds up this fast with temperature (K per e-fold): the thermostat.
+@export var co2_temp_scale: float = 12.0
+## CO2 follows its balance with this lag (million years).
+@export var co2_relax_myr: float = 8.0
+## Lowest CO2 life can draw the air down to (% of the air; 0.01 = 100 ppm).
+@export var co2_min_percent: float = 0.01
+
 # --- Trait costs ---------------------------------------------------------------
 @export_group("Trait costs")
 ## Peak fitness divided by (1 + cost x tolerance gene) for temperature, moisture
