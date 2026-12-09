@@ -12,6 +12,7 @@ extends RefCounted
 signal renamed(id: int)
 
 const Genome = preload("res://scripts/life/genome.gd")
+const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const MAX_NAME := 32
 
 var count := 0                                ## Species ever recorded
@@ -27,6 +28,10 @@ var founder_genome := PackedFloat32Array()    ## count * Genome.SIZE
 var mean_genome := PackedFloat32Array()       ## count * Genome.SIZE
 var living := PackedInt32Array()              ## Ids of living species
 var custom_name := PackedStringArray()        ## Player-given name, "" = default
+var birth_tile := PackedInt32Array()          ## Tile where the species first appeared
+var birth_env := PackedFloat32Array()         ## count * SpeciesTraits.BIRTH_SIZE: the planet at birth
+var traits: Array = []                        ## One trait sheet (Dictionary) per species, see SpeciesTraits
+var ai_prose := PackedStringArray()           ## Optional written profile ("" = use the procedural one)
 
 
 ## Records a new species whose genome is g[o..]. Returns its id.
@@ -41,6 +46,10 @@ func add(parent_id: int, year: float, g: PackedFloat32Array, o: int, rng: Random
 	biomass.append(0.0)
 	tiles.append(0)
 	custom_name.append("")
+	birth_tile.append(-1)
+	birth_env.resize(birth_env.size() + SpeciesTraits.BIRTH_SIZE)
+	traits.append({})
+	ai_prose.append("")
 	if parent_id < 0:
 		hue.append(rng.randf())
 	else:

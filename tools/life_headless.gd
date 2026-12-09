@@ -2,6 +2,8 @@ extends SceneTree
 ## Headless run of the life simulation, without the 3D scene.
 ##   godot --headless -s tools/life_headless.gd -- [--ticks N] [--seed S] [--planet S] [--every N]
 ##       [--set name=value,name=value]   (override BiosphereConfig values)
+##       [--lineage ID|top] [--prompt ID|top]   print a species' profile and its ancestors' /
+##                                              the AI prompt for it (top = largest living species, deep = longest ancestry)
 ## Builds an Earth-like planet (or a random one with --planet), starts life
 ## straight away, runs N ticks and prints a line every --every ticks.
 ## Prints a checksum at the end: two runs with the same arguments must match.
@@ -10,6 +12,7 @@ const PlanetConfig = preload("res://scripts/planet_config.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 const Biosphere = preload("res://scripts/life/biosphere.gd")
 const Genome = preload("res://scripts/life/genome.gd")
+const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 
 
 func _init() -> void:
@@ -49,6 +52,11 @@ func _init() -> void:
 			last = now
 	print("total %.2f s for %d ticks" % [(Time.get_ticks_msec() - t0) / 1000.0, ticks])
 	_genes(b)
+	_trait_census(b)
+	if args.has("lineage"):
+		_lineage(b, _species_arg(b, args["lineage"]))
+	if args.has("prompt"):
+		print(SpeciesTraits.ai_prompt(b.reg, _species_arg(b, args["prompt"])))
 	print("checksum %d" % _checksum(b))
 	quit()
 
@@ -116,6 +124,67 @@ func _genes(b) -> void:
 		if b.slot_species[i] >= 0:
 			slots_used += 1
 	print("max tile biomass %.3f, slots used %d" % [mx, slots_used])
+
+
+func _species_arg(b, arg: String) -> int:
+	if arg == "deep":
+		var best := -1
+		var best_d := -1
+		for id in b.reg.living:
+			var d := 0
+			var c: int = b.reg.parent[id]
+			while c >= 0:
+				d += 1
+				c = b.reg.parent[c]
+			if d > best_d:
+				best_d = d
+				best = id
+		return best
+	if arg == "top":
+		var best := -1
+		for id in b.reg.living:
+			if best < 0 or b.reg.biomass[id] > b.reg.biomass[best]:
+				best = id
+		return best
+	return int(arg)
+
+
+## How many living species sit in each tier of the body-plan slots.
+func _trait_census(b) -> void:
+	var counts := {}
+	for id in b.reg.living:
+		var t: Dictionary = b.reg.traits[id]["tiers"]
+		for slot in ["scale", "trophic", "symmetry", "segments", "limbs", "pigment", "medium", "climate"]:
+			var key := "%s=%d" % [slot, t[slot]]
+			counts[key] = int(counts.get(key, 0)) + 1
+	var keys := counts.keys()
+	keys.sort()
+	var parts := PackedStringArray()
+	for k in keys:
+		parts.append("%s:%d" % [k, counts[k]])
+	print("traits of living species: " + " ".join(parts))
+	var mx_size := 0.0
+	var mx_hab := 0.0
+	for id in b.reg.living:
+		mx_size = maxf(mx_size, b.reg.founder_genome[id * Genome.SIZE + Genome.BODY_SIZE])
+		mx_hab = maxf(mx_hab, b.reg.founder_genome[id * Genome.SIZE + Genome.HABITAT_OPT])
+	print("largest body-size gene %.2f, most landward habitat gene %.2f" % [mx_size, mx_hab])
+
+
+## Profile of a species and of each ancestor back to the origin of life.
+func _lineage(b, id: int) -> void:
+	var chain: Array = []
+	var cur := id
+	while cur >= 0:
+		chain.push_front(cur)
+		cur = b.reg.parent[cur]
+	print("--- lineage of %s (%d generations) ---" % [b.reg.name_of(id), chain.size()])
+	for c in chain:
+		var p: Dictionary = SpeciesTraits.profile(b.reg, c)
+		print("%s  [%s]" % [b.reg.name_of(c), "alive" if b.reg.is_alive(c) else "extinct"])
+		for k in ["appearance", "life", "habitat", "origin"]:
+			print("  %s: %s" % [k, p[k]])
+		print("  changed: %s" % ", ".join(PackedStringArray(b.reg.traits[c]["changed"])))
 
 
 func _checksum(b) -> int:

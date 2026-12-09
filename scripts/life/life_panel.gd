@@ -7,6 +7,7 @@ const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
 const HistoryGraph = preload("res://scripts/life/history_graph.gd")
 const Genome = preload("res://scripts/life/genome.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
+const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const FamilyTreeView = preload("res://scripts/life/family_tree_view.gd")
 const TREE_REFRESH_S := 1.0
 const TOP_SPECIES := 8
@@ -33,6 +34,8 @@ var _rename_swatch: ColorRect
 var _rename_title: Label
 var _rename_edit: LineEdit
 var _rename_id := -1
+var _card_text: RichTextLabel
+var _card_parent: Button
 var _hover_box: PanelContainer
 var _hover_swatch: ColorRect
 var _hover_label: Label
@@ -158,7 +161,7 @@ func _build_tree_popup() -> void:
 	title.add_theme_font_size_override("font_size", 18)
 	bar.add_child(title)
 	var hint := Label.new()
-	hint.text = "   time ↑   ·   faded: extinct   ·   wheel: zoom, drag: pan, click: rename"
+	hint.text = "   time ↑   ·   faded: extinct   ·   wheel: zoom, drag: pan, click: details & rename"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.55)
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -187,7 +190,7 @@ func _build_rename_box() -> void:
 	style.content_margin_top = 10
 	style.content_margin_bottom = 10
 	_rename_box.add_theme_stylebox_override("panel", style)
-	_rename_box.custom_minimum_size = Vector2(280, 0)
+	_rename_box.custom_minimum_size = Vector2(400, 0)
 	_rename_box.visible = false
 	add_child(_rename_box)
 	var col := VBoxContainer.new()
@@ -203,6 +206,25 @@ func _build_rename_box() -> void:
 	_rename_title.add_theme_font_size_override("font_size", 13)
 	_rename_title.add_theme_color_override("font_color", HEADER_COLOR)
 	head.add_child(_rename_title)
+	_card_parent = Button.new()
+	_card_parent.focus_mode = Control.FOCUS_NONE
+	_card_parent.flat = true
+	_card_parent.add_theme_font_size_override("font_size", 12)
+	_card_parent.add_theme_color_override("font_color", HEADER_COLOR)
+	_card_parent.pressed.connect(func() -> void:
+		var p: int = _b.reg.parent[_rename_id] if _b != null and _rename_id >= 0 else -1
+		if p >= 0:
+			open_rename(p, _rename_box.position + _rename_box.size * 0.5 - Vector2(0, 14))
+	)
+	col.add_child(_card_parent)
+	_card_text = RichTextLabel.new()
+	_card_text.bbcode_enabled = true
+	_card_text.fit_content = false
+	_card_text.scroll_active = true
+	_card_text.custom_minimum_size = Vector2(376, 270)
+	_card_text.add_theme_font_size_override("normal_font_size", 12)
+	_card_text.add_theme_font_size_override("bold_font_size", 12)
+	col.add_child(_card_text)
 	_rename_edit = LineEdit.new()
 	_rename_edit.max_length = SpeciesRegistry.MAX_NAME
 	_rename_edit.select_all_on_focus = true
@@ -245,7 +267,12 @@ func open_rename(id: int, at: Vector2) -> void:
 	_tree.selected = id
 	_tree.queue_redraw()
 	_rename_swatch.color = _b.reg.color(id)
-	_rename_title.text = "Rename %s" % _b.reg.name_of(id)
+	_rename_title.text = _b.reg.name_of(id)
+	var par: int = _b.reg.parent[id]
+	_card_parent.visible = par >= 0
+	_card_parent.text = "Descended from %s  ›" % _b.reg.name_of(par) if par >= 0 else ""
+	_card_text.text = _card_bbcode(id)
+	_card_text.scroll_to_line(0)
 	_rename_edit.text = _b.reg.name_of(id)
 	_rename_edit.placeholder_text = SpeciesRegistry.default_name(id)
 	_rename_box.visible = true
@@ -256,6 +283,27 @@ func open_rename(id: int, at: Vector2) -> void:
 			clampf(at.y + 14.0, 8.0, view.y - box.y - 8.0))
 	_rename_edit.grab_focus()
 	_rename_edit.select_all()
+
+
+## The species card text: written profile (or the AI one if present), the
+## procedural sections, what is new against the parent, and how it is doing now.
+func _card_bbcode(id: int) -> String:
+	var reg = _b.reg
+	var pr := SpeciesTraits.profile(reg, id)
+	var out := ""
+	if reg.ai_prose[id] != "":
+		out += "%s\n\n" % reg.ai_prose[id]
+	var inn := SpeciesTraits.innovation_line(reg, id)
+	if inn != "":
+		out += "[color=#b4ebb8]%s[/color]\n\n" % inn
+	for k in [["appearance", "Appearance"], ["life", "Way of life"], ["habitat", "Habitat"], ["origin", "Origin"]]:
+		if pr[k[0]] != "":
+			out += "[b]%s[/b]\n%s\n\n" % [k[1], pr[k[0]]]
+	var share: float = 100.0 * reg.biomass[id] / maxf(_b.total_biomass, 1.0e-9)
+	var now := "alive: %.0f%% of biomass in %d populations" % [share, reg.tiles[id]] if reg.is_alive(id) \
+			else "extinct %s" % HistoryGraph.fmt_years(reg.extinct_year[id])
+	out += "[color=#9ca0ad]Now: %s. Average genome: %s[/color]" % [now, Genome.describe(reg.mean_genome, id * Genome.SIZE)]
+	return out
 
 
 func close_rename() -> void:

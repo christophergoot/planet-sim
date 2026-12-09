@@ -97,6 +97,31 @@ Reference results with the defaults (one tick = 100,000 years):
   **`uv_tolerance_cost`**, or raise **`coast_moisture_hops`**. Land
   colonisation is rare with the defaults.
 
+## Body plan and species descriptions
+
+Symmetry, segments, limbs and pigment density are genes under selection (the
+**Body plan** group in the config). Their effects fade in with body size
+(**`body_gate_lo`** / **`body_gate_hi`**), so microbes are unaffected:
+
+- Pigment: **`pigment_uv_shield`** blocks UV, **`pigment_light_cost`** costs
+  photosynthesis (dark under strong UV, pale in dim light).
+- **`segment_size_relief`** makes being big cheaper, **`symmetry_dispersal_relief`**
+  makes dispersal cheaper, **`limb_land_bonus`** / **`limb_sea_cost`** reward limbs
+  on land and penalise them in open water, and **`body_upkeep`** charges for
+  elaborate bodies. Setting all of them to 0 switches the body plan off.
+
+With the defaults, life stays single-celled or colonial for 1.5 Gyr and never
+leaves the sea, so these genes stay near zero and descriptions stay
+microbial. To see body plans, lower the gate (e.g.
+`--set body_gate_lo=0.05,body_gate_hi=0.25`) or make size and land easier.
+
+Describing life never changes it: `species_traits.gd` uses no simulation
+randomness, so checksums are the same with or without it. Print a species'
+profile and its ancestors with
+`godot --headless -s tools/life_headless.gd -- --ticks 5500 --lineage deep`
+(`top` = largest living species, or give a species id). `--prompt ID` prints
+the AI prompt. The run also prints how many living species fall in each trait tier.
+
 ## Species cap and speed
 
 - **`max_species`** (200). With the defaults the cap is reached around

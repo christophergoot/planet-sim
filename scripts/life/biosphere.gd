@@ -30,6 +30,7 @@ const Genome = preload("res://scripts/life/genome.gd")
 const TileGrid = preload("res://scripts/life/tile_grid.gd")
 const TileEnvironment = preload("res://scripts/life/tile_environment.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
+const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const Climate = preload("res://scripts/climate.gd")
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 const Plates = preload("res://scripts/geology/plates.gd")
@@ -341,7 +342,7 @@ func _update_atmosphere() -> void:
 	# --- Carbon dioxide
 	var land_f := clampf((1.0 - env.ocean_fraction) / _land_ref, 0.2, 3.0)
 	var warm := exp(clampf((_prev_t - _t_ref) / maxf(bio.co2_temp_scale, 0.1), -3.0, 3.0))
-	var strength := land_f * warm * (1.0 + bio.co2_plant_weathering * plant_share + bio.co2_photo_drawdown * photo_share)
+	var strength: float = land_f * warm * (1.0 + bio.co2_plant_weathering * plant_share + bio.co2_photo_drawdown * photo_share)
 	var target := clampf(_co2_ref / (strength * strength), bio.co2_min_percent, 100.0)
 	target = minf(target, maxf(_co2_ref, bio.co2_min_percent)) if strength >= 1.0 else target
 	co2_percent += (target - co2_percent) * minf(dt_myr / maxf(bio.co2_relax_myr, 0.1), 1.0)
@@ -446,6 +447,7 @@ func _try_origin() -> void:
 	var i := t * slots
 	Genome.founder(slot_genome, i * G, rng, env.temp_k[t], env.habitat[t])
 	var id := reg.add(-1, year, slot_genome, i * G, rng)
+	_record_birth(id, t)
 	slot_species[i] = id
 	slot_biomass[i] = 0.05
 	origins += 1
@@ -488,6 +490,15 @@ func _grow(t0: int, t1: int) -> void:
 	var dis_c: float = bio.dispersal_cost
 	var size_adv: float = bio.size_advantage
 	var size_gc: float = bio.size_growth_cost
+	var gate_lo: float = bio.body_gate_lo
+	var gate_hi: float = maxf(bio.body_gate_hi, gate_lo + 1.0e-3)
+	var pig_uv: float = bio.pigment_uv_shield
+	var pig_lc: float = bio.pigment_light_cost
+	var seg_rel: float = bio.segment_size_relief
+	var sym_rel: float = bio.symmetry_dispersal_relief
+	var limb_land: float = bio.limb_land_bonus
+	var limb_sea: float = bio.limb_sea_cost
+	var upkeep: float = bio.body_upkeep
 	var gr: float = bio.growth_rate
 	var cy: float = bio.chemo_yield
 	var py: float = bio.photo_yield
@@ -495,7 +506,7 @@ func _grow(t0: int, t1: int) -> void:
 	var p_span: float = maxf(bio.photo_full - p_thr, 1.0e-3)
 	var a_bonus: float = bio.aerobic_bonus
 	var o2a := clampf(env.o2_percent / maxf(bio.aerobic_o2_full, 1.0e-6), 0.0, 1.0)
-	var o2t := clampf(env.o2_percent / maxf(bio.o2_toxic_full, 1.0e-6), 0.0, 1.0) * bio.o2_toxicity
+	var o2t: float = clampf(env.o2_percent / maxf(bio.o2_toxic_full, 1.0e-6), 0.0, 1.0) * bio.o2_toxicity
 	var anoxy: float = bio.anoxygenic_yield
 	var euk_cost: float = bio.eukaryote_cost
 	var euk_boost: float = bio.eukaryote_aerobic_boost
@@ -552,7 +563,13 @@ func _grow(t0: int, t1: int) -> void:
 			var dS := (S - gn[o + Genome.SALT_OPT]) / SALT_WIDTH
 			var dH := (H - gn[o + Genome.HABITAT_OPT]) / (0.03 + 0.35 * g_htol)
 			var g_uv := gn[o + Genome.UV_TOL]
-			var uv_dmg := maxf(U - 1.5 * g_uv, 0.0)
+			var g_pig := gn[o + Genome.PIGMENT]
+			var uv_dmg := maxf(U - 1.5 * g_uv - pig_uv * g_pig, 0.0)
+			# Body plan: nothing for microbes, fading in as bodies get big.
+			var gate := smoothstep(gate_lo, gate_hi, gn[o + Genome.BODY_SIZE])
+			var g_seg := gn[o + Genome.SEGMENTS]
+			var g_sym := gn[o + Genome.SYMMETRY]
+			var g_limb := gn[o + Genome.LIMBS]
 			# Energy: the metabolism shares split the budget.
 			var gc := gn[o + Genome.CHEMO]
 			var gp := gn[o + Genome.PHOTO]
@@ -561,7 +578,7 @@ func _grow(t0: int, t1: int) -> void:
 			# Water-splitting photosynthesis gets the full light energy; without
 			# it only a fraction. A chloroplast does the same job as OXYGENIC.
 			var g_oxy := maxf(gn[o + Genome.OXYGENIC], g_plast)
-			var photo_e := gp * LN * p_eff * lerpf(anoxy, 1.0, g_oxy)
+			var photo_e := gp * LN * p_eff * lerpf(anoxy, 1.0, g_oxy) * (1.0 - pig_lc * g_pig)
 			var energy := (gc * V + photo_e) / gsum
 			var ga := gn[o + Genome.AEROBIC]
 			var g_euk := gn[o + Genome.EUKARYOTE]
@@ -571,16 +588,19 @@ func _grow(t0: int, t1: int) -> void:
 					* (1.0 - o2t * (1.0 - ga)) \
 					* (1.0 - euk_cost * g_euk) * (1.0 - pl_cost * g_plast) * (1.0 - vas_c * g_vasc) \
 					* (1.0 - uv_c * g_uv) * (1.0 - rep_c * g_rep) \
-					* (1.0 - dis_c * gn[o + Genome.DISPERSAL])
+					* (1.0 - dis_c * gn[o + Genome.DISPERSAL] * (1.0 - sym_rel * g_sym * gate)) \
+					* (1.0 - upkeep * gate * (g_seg + g_sym + g_limb) / 3.0)
 			# Oxygen released per unit biomass: the oxygenic share of the light energy used.
 			oxy_s[s] = (gp * LN * p_eff * g_oxy / gsum) if g_oxy > 0.5 else 0.0
 			plant_s[s] = 1.0 if (g_plast > 0.5 and e_ocean[t] == 0) else 0.0
 			if liquid and energy > 0.0:
-				cap[s] = capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
+				var shore := clampf((H - 0.42) / 0.16, 0.0, 1.0)   # 0 in the sea, 1 on land
+				var limbs := 1.0 + g_limb * gate * (limb_land * shore - limb_sea * (1.0 - shore))
+				cap[s] = limbs * capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
 						/ ((1.0 + tol_c * g_ttol) * (1.0 + tol_c * g_mtol) * (1.0 + tol_c * g_htol))
 			else:
 				cap[s] = 0.0
-			rate[s] = gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size)
+			rate[s] = gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size * (1.0 - seg_rel * g_seg * gate))
 			wgt[s] = 1.0 + size_adv * g_size + vas_h * g_vasc
 			# Niche = what it consumes and where in the tile it lives: the energy
 			# source shares and the habitat zone. Populations that eat the same
@@ -825,11 +845,43 @@ func _speciate(t0: int, t1: int) -> void:
 				if reg.living.size() >= bio.max_species:
 					continue
 				join = reg.add(id, year, gn, o, rng)
+				_record_birth(join, t)
 				_new_ids.append(join)
 				if not _milestones.has("speciation"):
 					_milestones["speciation"] = true
 					_events.append("The first new species split off: life is diversifying.")
 			sp[i] = join
+
+
+## Stores the state of the planet where and when species id appeared, then
+## derives its trait sheet from its genome and its parent's sheet. Uses no
+## randomness, so describing life never changes how it evolves.
+func _record_birth(id: int, t: int) -> void:
+	var b := reg.birth_env
+	var bo := id * SpeciesTraits.BIRTH_SIZE
+	reg.birth_tile[id] = t
+	b[bo + SpeciesTraits.B_TEMP_K] = env.temp_k[t]
+	b[bo + SpeciesTraits.B_ICE] = env.ice[t]
+	b[bo + SpeciesTraits.B_UV] = env.uv[t]
+	b[bo + SpeciesTraits.B_LIGHT] = env.light[t]
+	b[bo + SpeciesTraits.B_MOIST] = env.moisture[t]
+	b[bo + SpeciesTraits.B_HABITAT] = env.habitat[t]
+	b[bo + SpeciesTraits.B_DEPTH_KM] = env.depth_km[t]
+	b[bo + SpeciesTraits.B_ELEV_KM] = env.elev_km[t]
+	b[bo + SpeciesTraits.B_VENT] = env.vent[t]
+	b[bo + SpeciesTraits.B_LAT] = grid.lat_deg[t]
+	b[bo + SpeciesTraits.B_NUTRIENTS] = env.nutrients[t]
+	b[bo + SpeciesTraits.B_O2] = env.o2_percent
+	b[bo + SpeciesTraits.B_T_GLOBAL_K] = maxf(_prev_t, 0.0)
+	var icy := 0
+	for k in grid.count:
+		if env.ice[k] > 0.5:
+			icy += 1
+	b[bo + SpeciesTraits.B_ICE_SHARE] = float(icy) / float(grid.count)
+	b[bo + SpeciesTraits.B_LAND_SHARE] = 1.0 - env.ocean_fraction
+	b[bo + SpeciesTraits.B_SPECIES] = reg.living.size()
+	b[bo + SpeciesTraits.B_MASS_EXT] = 1.0 if year < float(_milestones.get("mass_until", -1.0)) else 0.0
+	SpeciesTraits.derive(reg, id)
 
 
 ## At the species cap: merges every pair of living species whose mean genomes
