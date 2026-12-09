@@ -832,3 +832,19 @@ func tile_dominant() -> PackedInt32Array:
 				best = slot_species[i]
 		out[t] = best
 	return out
+
+
+## The species with the most biomass on tile t, and its share of the tile's
+## biomass: Vector2(id, share), id = -1 if the tile is lifeless.
+func tile_top(t: int) -> Vector2:
+	var best := -1
+	var bmax := 0.0
+	var total := 0.0
+	for k in slots:
+		var i := t * slots + k
+		if slot_species[i] >= 0:
+			total += slot_biomass[i]
+			if slot_biomass[i] > bmax:
+				bmax = slot_biomass[i]
+				best = slot_species[i]
+	return Vector2(best, bmax / total if total > 0.0 else 0.0)

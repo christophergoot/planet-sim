@@ -1,15 +1,21 @@
 extends Control
-## The family tree of life: every species that ever lived, branching over time.
+## The family tree of life, drawn as a tree: the first species is the trunk at
+## the bottom, time runs upward, and every later species branches off its
+## parent at the moment it split, curving out to its own column.
 ##
-## x = time (from the first origin of life to now), y = one row per species,
-## ordered depth-first so every lineage (clade) is a contiguous band. Each
-## species is a horizontal line from its origin to its extinction (or now), joined
-## to its parent by a short vertical connector. Living species are drawn in
-## their colour; extinct ones faded; species that ended by merging (species
-## cap) end in a dotted link to the species they joined.
+## Layout: each species owns one column. A species' descendants sit on both
+## sides of it (balanced by size), with the newest daughters closest to the
+## parent and the oldest furthest out, so branches never cross. Line width
+## grows with the number of descendants, so the trunk and the big limbs read
+## thicker than the twigs. Living species are drawn in their colour, extinct
+## ones faded; species that ended by merging (species cap) end in a dotted link
+## to the species they joined. Names are written along the branches where they
+## fit, living and most abundant first.
 ##
-## Mouse wheel zooms the rows (around the pointer), dragging pans, hovering
-## shows a species' details.
+## Mouse wheel zooms across (around the pointer), dragging pans, hovering shows
+## a species' details and clicking a branch selects it (species_clicked).
+
+signal species_clicked(id: int, at: Vector2)
 
 const Genome = preload("res://scripts/life/genome.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
@@ -17,22 +23,33 @@ const HistoryGraph = preload("res://scripts/life/history_graph.gd")
 
 const TEXT := Color(0.85, 0.88, 0.95)
 const TEXT_DIM := Color(0.61, 0.63, 0.68)
-const GRID := Color(1, 1, 1, 0.08)
-const MARGIN_L := 16.0
+const GRID := Color(1, 1, 1, 0.07)
+const GROUND := Color(0.45, 0.36, 0.26, 0.9)
+const MARGIN_L := 64.0                  ## Time axis labels
 const MARGIN_R := 16.0
-const MARGIN_T := 8.0
-const MARGIN_B := 24.0
-const EXTINCT_ALPHA := 0.22
+const MARGIN_T := 14.0
+const MARGIN_B := 30.0                  ## Ground and "origin of life"
+const EXTINCT_ALPHA := 0.25
+const LABEL_FONT := 11
+const MAX_LABELS := 80                  ## Names drawn per frame, at most
+const CLICK_SLOP := 4.0                 ## Pixels a press may move and still be a click
+
+var selected := -1                      ## Highlighted species (e.g. being renamed)
 
 var _b                                  ## Biosphere
-var _row := PackedInt32Array()          ## Species id -> row
-var _order := PackedInt32Array()        ## Row -> species id
-var _x0 := 0.0
-var _x1 := 1.0
-var _zoom := 1.0                        ## Rows are stretched by this
-var _scroll := 0.0                      ## First visible row (fractional)
+var _col := PackedFloat32Array()        ## Species id -> column (centre)
+var _size := PackedInt32Array()         ## Species id -> species in its clade (itself included)
+var _ncols := 1
+var _roots := PackedInt32Array()
+var _label_order := PackedInt32Array()  ## Label candidates, most important first
+var _x0 := 0.0                          ## Oldest year shown (bottom)
+var _x1 := 1.0                          ## Newest year shown (top: now)
+var _zoom := 1.0                        ## Columns are stretched by this
+var _scroll := 0.0                      ## First visible column (fractional)
 var _hover := -1
-var _dragging := false
+var _press_pos := Vector2.ZERO
+var _pressed := false
+var _dragged := false
 
 
 func _init() -> void:
@@ -45,34 +62,76 @@ func refresh(biosphere) -> void:
 	_b = biosphere
 	var reg: SpeciesRegistry = _b.reg
 	var n := reg.count
-	_row.resize(n)
-	_order.resize(0)
+	_col.resize(n)
+	_size.resize(n)
+	_roots.resize(0)
 	# Children lists, oldest first (ids grow with time).
 	var kids: Array[PackedInt32Array] = []
 	kids.resize(n)
 	for id in n:
 		kids[id] = PackedInt32Array()
-	var roots := PackedInt32Array()
 	for id in n:
 		var p := reg.parent[id]
 		if p < 0:
-			roots.append(id)
+			_roots.append(id)
 		else:
 			kids[p].append(id)
-	# Depth-first, iterative: each clade gets a contiguous band of rows.
-	var stack := PackedInt32Array()
-	for k in range(roots.size() - 1, -1, -1):
-		stack.append(roots[k])
+	# Clade sizes: daughters always have larger ids than their parent.
+	_size.fill(1)
+	for id in range(n - 1, -1, -1):
+		var p := reg.parent[id]
+		if p >= 0:
+			_size[p] += _size[id]
+	# Place clades: [left daughters' clades][self][right daughters' clades].
+	var stack := PackedInt32Array()     # Pairs: species id, first column of its clade
+	var start := 0
+	for r in _roots:
+		stack.append(r)
+		stack.append(start)
+		start += _size[r]
+	_ncols = maxi(start, 1)
 	while not stack.is_empty():
-		var id := stack[stack.size() - 1]
-		stack.remove_at(stack.size() - 1)
-		_row[id] = _order.size()
-		_order.append(id)
+		var at := stack[stack.size() - 1]
+		var id := stack[stack.size() - 2]
+		stack.resize(stack.size() - 2)
 		var c := kids[id]
-		for k in range(c.size() - 1, -1, -1):
-			stack.append(c[k])
+		# Deal daughters to the lighter side, oldest first, so both sides grow
+		# evenly; within a side the oldest ends up outermost.
+		var left := PackedInt32Array()
+		var right := PackedInt32Array()
+		var lw := 0
+		var rw := 0
+		for k in c.size():
+			if lw <= rw:
+				left.append(c[k])
+				lw += _size[c[k]]
+			else:
+				right.append(c[k])
+				rw += _size[c[k]]
+		var x := at
+		for k in left.size():           # Oldest (outermost) first
+			stack.append(left[k])
+			stack.append(x)
+			x += _size[left[k]]
+		_col[id] = float(x) + 0.5
+		x += 1
+		for k in range(right.size() - 1, -1, -1):  # Newest (innermost) first
+			stack.append(right[k])
+			stack.append(x)
+			x += _size[right[k]]
+	# Names: living species by biomass, then the extinct by peak biomass.
+	var alive := Array(reg.living)
+	alive.sort_custom(func(a: int, b: int) -> bool: return reg.biomass[a] > reg.biomass[b])
+	var gone := []
+	for id in n:
+		if not reg.is_alive(id):
+			gone.append(id)
+	gone.sort_custom(func(a: int, b: int) -> bool: return reg.peak_biomass[a] > reg.peak_biomass[b])
+	_label_order = PackedInt32Array(alive + gone)
 	_x0 = reg.origin_year[0] if n > 0 else 0.0
 	_x1 = maxf(_b.year, _x0 + 1.0)
+	if _hover >= n:
+		_hover = -1
 	_clamp_scroll()
 	queue_redraw()
 
@@ -81,80 +140,109 @@ func _plot() -> Rect2:
 	return Rect2(MARGIN_L, MARGIN_T, size.x - MARGIN_L - MARGIN_R, size.y - MARGIN_T - MARGIN_B)
 
 
-## Pixels per row.
-func _row_h() -> float:
-	return _plot().size.y / maxf(float(maxi(_order.size(), 1)), 1.0) * _zoom
+## Pixels per column.
+func _col_w() -> float:
+	return _plot().size.x / float(_ncols) * _zoom
 
 
-func _row_y(row: float) -> float:
+func _col_x(col: float) -> float:
+	return _plot().position.x + (col - _scroll) * _col_w()
+
+
+func _time_y(year: float) -> float:
 	var p := _plot()
-	return p.position.y + (row - _scroll + 0.5) * _row_h()
+	return p.end.y - p.size.y * (year - _x0) / (_x1 - _x0)
 
 
-func _time_x(year: float) -> float:
-	var p := _plot()
-	return p.position.x + p.size.x * (year - _x0) / (_x1 - _x0)
+func _end_year(id: int) -> float:
+	var e: float = _b.reg.extinct_year[id]
+	return e if e >= 0.0 else _b.year
+
+
+## Line width: thicker for bigger clades (the trunk is thickest), never much
+## wider than a column so neighbouring twigs stay apart.
+func _width(id: int) -> float:
+	var w := 1.0 + 1.5 * log(float(_size[id])) / log(2.0)
+	var room := maxf(_col_w() * 0.7, 1.0) * sqrt(float(_size[id]))
+	return clampf(minf(w, room), 1.0, 12.0)
+
+
+## How far (pixels) a branch rises while it curves out from its parent.
+func _bend(id: int) -> float:
+	var reg: SpeciesRegistry = _b.reg
+	var dx := absf(_col_x(_col[id]) - _col_x(_col[reg.parent[id]]))
+	var life := _time_y(reg.origin_year[id]) - _time_y(_end_year(id))
+	return clampf(minf(dx * 0.5, 36.0), 2.0, maxf(life, 2.0))
 
 
 func _clamp_scroll() -> void:
-	var visible_rows := float(_order.size()) / _zoom
-	_scroll = clampf(_scroll, 0.0, maxf(float(_order.size()) - visible_rows, 0.0))
+	var visible_cols := float(_ncols) / _zoom
+	_scroll = clampf(_scroll, 0.0, maxf(float(_ncols) - visible_cols, 0.0))
 
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			var p := _plot()
-			var at: float = _scroll + (event.position.y - p.position.y) / _row_h()
+			var at: float = _scroll + (event.position.x - p.position.x) / _col_w()
 			_zoom = clampf(_zoom * (1.25 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.8),
-					1.0, maxf(float(_order.size()) / 4.0, 1.0))
-			_scroll = at - (event.position.y - p.position.y) / _row_h()
+					1.0, maxf(float(_ncols) / 4.0, 1.0))
+			_scroll = at - (event.position.x - p.position.x) / _col_w()
 			_clamp_scroll()
 			queue_redraw()
 			accept_event()
 		elif event.button_index == MOUSE_BUTTON_LEFT:
-			_dragging = true
+			_pressed = true
+			_dragged = false
+			_press_pos = event.position
 	elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		_dragging = false
+		if _pressed and not _dragged:
+			var id := _pick(event.position)
+			if id >= 0:
+				species_clicked.emit(id, get_global_transform_with_canvas() * event.position)
+				accept_event()
+		_pressed = false
 	elif event is InputEventMouseMotion:
-		if _dragging:
-			_scroll -= event.relative.y / _row_h()
-			_clamp_scroll()
+		if _pressed:
+			if not _dragged and event.position.distance_to(_press_pos) > CLICK_SLOP:
+				_dragged = true
+			if _dragged:
+				_scroll -= event.relative.x / _col_w()
+				_clamp_scroll()
 		_hover = _pick(event.position)
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if _hover >= 0 else Control.CURSOR_ARROW
 		queue_redraw()
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_MOUSE_EXIT:
 		_hover = -1
-		_dragging = false
+		_pressed = false
 		queue_redraw()
 
 
-## Species under the pointer: nearest row (within a few pixels) that was
-## alive at the pointer's time.
+## Species under the pointer: the nearest column (within a few pixels) whose
+## branch exists at the pointer's height (time).
 func _pick(pos: Vector2) -> int:
-	if _b == null or _order.is_empty():
+	if _b == null or _col.is_empty():
 		return -1
 	var reg: SpeciesRegistry = _b.reg
 	var p := _plot()
-	var t := _x0 + (_x1 - _x0) * (pos.x - p.position.x) / p.size.x
-	var rh := _row_h()
-	var center := _scroll + (pos.y - p.position.y) / rh - 0.5
-	var reach := maxi(int(6.0 / rh), 1)
+	var cw := _col_w()
+	var t := _x0 + (_x1 - _x0) * (p.end.y - pos.y) / p.size.y
+	var slack := 6.0 * (_x1 - _x0) / p.size.y      # Years per 6 px
+	var center := _scroll + (pos.x - p.position.x) / cw
+	var reach := maxf(8.0 / cw, 0.6)
 	var best := -1
 	var best_d := INF
-	for r in range(maxi(int(center) - reach, 0), mini(int(center) + reach + 2, _order.size())):
-		var id := _order[r]
-		var end: float = reg.extinct_year[id] if reg.extinct_year[id] >= 0.0 else _b.year
-		if t < reg.origin_year[id] or t > end:
+	for id in reg.count:
+		var d := absf(_col[id] - center)
+		if d > reach or d >= best_d:
 			continue
-		var d := absf(float(r) - center)
-		if d < best_d:
-			best_d = d
-			best = id
-	if best >= 0 and best_d * rh > 8.0:
-		return -1
+		if t < reg.origin_year[id] - slack or t > _end_year(id) + slack:
+			continue
+		best_d = d
+		best = id
 	return best
 
 
@@ -162,81 +250,157 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.05, 0.08, 1.0))
 	var font := get_theme_default_font()
 	var p := _plot()
-	if _b == null or _order.is_empty():
-		draw_string(font, p.position + Vector2(8, 24), "No life yet: the tree starts with the origin of life.",
+	if _b == null or _col.is_empty():
+		draw_string(font, p.position + Vector2(8, 24), "No life yet: the tree grows from the origin of life.",
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, TEXT_DIM)
 		return
 	var reg: SpeciesRegistry = _b.reg
-	# Time grid: five ticks.
+	# Time axis on the left: five ticks, now at the top.
 	for k in 5:
 		var year := _x0 + (_x1 - _x0) * k / 4.0
-		var x := _time_x(year)
-		draw_line(Vector2(x, p.position.y), Vector2(x, p.end.y), GRID, 1.0)
-		var align := HORIZONTAL_ALIGNMENT_CENTER
-		var lx := x - 50.0
-		if k == 0:
-			align = HORIZONTAL_ALIGNMENT_LEFT
-			lx = x
-		elif k == 4:
-			align = HORIZONTAL_ALIGNMENT_RIGHT
-			lx = x - 100.0
-		draw_string(font, Vector2(lx, size.y - 6), HistoryGraph.fmt_years(year), align, 100, 11, TEXT_DIM)
-	var rh := _row_h()
-	var width := clampf(rh * 0.6, 1.0, 3.0)
-	var first := maxi(int(_scroll) - 1, 0)
-	var last := mini(int(_scroll + p.size.y / rh) + 2, _order.size())
+		var y := _time_y(year)
+		draw_line(Vector2(p.position.x, y), Vector2(p.end.x, y), GRID, 1.0)
+		var label := "now" if k == 4 else HistoryGraph.fmt_years(year)
+		draw_string(font, Vector2(4, y + 4), label, HORIZONTAL_ALIGNMENT_RIGHT, MARGIN_L - 10, 11, TEXT_DIM)
+	# Ground under the roots.
+	var gy := _time_y(_x0) + 2.0
+	var gx0 := INF
+	var gx1 := -INF
+	for r in _roots:
+		gx0 = minf(gx0, _col_x(_col[r]) - 40.0)
+		gx1 = maxf(gx1, _col_x(_col[r]) + 40.0)
+	draw_line(Vector2(maxf(gx0, p.position.x), gy), Vector2(minf(gx1, p.end.x), gy), GROUND, 2.0)
+	var root_x := _col_x(_col[_roots[0]])
+	draw_string(font, Vector2(root_x - 80.0, gy + 16.0),
+			"Origin of life" if _roots.size() == 1 else "Origins of life", HORIZONTAL_ALIGNMENT_CENTER, 160, 11, TEXT_DIM)
+
+	var cw := _col_w()
+	var c_lo := _scroll - 2.0
+	var c_hi := _scroll + p.size.x / cw + 2.0
 	# Extinct first (faded, underneath), then living on top.
 	for pass_living in [false, true]:
-		for r in range(first, last):
-			var id := _order[r]
-			var alive := reg.extinct_year[id] < 0.0
-			if alive != pass_living:
+		for id in reg.count:
+			if reg.is_alive(id) != pass_living:
 				continue
-			var y := _row_y(r)
-			var xa := _time_x(reg.origin_year[id])
-			var xb := _time_x(reg.extinct_year[id] if not alive else _b.year)
-			var col := reg.color(id, 1.0 if alive else EXTINCT_ALPHA)
-			draw_line(Vector2(xa, y), Vector2(maxf(xb, xa + 1.0), y), col, width)
 			var par := reg.parent[id]
+			var cx := _col[id]
+			var visible := cx >= c_lo and cx <= c_hi
 			if par >= 0:
-				var link := col
-				link.a *= 0.45
-				draw_line(Vector2(xa, _row_y(_row[par])), Vector2(xa, y), link, 1.0)
-			var into := reg.merged_into[id]
-			if into >= 0:
-				draw_dashed_line(Vector2(xb, y), Vector2(xb, _row_y(_row[into])), col, 1.0, 3.0)
-	# Hover: highlight and details.
+				var pc := _col[par]
+				visible = visible or (pc >= c_lo and pc <= c_hi) or (pc < c_lo and cx > c_hi) or (cx < c_lo and pc > c_hi)
+			if not visible:
+				continue
+			_draw_branch(id, reg.color(id, 1.0 if pass_living else EXTINCT_ALPHA), _width(id))
+	# Highlights: selected and hovered species, outlined in white.
+	for id in [selected, _hover]:
+		if id >= 0 and id < reg.count:
+			_draw_branch(id, Color.WHITE, _width(id) + 3.0)
+			_draw_branch(id, reg.color(id), _width(id))
+	_draw_labels(font)
 	if _hover >= 0:
-		var id := _hover
-		var y := _row_y(_row[id])
-		var alive := reg.extinct_year[id] < 0.0
-		var xb := _time_x(reg.extinct_year[id] if not alive else _b.year)
-		draw_line(Vector2(_time_x(reg.origin_year[id]), y), Vector2(xb, y), Color.WHITE, width + 2.0)
-		draw_line(Vector2(_time_x(reg.origin_year[id]), y), Vector2(xb, y), reg.color(id), width)
-		_tooltip(font, id, y)
+		_tooltip(font, _hover)
 
 
-func _tooltip(font: Font, id: int, y: float) -> void:
+## One species: the curve out of its parent, then its line up to its end.
+func _draw_branch(id: int, col: Color, width: float) -> void:
+	var reg: SpeciesRegistry = _b.reg
+	var x := _col_x(_col[id])
+	var y0 := _time_y(reg.origin_year[id])
+	var y1 := _time_y(_end_year(id))
+	var par := reg.parent[id]
+	var rise := 0.0
+	if par >= 0:
+		rise = _bend(id)
+		var px := _col_x(_col[par])
+		# Quadratic curve: leaves the parent sideways, turns upward into the column.
+		var pts := PackedVector2Array()
+		var a := Vector2(px, y0)
+		var ctrl := Vector2(x, y0)
+		var b := Vector2(x, y0 - rise)
+		for k in 9:
+			var s := k / 8.0
+			pts.append(a.lerp(ctrl, s).lerp(ctrl.lerp(b, s), s))
+		draw_polyline(pts, col, maxf(width * 0.8, 1.0), true)
+	draw_line(Vector2(x, y0 - rise), Vector2(x, minf(y1, y0 - rise - 1.0)), col, width)
+	var into := reg.merged_into[id]
+	if into >= 0:
+		draw_dashed_line(Vector2(x, y1), Vector2(_col_x(_col[into]), y1), col, 1.0, 3.0)
+
+
+## Names along the branches, reading upward and ending at the tip, wherever
+## they don't overlap a name already drawn.
+func _draw_labels(font: Font) -> void:
+	var reg: SpeciesRegistry = _b.reg
+	var p := _plot()
+	var taken: Array[Rect2] = []
+	var lh := font.get_height(LABEL_FONT)
+	var drawn := 0
+	var order := PackedInt32Array()
+	for id in [selected, _hover]:
+		if id >= 0 and id < reg.count:
+			order.append(id)
+	order.append_array(_label_order)
+	for id in order:
+		if drawn >= MAX_LABELS:
+			break
+		if id >= reg.count:
+			continue
+		var x := _col_x(_col[id])
+		if x < p.position.x or x > p.end.x:
+			continue
+		var text := reg.name_of(id)
+		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT).x
+		var y_tip := _time_y(_end_year(id))
+		var y_base := _time_y(reg.origin_year[id])
+		var lx := x + _width(id) * 0.5 + 2.0
+		var r := Rect2(lx, y_tip, lh, tw + 4.0)
+		var important: bool = id == selected or id == _hover
+		if not important:
+			# Only where the branch is long enough to carry the name.
+			if r.end.y > y_base or r.end.x > p.end.x + 4.0:
+				continue
+			var clash := false
+			for q in taken:
+				if q.intersects(r.grow(1.0)):
+					clash = true
+					break
+			if clash:
+				continue
+		taken.append(r)
+		drawn += 1
+		var alive := reg.is_alive(id)
+		var col := TEXT if alive else Color(TEXT_DIM, 0.75)
+		if important:
+			col = Color.WHITE
+		draw_rect(r, Color(0.04, 0.05, 0.08, 0.7 if not important else 0.9))
+		# Rotated -90°: the string runs upward and ends at the tip.
+		draw_set_transform(Vector2(lx, y_tip + tw + 2.0), -PI * 0.5)
+		draw_string(font, Vector2(0, font.get_ascent(LABEL_FONT)), text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT, col)
+		draw_set_transform(Vector2.ZERO)
+
+
+func _tooltip(font: Font, id: int) -> void:
 	var reg: SpeciesRegistry = _b.reg
 	var lines := PackedStringArray()
-	var head := SpeciesRegistry.name_of(id)
+	var head := reg.name_of(id)
 	if reg.parent[id] >= 0:
-		head += " (from %s)" % SpeciesRegistry.name_of(reg.parent[id])
+		head += " (from %s)" % reg.name_of(reg.parent[id])
 	else:
 		head += " (origin of life)"
 	lines.append(head)
 	var span := "Appeared %s" % HistoryGraph.fmt_years(reg.origin_year[id])
 	if reg.extinct_year[id] >= 0.0:
 		if reg.merged_into[id] >= 0:
-			span += ", merged into %s at %s" % [SpeciesRegistry.name_of(reg.merged_into[id]),
+			span += ", merged into %s at %s" % [reg.name_of(reg.merged_into[id]),
 					HistoryGraph.fmt_years(reg.extinct_year[id])]
 		else:
 			span += ", extinct %s" % HistoryGraph.fmt_years(reg.extinct_year[id])
 	else:
 		span += ", alive: %.0f%% of biomass" % (100.0 * reg.biomass[id] / maxf(_b.total_biomass, 1.0e-9))
 	lines.append(span)
-	lines.append("Peak biomass %.2f" % reg.peak_biomass[id])
+	lines.append("Peak biomass %.2f · %d descendant species" % [reg.peak_biomass[id], _size[id] - 1])
 	lines.append(Genome.describe(reg.mean_genome, id * Genome.SIZE))
+	lines.append("Click to rename")
 	var fs := 12
 	var w := 0.0
 	for l in lines:
@@ -244,10 +408,14 @@ func _tooltip(font: Font, id: int, y: float) -> void:
 	w += 16.0
 	var h := lines.size() * 16.0 + 10.0
 	var mouse := get_local_mouse_position()
-	var bx := clampf(mouse.x + 14.0, 0.0, size.x - w)
-	var by := clampf(y + 10.0, 0.0, size.y - h)
+	var bx := clampf(mouse.x + 16.0, 0.0, size.x - w)
+	var by := clampf(mouse.y + 16.0, 0.0, size.y - h)
+	if mouse.x + 16.0 + w > size.x:
+		bx = clampf(mouse.x - 16.0 - w, 0.0, size.x - w)
 	draw_rect(Rect2(bx, by, w, h), Color(0.12, 0.14, 0.2, 0.96))
 	draw_rect(Rect2(bx, by, 4, h), reg.color(id))
 	for k in lines.size():
-		draw_string(font, Vector2(bx + 10, by + 18 + k * 16), lines[k], HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
-				TEXT if k == 0 else TEXT_DIM)
+		var c := TEXT if k == 0 else TEXT_DIM
+		if k == lines.size() - 1:
+			c = Color(0.55, 0.78, 1.0)
+		draw_string(font, Vector2(bx + 10, by + 18 + k * 16), lines[k], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, c)

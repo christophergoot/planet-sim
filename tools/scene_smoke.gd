@@ -36,6 +36,6 @@ func _process(_delta: float) -> bool:
 			for y in range(10, 680, 10):
 				if tree._pick(Vector2(x, y)) >= 0:
 					hits += 1
-		print("tree rows: %d, hover hits on a 43x67 grid: %d" % [tree._order.size(), hits])
+		print("tree columns: %d, hover hits on a 43x67 grid: %d" % [tree._ncols, hits])
 		return true
 	return false

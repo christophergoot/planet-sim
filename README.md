@@ -122,11 +122,18 @@ extinctions.
 
 - **Map overlay**: *Biomass* (light to dark orange, log scale), *Dominant
   species* (each tile in the colour of its most abundant species; related
-  species have similar colours), *Plates*, or *Off*.
+  species have similar colours; hover the planet to see the species' name),
+  *Plates*, or *Off*.
 - **Graphs** of living species and total biomass over time (hover for values).
 - **Most abundant species**, with a plain description of each genome.
-- **Family tree…**: every species that ever lived, branching over time;
-  extinct branches are faded. Mouse wheel zooms, drag pans, hover for details.
+- **Family tree…**: every species that ever lived, drawn as a tree: the first
+  species is the trunk at the bottom, time runs upward, and each new species
+  branches off its parent when it split. Bigger clades have thicker limbs,
+  extinct branches are faded, names run along the branches. Mouse wheel zooms,
+  drag pans, hover for details.
+- **Naming species**: click a species in the tree or in the most-abundant
+  list to rename it. The name is used everywhere: the tree, the list and the
+  planet's hover label ("Default name" goes back to "Species N").
 
 **Time.** Evolution runs in fixed ticks of `years_per_tick` (100,000 years),
 separate from the frame rate, within `frame_budget_ms` per frame (a tick can

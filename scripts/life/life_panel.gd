@@ -28,6 +28,14 @@ var _top_box: VBoxContainer
 var _tree_popup: PanelContainer
 var _tree: FamilyTreeView
 var _tree_age := 0.0
+var _rename_box: PanelContainer
+var _rename_swatch: ColorRect
+var _rename_title: Label
+var _rename_edit: LineEdit
+var _rename_id := -1
+var _hover_box: PanelContainer
+var _hover_swatch: ColorRect
+var _hover_label: Label
 var _b                     ## Biosphere shown
 
 
@@ -112,7 +120,15 @@ func _ready() -> void:
 	_top_box = VBoxContainer.new()
 	_top_box.add_theme_constant_override("separation", 4)
 	_box.add_child(_top_box)
+	var tip := Label.new()
+	tip.text = "Click a species (here or in the family tree) to rename it."
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.add_theme_font_size_override("font_size", 11)
+	tip.modulate = Color(1, 1, 1, 0.5)
+	_box.add_child(tip)
 	_build_tree_popup()
+	_build_rename_box()
+	_build_hover_box()
 
 
 ## The family tree opens over the planet, between the two side panels.
@@ -142,7 +158,7 @@ func _build_tree_popup() -> void:
 	title.add_theme_font_size_override("font_size", 18)
 	bar.add_child(title)
 	var hint := Label.new()
-	hint.text = "   time →   ·   faded: extinct   ·   wheel: zoom, drag: pan, hover: details"
+	hint.text = "   time ↑   ·   faded: extinct   ·   wheel: zoom, drag: pan, click: rename"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.55)
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -154,11 +170,161 @@ func _build_tree_popup() -> void:
 	bar.add_child(close)
 	_tree = FamilyTreeView.new()
 	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_tree.species_clicked.connect(open_rename)
 	col.add_child(_tree)
+
+
+## A small box for naming a species; opens next to where it was clicked.
+func _build_rename_box() -> void:
+	_rename_box = PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.1, 0.12, 0.18, 0.98)
+	style.border_color = Color(0.55, 0.78, 1.0, 0.6)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(6)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 10
+	style.content_margin_bottom = 10
+	_rename_box.add_theme_stylebox_override("panel", style)
+	_rename_box.custom_minimum_size = Vector2(280, 0)
+	_rename_box.visible = false
+	add_child(_rename_box)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
+	_rename_box.add_child(col)
+	var head := HBoxContainer.new()
+	col.add_child(head)
+	_rename_swatch = ColorRect.new()
+	_rename_swatch.custom_minimum_size = Vector2(12, 12)
+	_rename_swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(_rename_swatch)
+	_rename_title = Label.new()
+	_rename_title.add_theme_font_size_override("font_size", 13)
+	_rename_title.add_theme_color_override("font_color", HEADER_COLOR)
+	head.add_child(_rename_title)
+	_rename_edit = LineEdit.new()
+	_rename_edit.max_length = SpeciesRegistry.MAX_NAME
+	_rename_edit.select_all_on_focus = true
+	_rename_edit.text_submitted.connect(func(_t: String) -> void: _commit_rename())
+	_rename_edit.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventKey and e.pressed and e.keycode == KEY_ESCAPE:
+			close_rename()
+			_rename_edit.accept_event()
+	)
+	col.add_child(_rename_edit)
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_END
+	col.add_child(buttons)
+	var reset := Button.new()
+	reset.text = "Default name"
+	reset.focus_mode = Control.FOCUS_NONE
+	reset.tooltip_text = "Go back to the automatic name"
+	reset.pressed.connect(func() -> void:
+		_rename_edit.text = ""
+		_commit_rename()
+	)
+	buttons.add_child(reset)
+	var cancel := Button.new()
+	cancel.text = "Cancel"
+	cancel.focus_mode = Control.FOCUS_NONE
+	cancel.pressed.connect(close_rename)
+	buttons.add_child(cancel)
+	var save := Button.new()
+	save.text = "Save"
+	save.focus_mode = Control.FOCUS_NONE
+	save.pressed.connect(_commit_rename)
+	buttons.add_child(save)
+
+
+## Opens the rename box for a species, near screen position `at`.
+func open_rename(id: int, at: Vector2) -> void:
+	if _b == null or id < 0 or id >= _b.reg.count:
+		return
+	_rename_id = id
+	_tree.selected = id
+	_tree.queue_redraw()
+	_rename_swatch.color = _b.reg.color(id)
+	_rename_title.text = "Rename %s" % _b.reg.name_of(id)
+	_rename_edit.text = _b.reg.name_of(id)
+	_rename_edit.placeholder_text = SpeciesRegistry.default_name(id)
+	_rename_box.visible = true
+	_rename_box.reset_size()
+	var view := get_viewport().get_visible_rect().size
+	var box := _rename_box.get_combined_minimum_size()
+	_rename_box.position = Vector2(clampf(at.x - box.x * 0.5, 8.0, view.x - box.x - 8.0),
+			clampf(at.y + 14.0, 8.0, view.y - box.y - 8.0))
+	_rename_edit.grab_focus()
+	_rename_edit.select_all()
+
+
+func close_rename() -> void:
+	_rename_box.visible = false
+	_rename_edit.release_focus()
+	_rename_id = -1
+	_tree.selected = -1
+	_tree.queue_redraw()
+
+
+func _commit_rename() -> void:
+	if _b != null and _rename_id >= 0:
+		_b.reg.rename(_rename_id, _rename_edit.text)
+	close_rename()
+
+
+## Refreshes every place a name is shown.
+func _on_renamed(_id: int) -> void:
+	if _b != null:
+		show_biosphere(_b)
+		_tree.queue_redraw()
+
+
+## Tooltip for the planet: the species under the mouse (shown by main).
+func _build_hover_box() -> void:
+	_hover_box = PanelContainer.new()
+	_hover_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.1, 0.12, 0.18, 0.92)
+	style.set_corner_radius_all(4)
+	style.content_margin_left = 8
+	style.content_margin_right = 8
+	style.content_margin_top = 4
+	style.content_margin_bottom = 4
+	_hover_box.add_theme_stylebox_override("panel", style)
+	_hover_box.visible = false
+	add_child(_hover_box)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_box.add_child(row)
+	_hover_swatch = ColorRect.new()
+	_hover_swatch.custom_minimum_size = Vector2(10, 10)
+	_hover_swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_hover_swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_hover_swatch)
+	_hover_label = Label.new()
+	_hover_label.add_theme_font_size_override("font_size", 12)
+	_hover_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_hover_label)
+
+
+## Shows the species `id` at screen position `at` (id < 0 hides the tooltip).
+func show_planet_hover(id: int, share: float, at: Vector2) -> void:
+	if _b == null or id < 0 or id >= _b.reg.count:
+		_hover_box.visible = false
+		return
+	_hover_swatch.color = _b.reg.color(id)
+	_hover_label.text = "%s\n%.0f%% of the life here" % [_b.reg.name_of(id), 100.0 * share]
+	_hover_box.visible = true
+	_hover_box.reset_size()
+	var view := get_viewport().get_visible_rect().size
+	var box := _hover_box.get_combined_minimum_size()
+	_hover_box.position = Vector2(minf(at.x + 16.0, view.x - box.x - 4.0), minf(at.y + 16.0, view.y - box.y - 4.0))
 
 
 func set_tree_visible(on: bool) -> void:
 	_tree_popup.visible = on
+	if not on and _rename_box.visible:
+		close_rename()
 	if on and _b != null:
 		_tree.refresh(_b)
 		_tree_age = 0.0
@@ -186,7 +352,11 @@ func set_status(status: String, note: String, stats: String) -> void:
 
 ## Pulls the graphs and the species list from the biosphere.
 func show_biosphere(b) -> void:
+	if _b != b and _rename_box.visible:
+		close_rename()
 	_b = b
+	if not b.reg.renamed.is_connected(_on_renamed):
+		b.reg.renamed.connect(_on_renamed)
 	_update_legend()
 	_species_graph.set_data(b.hist_year, Array(b.hist_species))
 	_biomass_graph.set_data(b.hist_year, Array(b.hist_biomass))
@@ -201,15 +371,24 @@ func show_biosphere(b) -> void:
 		if not row.visible:
 			continue
 		var id: int = ids[k]
+		row.set_meta("species", id)
 		(row.get_child(0) as ColorRect).color = b.reg.color(id)
 		var share: float = 100.0 * b.reg.biomass[id] / maxf(b.total_biomass, 1.0e-9)
 		(row.get_child(1) as Label).text = "%s · %.0f%% of biomass, %d populations\n%s" % [
-				SpeciesRegistry.name_of(id), share, b.reg.tiles[id],
+				b.reg.name_of(id), share, b.reg.tiles[id],
 				Genome.describe(b.reg.mean_genome, id * Genome.SIZE)]
 
 
 func _species_row() -> HBoxContainer:
 	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	row.tooltip_text = "Click to rename"
+	row.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+			open_rename(row.get_meta("species", -1), row.get_global_rect().get_center())
+			row.accept_event()
+	)
 	var sw := ColorRect.new()
 	sw.custom_minimum_size = Vector2(12, 12)
 	sw.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -218,6 +397,7 @@ func _species_row() -> HBoxContainer:
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.add_theme_font_size_override("font_size", 12)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(l)
 	return row
 

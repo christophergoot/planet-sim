@@ -4,8 +4,15 @@ extends RefCounted
 ## A species is a label plus a reference genome. The genomes that matter for
 ## fitness live on the populations (Biosphere.slot_genome); mean_genome is the
 ## biomass-weighted average of a species' populations, refreshed by the census.
+##
+## Names: every species is "Species N" until the player renames it. The name
+## lives here only, so the tree, the side panel and the planet all read it
+## through name_of() and a rename shows up everywhere at once.
+
+signal renamed(id: int)
 
 const Genome = preload("res://scripts/life/genome.gd")
+const MAX_NAME := 32
 
 var count := 0                                ## Species ever recorded
 var parent := PackedInt32Array()              ## -1 for an origin of life
@@ -19,6 +26,7 @@ var hue := PackedFloat32Array()               ## Display colour; daughters inher
 var founder_genome := PackedFloat32Array()    ## count * Genome.SIZE
 var mean_genome := PackedFloat32Array()       ## count * Genome.SIZE
 var living := PackedInt32Array()              ## Ids of living species
+var custom_name := PackedStringArray()        ## Player-given name, "" = default
 
 
 ## Records a new species whose genome is g[o..]. Returns its id.
@@ -32,6 +40,7 @@ func add(parent_id: int, year: float, g: PackedFloat32Array, o: int, rng: Random
 	peak_biomass.append(0.0)
 	biomass.append(0.0)
 	tiles.append(0)
+	custom_name.append("")
 	if parent_id < 0:
 		hue.append(rng.randf())
 	else:
@@ -70,6 +79,29 @@ func color(id: int, alpha := 1.0) -> Color:
 	return Color.from_hsv(h, 0.7, v, alpha)
 
 
-## Human-readable name: "Species 12".
-static func name_of(id: int) -> String:
+## Display name: the player's name for it, or "Species 12".
+func name_of(id: int) -> String:
+	if id >= 0 and id < custom_name.size() and custom_name[id] != "":
+		return custom_name[id]
+	return default_name(id)
+
+
+static func default_name(id: int) -> String:
 	return "Species %d" % (id + 1)
+
+
+func has_custom_name(id: int) -> bool:
+	return custom_name[id] != ""
+
+
+## Renames a species; an empty name restores the default.
+func rename(id: int, new_name: String) -> void:
+	if id < 0 or id >= count:
+		return
+	var n := new_name.strip_edges().left(MAX_NAME)
+	if n == default_name(id):
+		n = ""
+	if n == custom_name[id]:
+		return
+	custom_name[id] = n
+	renamed.emit(id)

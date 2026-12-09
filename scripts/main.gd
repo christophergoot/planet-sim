@@ -82,6 +82,8 @@ var _terrain_cooldown := 0.0      ## Seconds until the mesh may be rebuilt again
 var _follow := true               ## Camera co-rotates with the planet (geosynchronous)
 var _view_basis := Basis()        ## Camera orientation, in the planet's frame when following
 var _dragging := false
+var _mouse_pos := Vector2.ZERO    ## Last pointer position
+var _mouse_on_planet := false     ## The pointer is over the 3D view, not a panel
 
 var _regen_countdown := -1.0
 var _tide_timer := 0.0
@@ -187,6 +189,7 @@ func _process(delta: float) -> void:
 		_animate(dt_sim, MAX_VISUAL_RATE * delta)
 	_update_sky()
 	_update_camera()
+	_update_planet_hover()
 
 	_tide_timer -= delta
 	if _tide_timer <= 0.0:
@@ -320,7 +323,14 @@ func _default_view() -> Basis:
 
 
 func _input(event: InputEvent) -> void:
-	# Keyboard shortcuts for the timeline (handled before the GUI sees them).
+	if event is InputEventMouseMotion:
+		_mouse_pos = event.position
+		_mouse_on_planet = false  # Set again in _unhandled_input if no panel took it
+		return
+	# Keyboard shortcuts for the timeline (handled before the GUI sees them),
+	# except while typing, e.g. a species name.
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
 	if _phase != Phase.RUNNING or not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	match event.keycode:
@@ -344,6 +354,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_zoom = maxf(MIN_ZOOM, _zoom * 0.9)
 		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_zoom = minf(MAX_ZOOM, _zoom * 1.1)
+	elif event is InputEventMouseMotion and not _dragging:
+		_mouse_on_planet = true
 	elif event is InputEventMouseMotion and _dragging:
 		if not (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 			_dragging = false
@@ -479,6 +491,39 @@ func _stop_life() -> void:
 	_life_panel.visible = false
 	for mat in [_planet_mat, _ocean.shader_material]:
 		mat.set_shader_parameter("life_mix", 0.0)
+
+
+## With the dominant-species overlay on, names the species under the pointer.
+func _update_planet_hover() -> void:
+	if _biosphere == null:
+		return
+	var id := -1
+	var share := 0.0
+	if _mouse_on_planet and not _dragging and _life_panel.overlay_mode() == BiosphereOverlay.Mode.DOMINANT:
+		var tile := _tile_under(_mouse_pos)
+		if tile >= 0:
+			var top := _biosphere.tile_top(tile)
+			id = int(top.x)
+			share = top.y
+	_life_panel.show_planet_hover(id, share, _mouse_pos)
+
+
+## The life tile under a screen position, or -1 if the planet isn't there.
+func _tile_under(screen: Vector2) -> int:
+	var o := _camera.project_ray_origin(screen)
+	var d := _camera.project_ray_normal(screen)
+	var r := _vis_radius()
+	# Ray-sphere intersection (planet centred at the origin).
+	var b := o.dot(d)
+	var c := o.dot(o) - r * r
+	var disc := b * b - c
+	if disc < 0.0:
+		return -1
+	var t := -b - sqrt(disc)
+	if t < 0.0:
+		return -1
+	var local := _planet_pivot.global_transform.affine_inverse() * (o + d * t)
+	return _biosphere.grid.nearest(local.normalized())
 
 
 ## Repaints the life overlay and the life panel.
