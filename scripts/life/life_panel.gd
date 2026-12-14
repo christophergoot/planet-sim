@@ -22,6 +22,7 @@ var _status: Label
 var _note: Label
 var _stats: Label
 var _mode: OptionButton
+var _limbs_btn: CheckButton
 var _legend: Label
 var _species_graph: HistoryGraph
 var _biomass_graph: HistoryGraph
@@ -91,6 +92,13 @@ func _ready() -> void:
 		overlay_mode_changed.emit(i)
 	)
 	_box.add_child(_mode)
+	_limbs_btn = CheckButton.new()
+	_limbs_btn.text = "Only limbed creatures & plants"
+	_limbs_btn.tooltip_text = "Hide everything except plants and creatures that have grown limbs"
+	_limbs_btn.focus_mode = Control.FOCUS_NONE
+	_limbs_btn.visible = false  # Appears once some creature has limbs
+	_limbs_btn.toggled.connect(func(_on: bool) -> void: overlay_mode_changed.emit(overlay_mode()))
+	_box.add_child(_limbs_btn)
 	_legend = Label.new()
 	_legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_legend.add_theme_font_size_override("font_size", 12)
@@ -384,6 +392,17 @@ func _process(delta: float) -> void:
 		if _tree_age >= TREE_REFRESH_S:
 			_tree_age = 0.0
 			_tree.refresh(_b)
+
+
+## Whether the map shows only plants and limbed creatures.
+func limbs_only() -> bool:
+	return is_instance_valid(_limbs_btn) and _limbs_btn.visible and _limbs_btn.button_pressed
+
+
+## Shows the limbs filter once limbed creatures exist (and keeps it while it is on).
+func set_limbs_available(available: bool) -> void:
+	if is_instance_valid(_limbs_btn):
+		_limbs_btn.visible = available or _limbs_btn.button_pressed
 
 
 func overlay_mode() -> int:

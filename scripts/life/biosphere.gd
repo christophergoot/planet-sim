@@ -36,6 +36,10 @@ const PlanetConfig = preload("res://scripts/planet_config.gd")
 const Plates = preload("res://scripts/geology/plates.gd")
 
 const G := Genome.SIZE
+## Limbs gene / body size gene from which a population counts as a limbed creature
+## (the "stubby limbs" tier of species_traits.gd, multicellular bodies only).
+const LIMB_THRESHOLD := 0.33
+const LIMB_MIN_SIZE := 0.5
 const SALT_WIDTH := 0.25
 const MAX_MUTATIONS_PER_TICK := 4   ## Mutation events one population can have in a tick
 const HISTORY_MAX := 1200
@@ -1105,15 +1109,32 @@ func _record_history() -> void:
 
 # --- Queries for the overlay and UI ---------------------------------------------
 
-## Total biomass on each tile.
-func tile_biomass() -> PackedFloat32Array:
+## Whether the population in slot i is a plant (chloroplast bearer) or a
+## multicellular body with limbs: what the "limbs and plants" map filter keeps.
+func slot_is_limbed_or_plant(i: int) -> bool:
+	var o := i * G
+	if slot_genome[o + Genome.PLASTID] > 0.5:
+		return true
+	return slot_genome[o + Genome.LIMBS] >= LIMB_THRESHOLD and slot_genome[o + Genome.BODY_SIZE] >= LIMB_MIN_SIZE
+
+
+## Whether any living population has limbs (the map filter appears once one does).
+func has_limbed_life() -> bool:
+	for i in slot_species.size():
+		if slot_species[i] >= 0 and slot_genome[i * G + Genome.PLASTID] <= 0.5 and slot_is_limbed_or_plant(i):
+			return true
+	return false
+
+
+## Total biomass on each tile (only plants and limbed creatures with limbs_only).
+func tile_biomass(limbs_only := false) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	out.resize(grid.count)
 	for t in grid.count:
 		var s := 0.0
 		for k in slots:
 			var i := t * slots + k
-			if slot_species[i] >= 0:
+			if slot_species[i] >= 0 and (not limbs_only or slot_is_limbed_or_plant(i)):
 				s += slot_biomass[i]
 		out[t] = s
 	return out
@@ -1144,7 +1165,7 @@ func tile_plates() -> PackedInt32Array:
 
 
 ## Species with the most biomass on each tile (-1 if none).
-func tile_dominant() -> PackedInt32Array:
+func tile_dominant(limbs_only := false) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	out.resize(grid.count)
 	for t in grid.count:
@@ -1152,7 +1173,7 @@ func tile_dominant() -> PackedInt32Array:
 		var bmax := 0.0
 		for k in slots:
 			var i := t * slots + k
-			if slot_species[i] >= 0 and slot_biomass[i] > bmax:
+			if slot_species[i] >= 0 and slot_biomass[i] > bmax and (not limbs_only or slot_is_limbed_or_plant(i)):
 				bmax = slot_biomass[i]
 				best = slot_species[i]
 		out[t] = best
@@ -1161,13 +1182,13 @@ func tile_dominant() -> PackedInt32Array:
 
 ## The species with the most biomass on tile t, and its share of the tile's
 ## biomass: Vector2(id, share), id = -1 if the tile is lifeless.
-func tile_top(t: int) -> Vector2:
+func tile_top(t: int, limbs_only := false) -> Vector2:
 	var best := -1
 	var bmax := 0.0
 	var total := 0.0
 	for k in slots:
 		var i := t * slots + k
-		if slot_species[i] >= 0:
+		if slot_species[i] >= 0 and (not limbs_only or slot_is_limbed_or_plant(i)):
 			total += slot_biomass[i]
 			if slot_biomass[i] > bmax:
 				bmax = slot_biomass[i]

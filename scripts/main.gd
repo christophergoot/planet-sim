@@ -500,7 +500,7 @@ func _update_planet_hover() -> void:
 	if _mouse_on_planet and not _dragging and _life_panel.overlay_mode() == BiosphereOverlay.Mode.DOMINANT:
 		var tile := _tile_under(_mouse_pos)
 		if tile >= 0:
-			var top := _biosphere.tile_top(tile)
+			var top := _biosphere.tile_top(tile, _life_panel.limbs_only())
 			id = int(top.x)
 			share = top.y
 	_life_panel.show_planet_hover(id, share, _mouse_pos)
@@ -531,7 +531,7 @@ func _update_life_view() -> void:
 	var mode := _life_panel.overlay_mode()
 	var mix := 0.0 if mode == BiosphereOverlay.Mode.OFF else 1.0
 	if mix > 0.0:
-		_overlay.update(_biosphere, mode)
+		_overlay.update(_biosphere, mode, _life_panel.limbs_only())
 	for mat in [_planet_mat, _ocean.shader_material]:
 		mat.set_shader_parameter("life_mix", mix)
 	var b := _biosphere
@@ -554,6 +554,7 @@ func _update_life_view() -> void:
 			b.reg.count, b.reg.count - b.living_species(), b.total_biomass, b.origins]
 	_life_panel.set_status(status, note, stats)
 	_life_panel.show_biosphere(b)
+	_life_panel.set_limbs_available(b.has_limbed_life())
 
 
 func _update_camera() -> void:

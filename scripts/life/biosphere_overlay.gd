@@ -47,10 +47,10 @@ func _init(grid) -> void:
 
 
 ## Repaints from the biosphere's current state.
-func update(biosphere, mode: int) -> void:
+func update(biosphere, mode: int, limbs_only := false) -> void:
 	_tile_rgba.fill(0)
 	if mode == Mode.BIOMASS:
-		var tb: PackedFloat32Array = biosphere.tile_biomass()
+		var tb: PackedFloat32Array = biosphere.tile_biomass(limbs_only)
 		var span := log(BIOMASS_HIGH / BIOMASS_LOW)
 		for t in tb.size():
 			if tb[t] <= 0.0:
@@ -58,8 +58,8 @@ func update(biosphere, mode: int) -> void:
 			var v := clampf(log(maxf(tb[t], BIOMASS_LOW) / BIOMASS_LOW) / span, 0.0, 1.0)
 			_put(t, ramp(v), 0.55 + 0.4 * v)
 	elif mode == Mode.DOMINANT:
-		var dom: PackedInt32Array = biosphere.tile_dominant()
-		var tb: PackedFloat32Array = biosphere.tile_biomass()
+		var dom: PackedInt32Array = biosphere.tile_dominant(limbs_only)
+		var tb: PackedFloat32Array = biosphere.tile_biomass(limbs_only)
 		for t in dom.size():
 			if dom[t] >= 0:
 				_put(t, biosphere.reg.color(dom[t]), clampf(0.6 + tb[t], 0.6, 0.95))
