@@ -11,6 +11,18 @@ extends Resource
 @export var rng_seed: int = 12345
 ## Simulated years per evolution tick. Bigger = faster deep time, coarser steps.
 @export var years_per_tick: float = 100000.0
+## The tick length the rates below were tuned for. Growth, dispersal and die-off
+## are "per reference tick" and are converted for other tick lengths, and the
+## *_interval_ticks settings count reference ticks, so evolution behaves the same
+## whatever step is used.
+@export var reference_tick_years: float = 100000.0
+## Shorten the step at slow clock speeds so life follows the clock closely
+## (ticks of about target_tick_seconds of viewing time, between the two limits).
+## Headless runs and tools use the fixed years_per_tick.
+@export var adaptive_step: bool = true
+@export var min_years_per_tick: float = 1000.0
+@export var max_years_per_tick: float = 200000.0
+@export var target_tick_seconds: float = 0.1
 ## Real milliseconds per frame the evolution may use. When it can't keep up,
 ## the clock is held back so planet time and evolution time stay in step.
 @export var frame_budget_ms: float = 10.0

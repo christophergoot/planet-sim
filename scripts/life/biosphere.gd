@@ -55,6 +55,14 @@ var slot_genome := PackedFloat32Array()
 
 var year := 0.0               ## Years since lock-in, as far as evolution has got
 var tick := 0
+var _dt := 0.0                ## Years in the tick being simulated (set when it starts)
+var _f := 1.0                 ## _dt as a multiple of the reference tick (rates are per reference tick)
+var _scaled := false          ## _f differs from 1: rates need converting
+var _min_mig := 0.0           ## Smallest emigrant group worth queueing, for this tick
+var _due_env := false         ## Interval flags for this tick (see _boundary)
+var _due_spec := false
+var _due_hist := false
+var _bound_idx := PackedInt64Array([0, 0, 0, 0])
 var total_biomass := 0.0
 var origins := 0              ## Times life has started
 var o2_percent := 0.0         ## Oxygen in the air (% of the atmosphere), built by life
@@ -82,6 +90,7 @@ var _cursor := 0
 
 # Per-tile scratch (size = slots).
 var _cap := PackedFloat32Array()
+var _decay := PackedFloat32Array()
 var _rate := PackedFloat32Array()
 var _weight := PackedFloat32Array()
 var _niche := PackedFloat32Array()   ## 4 per slot
@@ -104,7 +113,7 @@ var _oxy := PackedFloat32Array()     ## Oxygen released per unit biomass, per sl
 var _plantness := PackedFloat32Array()  ## 1 for chloroplast bearers on land, per slot
 var _flux_oxy := 0.0
 var _flux_plant := 0.0
-var _flux_ticks := 0
+var _flux_w := 0.0            ## Reference ticks of flux accumulated (weights the average)
 var _atm_year := 0.0
 var _o2_sink := 0.0           ## O2 the rocks can still absorb (% of the air)
 var _co2_ref := 0.0
@@ -118,6 +127,7 @@ var _endosymbioses := 0
 ## terrain_elev: Planet elevation (km) per terrain vertex.
 func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	bio = bio_cfg
+	_dt = bio.years_per_tick
 	_cfg = planet_cfg.clone()
 	_initial_age = _cfg.star_age_fraction
 	rng.seed = hash([bio.rng_seed, planet_cfg.terrain_seed])
@@ -131,6 +141,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	slot_biomass.resize(n)
 	slot_genome.resize(n * G)
 	_cap.resize(slots)
+	_decay.resize(slots)
 	_rate.resize(slots)
 	_weight.resize(slots)
 	_niche.resize(slots * 4)
@@ -169,33 +180,53 @@ func set_terrain(terrain_elev: PackedFloat32Array) -> void:
 
 
 func _plate_interval() -> float:
-	return maxf(minf(bio.plate_step_years, plates.max_step_years()), bio.years_per_tick)
+	return maxf(minf(bio.plate_step_years, plates.max_step_years()), _dt)
 
 
 ## Feeds `years` of planet time and simulates for up to the frame budget.
 ## Returns how many years were accepted: when evolution can't keep up, the
 ## caller should advance the planet clock by this amount only, so the planet
 ## and its life stay in step.
-func advance(years: float) -> float:
-	var ypt: float = bio.years_per_tick
+## years_per_second: how fast the planet clock is running (years per real
+## second). With adaptive_step on, ticks get shorter at slow speeds so
+## evolution follows the clock closely, and longer (up to max_years_per_tick)
+## at high speeds. Leave it 0 for the fixed years_per_tick (headless runs).
+func advance(years: float, years_per_second: float = 0.0) -> float:
+	var dt := _next_tick_years(years_per_second)
 	_pending += years
 	var deadline := Time.get_ticks_usec() + int(bio.frame_budget_ms * 1000.0)
 	var finished := 0
 	while true:
 		if _phase == Phase.IDLE:
-			if _pending < ypt or finished >= bio.max_ticks_per_frame:
+			if _pending < dt or finished >= bio.max_ticks_per_frame:
 				break
+			_dt = dt
 			_begin_tick()
 		_run_phase(deadline)
 		if _phase == Phase.IDLE:
-			_pending -= ypt
+			_pending -= _dt
 			finished += 1
 		if Time.get_ticks_usec() >= deadline:
 			break
 	# Keep at most two ticks of backlog (one may be in progress); refuse the rest.
-	var refused := maxf(_pending - 2.0 * ypt, 0.0)
+	var refused := maxf(_pending - 2.0 * maxf(_dt, dt), 0.0)
 	_pending -= refused
 	return years - refused
+
+
+## Years the next tick should cover at this clock speed.
+func _next_tick_years(years_per_second: float) -> float:
+	if not bio.adaptive_step or years_per_second <= 0.0:
+		return bio.years_per_tick
+	var lo: float = bio.min_years_per_tick
+	var hi := maxf(bio.max_years_per_tick, lo)
+	return clampf(years_per_second * bio.target_tick_seconds, lo, hi)
+
+
+## Years of evolution accepted but not simulated yet (how far the clock leads
+## the life on the planet; always under two ticks).
+func lag_years() -> float:
+	return _pending
 
 
 ## Events since the last call (plain sentences), oldest first.
@@ -217,24 +248,41 @@ func has_life() -> bool:
 
 func _begin_tick() -> void:
 	tick += 1
-	year += bio.years_per_tick
+	year += _dt
+	_f = _dt / bio.reference_tick_years
+	_scaled = absf(_f - 1.0) > 1.0e-9
+	_min_mig = bio.extinction_biomass * bio.min_migrant_factor * _f
+	var ref: float = bio.reference_tick_years
+	var due_env := _boundary(0, bio.environment_interval_ticks * ref)
+	_due_spec = _boundary(1, bio.speciation_interval_ticks * ref)
+	_due_hist = _boundary(2, bio.history_interval_ticks * ref)
 	if plates != null and year >= _next_plate_year:
 		plates.step(year - _last_plate_year)
 		_last_plate_year = year
 		_next_plate_year = year + _plate_interval()
 		set_terrain(plates.elev)
 		_refresh_environment()
-	elif tick % maxi(bio.environment_interval_ticks, 1) == 0:
+	elif due_env:
 		_refresh_environment()
 	if reg.living.is_empty():
 		_try_origin()
 	if reg.living.is_empty():
-		if tick % maxi(bio.history_interval_ticks, 1) == 0:
+		if _due_hist:
 			_record_history()
 		return   # Nothing to simulate: the tick is done.
 	_mig_count = 0
-	_flux_ticks += 1
+	_flux_w += _f
 	_set_phase(Phase.GROW)
+
+
+## True once each time evolution time crosses a multiple of `interval` years
+## (the time-based form of "every N ticks"; slot picks one of the counters).
+func _boundary(slot: int, interval: float) -> bool:
+	var idx := int(floor(year / maxf(interval, 1.0) + 1.0e-9))
+	if idx > _bound_idx[slot]:
+		_bound_idx[slot] = idx
+		return true
+	return false
 
 
 func _set_phase(p: int) -> void:
@@ -270,9 +318,9 @@ func _run_phase(deadline: int) -> void:
 					_cursor = end
 					if Time.get_ticks_usec() >= deadline:
 						return
-				if tick % maxi(bio.speciation_interval_ticks, 1) == 0:
+				if _due_spec:
 					_set_phase(Phase.MEANS)
-				elif tick % maxi(bio.history_interval_ticks, 1) == 0:
+				elif _due_hist:
 					_set_phase(Phase.CENSUS)
 				else:
 					_phase = Phase.IDLE
@@ -323,12 +371,12 @@ func _update_atmosphere() -> void:
 	if dt_myr <= 0.0:
 		return
 	_atm_year = year
-	var ticks := maxi(_flux_ticks, 1)
+	var ticks := _flux_w if _flux_w > 0.0 else 1.0
 	var f_oxy := _flux_oxy / ticks
 	var f_plant := _flux_plant / ticks
 	_flux_oxy = 0.0
 	_flux_plant = 0.0
-	_flux_ticks = 0
+	_flux_w = 0.0
 	var ref := maxf(bio.flux_reference, 1.0e-6)
 	var plant_share := clampf(f_plant / ref, 0.0, 1.0)
 	var photo_share := clampf(f_oxy / ref, 0.0, 1.0)
@@ -425,7 +473,7 @@ func _try_endosymbiosis() -> void:
 func _try_origin() -> void:
 	if year < bio.origin_delay_years or (origins > 0 and not bio.allow_reorigin):
 		return
-	if rng.randf() >= bio.origin_chance_per_myr * bio.years_per_tick / 1.0e6:
+	if rng.randf() >= bio.origin_chance_per_myr * _dt / 1.0e6:
 		return
 	var hot := PackedInt32Array()
 	var shallow := PackedInt32Array()
@@ -523,10 +571,13 @@ func _grow(t0: int, t1: int) -> void:
 	var capscale: float = bio.capacity_scale
 	var inv_w2 := 1.0 / maxf(bio.niche_width * bio.niche_width, 1.0e-9)
 	var ext: float = bio.extinction_biomass
-	var min_mig: float = ext * bio.min_migrant_factor
+	var min_mig := _min_mig
 	var disp_rate: float = bio.dispersal_rate
 	var boil := env.boiling_k
-	var mut_p: float = bio.mutation_rate_per_myr * bio.years_per_tick / 1.0e6
+	var mut_p: float = bio.mutation_rate_per_myr * _dt / 1.0e6
+	var f := _f
+	var scaled := _scaled
+	var decay := _decay
 	var mut_min: float = bio.mutation_min_biomass
 	var mut_split: float = bio.mutation_split
 	var mut_size: float = bio.mutation_size
@@ -600,7 +651,12 @@ func _grow(t0: int, t1: int) -> void:
 						/ ((1.0 + tol_c * g_ttol) * (1.0 + tol_c * g_mtol) * (1.0 + tol_c * g_htol))
 			else:
 				cap[s] = 0.0
-			rate[s] = gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size * (1.0 - seg_rel * g_seg * gate))
+			var r0 := gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size * (1.0 - seg_rel * g_seg * gate))
+			if scaled:
+				# Rates are per reference tick: convert to this tick's length.
+				decay[s] = pow(0.5 * (1.0 - r0), f)
+				r0 = pow(1.0 + r0, f) - 1.0
+			rate[s] = r0
 			wgt[s] = 1.0 + size_adv * g_size + vas_h * g_vasc
 			# Niche = what it consumes and where in the tile it lives: the energy
 			# source shares and the habitat zone. Populations that eat the same
@@ -620,7 +676,7 @@ func _grow(t0: int, t1: int) -> void:
 			var r := rate[s]
 			var kc := cap[s]
 			if kc <= 1.0e-6:
-				nxt[s] = B * 0.5 * (1.0 - r)
+				nxt[s] = B * (decay[s] if scaled else 0.5 * (1.0 - r))
 				continue
 			var load := B
 			if occupied > 1:
@@ -679,7 +735,10 @@ func _grow(t0: int, t1: int) -> void:
 				else:
 					# No room: the mutation spreads through the whole population (drift).
 					Genome.mutate(gn, o, rng, mut_size * 0.3)
-			var out := B * disp_rate * (0.1 + 0.9 * gn[o + Genome.DISPERSAL])
+			var out_p := disp_rate * (0.1 + 0.9 * gn[o + Genome.DISPERSAL])
+			if scaled:
+				out_p = 1.0 - pow(1.0 - out_p, f)
+			var out := B * out_p
 			if out >= min_mig:
 				var m := _mig_count
 				_mig_count += 1
@@ -691,8 +750,8 @@ func _grow(t0: int, t1: int) -> void:
 					mg_gn[mo + k] = gn[o + k]
 				B -= out
 			bm[i] = B
-	_flux_oxy += flux_oxy
-	_flux_plant += flux_plant
+	_flux_oxy += flux_oxy * f
+	_flux_plant += flux_plant * f
 
 
 ## MIGRATE for migrants m0..m1-1. Unsuitable habitat or salinity at the
@@ -706,7 +765,7 @@ func _migrate(m0: int, m1: int) -> void:
 	var mg := _mig_genome
 	var e_hab := env.habitat
 	var e_salt := env.salinity
-	var min_mig: float = bio.extinction_biomass * bio.min_migrant_factor
+	var min_mig := _min_mig
 	for m in range(m0, m1):
 		var dest := _mig_tile[m]
 		var mo := m * G
@@ -989,7 +1048,7 @@ func _check_milestones(land_biomass: float) -> void:
 		_milestones["land"] = true
 		_events.append("Life has colonised the land.")
 	# Mass extinction: a large share of species lost within ~5 million years.
-	var back := int(5.0e6 / (bio.years_per_tick * maxi(bio.history_interval_ticks, 1)))
+	var back := int(5.0e6 / (bio.reference_tick_years * maxi(bio.history_interval_ticks, 1)))
 	var k := hist_species.size() - 1 - back
 	if k >= 0 and year > float(_milestones.get("mass_until", -1.0)):
 		var before := 0
