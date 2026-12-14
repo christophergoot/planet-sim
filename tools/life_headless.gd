@@ -81,7 +81,8 @@ func _clock_check(b, bio, years_per_s: float, frames: int) -> void:
 	for k in frames:
 		total += b.advance(years_per_s / 60.0, years_per_s)
 		var gap: float = absf(total - b.year)
-		var dt: float = maxf(b._dt, 1.0)
+		# The tick length in force: the last tick's, or the one advance() would start next.
+		var dt: float = maxf(maxf(b._dt, b._next_tick_years(years_per_s)), 1.0)
 		worst = maxf(worst, gap)
 		worst_ticks = maxf(worst_ticks, gap / dt)
 	print("clock check: %s yr/s requested, %d frames (%.1f s of viewing)" % [str(years_per_s), frames, frames / 60.0])

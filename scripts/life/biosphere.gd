@@ -258,7 +258,12 @@ func _begin_tick() -> void:
 	_due_spec = _boundary(1, bio.speciation_interval_ticks * ref)
 	_due_hist = _boundary(2, bio.history_interval_ticks * ref)
 	if plates != null and year >= _next_plate_year:
-		plates.step(year - _last_plate_year)
+		# A long tick can span more than the crust may move in one step (half a
+		# vertex): take it in equal sub-steps. One step when the span is short enough.
+		var span := year - _last_plate_year
+		var sub := maxi(ceili(span / plates.max_step_years() - 1.0e-9), 1)
+		for _k in sub:
+			plates.step(span / sub)
 		_last_plate_year = year
 		_next_plate_year = year + _plate_interval()
 		set_terrain(plates.elev)

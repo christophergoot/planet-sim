@@ -131,8 +131,12 @@ reference step results are identical to the old fixed-tick engine.
 
 In the app, `adaptive_step` picks the tick length from the clock speed (about
 `target_tick_seconds` of viewing per tick, between `min_years_per_tick` and
-`max_years_per_tick`), so at slow speeds life follows the clock closely and at
-high speeds the step grows. Headless runs use the fixed `years_per_tick`.
+`max_years_per_tick`, 2 Myr), so at slow speeds life follows the clock closely and at
+high speeds the step grows to 2 Myr. A tick longer than the crust may move in
+one step (about 1.45 Myr) takes the plates in equal sub-steps. Headless, a 2 Myr
+tick costs about 115 ms once life has spread, so 5 Gyr takes about 5 minutes of
+compute; in the app the evolution share of each frame (`frame_budget_ms`, 10 ms)
+sets the real speed. Headless runs use the fixed `years_per_tick`.
 
 The panel clock is the evolution time. It leads the life on the planet by less
 than two ticks. Check it with:

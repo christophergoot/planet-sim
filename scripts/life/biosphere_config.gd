@@ -21,7 +21,7 @@ extends Resource
 ## Headless runs and tools use the fixed years_per_tick.
 @export var adaptive_step: bool = true
 @export var min_years_per_tick: float = 1000.0
-@export var max_years_per_tick: float = 200000.0
+@export var max_years_per_tick: float = 2000000.0
 @export var target_tick_seconds: float = 0.1
 ## Real milliseconds per frame the evolution may use. When it can't keep up,
 ## the clock is held back so planet time and evolution time stay in step.
