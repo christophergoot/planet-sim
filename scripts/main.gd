@@ -167,12 +167,10 @@ func _process(delta: float) -> void:
 	elif not _paused:
 		dt_sim = delta * _time_scale
 		if _biosphere != null:
-			# Evolution runs in fixed ticks within a frame budget; when it can't
-			# keep up, the planet clock waits for it.
-			var wanted := dt_sim / PlanetConfig.YEAR_S
-			var accepted := _biosphere.advance(wanted, _time_scale / PlanetConfig.YEAR_S)
-			_life_throttled = accepted < wanted * 0.999
-			dt_sim = accepted * PlanetConfig.YEAR_S
+			# Evolution runs in fixed ticks within a frame budget. The planet
+			# clock never waits for it: if it can't keep up, life skips ahead.
+			_biosphere.advance(dt_sim / PlanetConfig.YEAR_S, _time_scale / PlanetConfig.YEAR_S)
+			_life_throttled = false
 		if delta > 0.0:
 			_effective_speed = lerpf(_effective_speed, dt_sim / delta, 0.1)
 		_sim_time += dt_sim
