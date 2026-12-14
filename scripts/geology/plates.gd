@@ -125,6 +125,9 @@ func max_step_years() -> float:
 ## Advances the plates by dt years.
 func step(dt: float) -> void:
 	var n := grid.count
+	var ns := grid.nbr_start
+	var nb := grid.nbr
+	var dirs := grid.dirs
 	var myr := dt / 1.0e6
 	var rots: Array[Basis] = []
 	for i in plate_count:
@@ -147,7 +150,20 @@ func step(dt: float) -> void:
 			continue
 		var d := (rots[p] * pos[k]).normalized()
 		pos[k] = d
-		var c := grid.nearest(d, cell[k])
+		# Greedy walk to the nearest vertex (TileGrid.nearest, inlined: it is the hot loop).
+		var c := cell[k]
+		var best := dirs[c].dot(d)
+		while true:
+			var better := -1
+			for q in range(ns[c], ns[c + 1]):
+				var w := nb[q]
+				var dd := dirs[w].dot(d)
+				if dd > best:
+					best = dd
+					better = w
+			if better < 0:
+				break
+			c = better
 		cell[k] = c
 		nxt[k] = head[c]
 		head[c] = k
@@ -214,8 +230,8 @@ func step(dt: float) -> void:
 		var cnt := 0
 		var first_plate := -1
 		var two := false
-		for q in range(grid.nbr_start[v], grid.nbr_start[v + 1]):
-			var w := grid.nbr[q]
+		for q in range(ns[v], ns[v + 1]):
+			var w := nb[q]
 			if head[w] < 0:
 				continue
 			var wp := vertex_plate[w]
@@ -229,14 +245,14 @@ func step(dt: float) -> void:
 		if cnt > 0 and not two:
 			# A hole inside one plate (grid rounding): fill it with crust like its neighbours'.
 			var fill := sum / cnt
-			var k := _spawn(grid.dirs[v], np, fill, v)
+			var k := _spawn(dirs[v], np, fill, v)
 			_p_cont[k] = 1 if fill > -_depth * 0.3 else 0
 			head[v] = k
 			elev[v] = fill
 			vertex_plate[v] = np
 			continue
 		last_ridges += 1
-		head[v] = _spawn(grid.dirs[v], np, ridge_e, v)
+		head[v] = _spawn(dirs[v], np, ridge_e, v)
 		elev[v] = ridge_e
 		vertex_plate[v] = np
 		vent[v] = 1.0
@@ -248,8 +264,8 @@ func step(dt: float) -> void:
 		if up <= 0.0:
 			continue
 		_raise(head[v], up)
-		for q in range(grid.nbr_start[v], grid.nbr_start[v + 1]):
-			_raise(head[grid.nbr[q]], up * 0.5)
+		for q in range(ns[v], ns[v + 1]):
+			_raise(head[nb[q]], up * 0.5)
 
 	# Ageing: ocean floor sinks toward the abyss, land erodes down to the
 	# continental base level (buoyant crust stays above the sea).
@@ -274,8 +290,8 @@ func step(dt: float) -> void:
 			continue
 		var sum := 0.0
 		var cnt := 0
-		for q in range(grid.nbr_start[v], grid.nbr_start[v + 1]):
-			sum += elev[grid.nbr[q]]
+		for q in range(ns[v], ns[v + 1]):
+			sum += elev[nb[q]]
 			cnt += 1
 		var mean := sum / cnt
 		if e > mean:
