@@ -224,6 +224,14 @@ extends Resource
 ## Years between plate steps (shortened automatically so crust never jumps
 ## more than half a terrain vertex per step).
 @export var plate_step_years: float = 1.0e6
+## Coarse plates at speed. When a tick is longer than the crust may move in one
+## step (about 1.45 Myr), the plates are stepped at most this many sub-steps
+## per plate step (0 = as many as the exact limit needs)...
+@export var plate_max_substeps: int = 1
+## ...and no more often than this many years apart (0 = every tick). Long
+## ticks only happen at high clock speeds; the continents then drift in bigger,
+## rougher jumps so evolution can keep up with the clock.
+@export var plate_coarse_years: float = 4.0e6
 ## Uplift where continents collide / at volcanic arcs (km per million years).
 @export var collision_uplift_km_per_myr: float = 1.5
 @export var arc_uplift_km_per_myr: float = 0.5

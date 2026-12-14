@@ -181,7 +181,10 @@ func set_terrain(terrain_elev: PackedFloat32Array) -> void:
 
 
 func _plate_interval() -> float:
-	return maxf(minf(bio.plate_step_years, plates.max_step_years()), _dt)
+	var exact := maxf(minf(bio.plate_step_years, plates.max_step_years()), _dt)
+	if _dt > plates.max_step_years():
+		return maxf(exact, bio.plate_coarse_years)   # coarse plates at speed
+	return exact
 
 
 ## Feeds `years` of planet time and simulates for up to the frame budget.
@@ -262,6 +265,8 @@ func _begin_tick() -> void:
 		# vertex): take it in equal sub-steps. One step when the span is short enough.
 		var span := year - _last_plate_year
 		var sub := maxi(ceili(span / plates.max_step_years() - 1.0e-9), 1)
+		if bio.plate_max_substeps > 0:
+			sub = mini(sub, bio.plate_max_substeps)
 		for _k in sub:
 			plates.step(span / sub)
 		_last_plate_year = year

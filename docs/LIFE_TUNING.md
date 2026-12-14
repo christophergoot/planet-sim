@@ -53,8 +53,8 @@ Reference results with the defaults (one tick = 100,000 years):
    immediately. Raise `origin_chance_per_myr` if the first cell is slow to arrive.
 2. **`years_per_tick`** (100,000) and **`frame_budget_ms`** (16). These set
    speed against smoothness. A bigger tick makes evolution faster per frame
-   but coarser. The main clock slows itself down to match how many years
-   evolution has finished (the clock note says so).
+   but coarser. The planet clock never waits for evolution: at speeds it can't
+   follow, life skips ahead and falls behind the clock.
 3. **`niche_width`** (0.12). This is the main lever on diversity. Narrower
    niches mean species compete less, so more of them coexist. Wider niches
    push toward monoculture.
@@ -138,8 +138,15 @@ tick costs about 115 ms once life has spread, so 5 Gyr takes about 5 minutes of
 compute; in the app the evolution share of each frame (`frame_budget_ms`, 16 ms)
 sets the real speed. Headless runs use the fixed `years_per_tick`.
 
-The panel clock is the evolution time. It leads the life on the planet by less
-than two ticks. Check it with:
+**Coarse plates at speed.** Ticks longer than the crust may move in one step
+(about 1.45 Myr) would need several plate sub-steps. Instead `plate_max_substeps`
+(1) caps them and `plate_coarse_years` (4 Myr) spaces plate steps further apart,
+so continents drift in rougher jumps at high clock speeds (a 2 Myr tick costs
+about 75 ms instead of 120 ms). Set both to 0 for the exact, slower behavior.
+Ticks of 1.45 Myr or less are unaffected.
+
+The panel clock leads the life on the planet by less than two ticks while
+evolution keeps up. Check it with:
 
 ```bash
 godot --headless -s tools/life_headless.gd -- --clock 1e7 --frames 600
