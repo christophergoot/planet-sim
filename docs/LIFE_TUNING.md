@@ -141,6 +141,14 @@ than two ticks. Check it with:
 godot --headless -s tools/life_headless.gd -- --clock 1e7 --frames 600
 ```
 
+Mutation scales with the step too: when `mutation_rate_per_myr * years` exceeds
+one event per population, up to four events happen in a tick
+(`MAX_MUTATIONS_PER_TICK`). Without this, long steps lose most of their
+mutation and diversity collapses. Measured on the default seed (600 Myr):
+0.1 Myr steps give 119 species (eff 18) in 205 s, 1 Myr steps 90 (eff 27) in
+52 s, 2 Myr steps 174 (eff 30) in 21 s; at 2,000 Myr, 0.1 Myr steps take 909 s
+and 2 Myr steps 106 s with more species and more body-plan variety.
+
 Other step sizes follow the reference run only roughly (a different step is a
 different random history); compare several seeds before trusting one run.
 

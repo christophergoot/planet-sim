@@ -37,6 +37,7 @@ const Plates = preload("res://scripts/geology/plates.gd")
 
 const G := Genome.SIZE
 const SALT_WIDTH := 0.25
+const MAX_MUTATIONS_PER_TICK := 4   ## Mutation events one population can have in a tick
 const HISTORY_MAX := 1200
 const CHUNK := 32             ## Tiles between budget checks
 
@@ -463,6 +464,7 @@ func _try_endosymbiosis() -> void:
 	gn[o + Genome.PIGMENT] = gn[mo + Genome.PIGMENT]
 	var host_id := slot_species[h]
 	var id := reg.add(host_id, year, gn, o, rng)
+	_record_birth(id, t)   # Trait sheet and birth conditions, like every other new species
 	slot_species[target] = id
 	slot_biomass[target] = minf(slot_biomass[h], 0.05)
 	_endosymbioses += 1
@@ -710,7 +712,17 @@ func _grow(t0: int, t1: int) -> void:
 			var made: float = B * oxy_s[s]
 			flux_oxy += made
 			flux_plant += made * plant_s[s]
-			if B > mut_min and rng.randf() < mut_p * (0.5 + gn[o + Genome.REPRO]):
+			# Mutation events this tick: a share of the rate may exceed one per tick at
+			# long steps (rate * years / 1e6 > 1), so allow several (same single draw
+			# as before while it stays under one, so the reference step is unchanged).
+			var events := 0
+			if B > mut_min:
+				var mp := mut_p * (0.5 + gn[o + Genome.REPRO])
+				events = int(mp)
+				if rng.randf() < mp - events:
+					events += 1
+				events = mini(events, MAX_MUTATIONS_PER_TICK)
+			for _ev in events:
 				var split := B * mut_split
 				var target := -1
 				var wmin := split
