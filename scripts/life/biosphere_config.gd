@@ -25,7 +25,7 @@ extends Resource
 @export var target_tick_seconds: float = 0.1
 ## Real milliseconds per frame the evolution may use. When it can't keep up,
 ## the clock is held back so planet time and evolution time stay in step.
-@export var frame_budget_ms: float = 10.0
+@export var frame_budget_ms: float = 16.0
 ## Most ticks run in one frame (also caps catch-up after a hitch).
 @export var max_ticks_per_frame: int = 40
 ## Recompute the tile environment (climate, light, UV) every this many ticks.

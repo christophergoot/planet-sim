@@ -51,7 +51,7 @@ Reference results with the defaults (one tick = 100,000 years):
 
 1. **`origin_delay_years`** (1e8). Set it to `1e7` to see life almost
    immediately. Raise `origin_chance_per_myr` if the first cell is slow to arrive.
-2. **`years_per_tick`** (100,000) and **`frame_budget_ms`** (10). These set
+2. **`years_per_tick`** (100,000) and **`frame_budget_ms`** (16). These set
    speed against smoothness. A bigger tick makes evolution faster per frame
    but coarser. The main clock slows itself down to match how many years
    evolution has finished (the clock note says so).
@@ -135,7 +135,7 @@ In the app, `adaptive_step` picks the tick length from the clock speed (about
 high speeds the step grows to 2 Myr. A tick longer than the crust may move in
 one step (about 1.45 Myr) takes the plates in equal sub-steps. Headless, a 2 Myr
 tick costs about 115 ms once life has spread, so 5 Gyr takes about 5 minutes of
-compute; in the app the evolution share of each frame (`frame_budget_ms`, 10 ms)
+compute; in the app the evolution share of each frame (`frame_budget_ms`, 16 ms)
 sets the real speed. Headless runs use the fixed `years_per_tick`.
 
 The panel clock is the evolution time. It leads the life on the planet by less

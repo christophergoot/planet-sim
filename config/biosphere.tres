@@ -6,7 +6,7 @@
 script = ExtResource("1_0pfqq")
 rng_seed = 12345
 years_per_tick = 100000.0
-frame_budget_ms = 10.0
+frame_budget_ms = 16.0
 max_ticks_per_frame = 40
 environment_interval_ticks = 20
 history_interval_ticks = 5

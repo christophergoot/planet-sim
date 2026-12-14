@@ -2,7 +2,7 @@ extends SceneTree
 ## Headless run of the life simulation, without the 3D scene.
 ##   godot --headless -s tools/life_headless.gd -- [--ticks N] [--seed S] [--planet S] [--every N]
 ##       [--set name=value,name=value]   (override BiosphereConfig values)
-##       [--clock YEARS_PER_SEC [--frames N]]   emulate the app's frame loop at that clock speed and
+##       [--clock YEARS_PER_SEC [--frames N] [--warm TICKS]]   emulate the app's frame loop at that clock speed and
 ##                                              report how far the clock leads the life (adaptive step)
 ##       [--lineage ID|top] [--prompt ID|top]   print a species' profile and its ancestors' /
 ##                                              the AI prompt for it (top = largest living species, deep = longest ancestry)
@@ -43,6 +43,8 @@ func _init() -> void:
 	print("setup %d ms; planet seed %d, ocean %.0f%%" % [Time.get_ticks_msec() - t0,
 			cfg.terrain_seed, b.env.ocean_fraction * 100.0])
 	if args.has("clock"):
+		for k in int(args.get("warm", "0")):   # --warm N: N fixed ticks first, to test with life spread out
+			b.advance(bio.years_per_tick)
 		_clock_check(b, bio, float(args["clock"]), int(args.get("frames", "600")))
 		quit()
 		return
@@ -72,9 +74,10 @@ func _init() -> void:
 ## the years advance() accepted; the life is at b.year. They may differ by the
 ## tick in progress plus the backlog, never more than two ticks.
 func _clock_check(b, bio, years_per_s: float, frames: int) -> void:
-	bio.frame_budget_ms = 10.0
+	bio.frame_budget_ms = 16.0   # the app's setting (config/biosphere.tres)
 	bio.max_ticks_per_frame = 40
-	var total := 0.0
+	var start: float = b.year   # nonzero after --warm
+	var total: float = start
 	var worst := 0.0
 	var worst_ticks := 0.0
 	var ticks0: int = b.tick
@@ -87,7 +90,7 @@ func _clock_check(b, bio, years_per_s: float, frames: int) -> void:
 		worst_ticks = maxf(worst_ticks, gap / dt)
 	print("clock check: %s yr/s requested, %d frames (%.1f s of viewing)" % [str(years_per_s), frames, frames / 60.0])
 	print("  clock %.0f yr, evolved %.0f yr, ticks run %d, last tick %.0f yr" % [total, b.year, b.tick - ticks0, b._dt])
-	print("  achieved %s yr/s (%.0f%% of requested)" % [str(snappedf(total / (frames / 60.0), 0.01)), 100.0 * total / (years_per_s * frames / 60.0)])
+	print("  achieved %s yr/s (%.0f%% of requested)" % [str(snappedf((total - start) / (frames / 60.0), 0.01)), 100.0 * (total - start) / (years_per_s * frames / 60.0)])
 	print("  worst gap between clock and life: %.0f yr = %.2f ticks (limit 2)" % [worst, worst_ticks])
 	print("  %s" % ("OK" if worst_ticks <= 2.0 + 1.0e-6 else "CLOCK DRIFT"))
 

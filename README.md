@@ -148,8 +148,8 @@ extinctions.
   origin, link to its parent) and rename it. The name is used everywhere: the tree, the list and the
   planet's hover label ("Default name" goes back to "Species N").
 
-**Time.** Evolution runs in fixed ticks of `years_per_tick` (100,000 years),
-separate from the frame rate, within `frame_budget_ms` per frame (a tick can
+**Time.** Evolution runs in ticks (100,000 years when headless; in the app 1,000 years to
+2 Myr depending on the clock speed), separate from the frame rate, within `frame_budget_ms` per frame (a tick can
 pause mid-way and resume next frame). When it can't keep up with the chosen
 speed, the clock slows to match and the panel says so: at full speed expect
 roughly 0.3–2 million years per second depending on how much life there is
