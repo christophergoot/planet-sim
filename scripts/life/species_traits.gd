@@ -116,6 +116,10 @@ static func derive(reg, id: int) -> void:
 		sheet["keys"][slot] = key
 		sheet["words"][slot] = word
 
+	# Store the sheet first: the phrases below read this species' own tiers
+	# (for example to tell fins from legs) through the registry.
+	reg.traits[id] = sheet
+
 	# What changed against the parent.
 	if not ptiers.is_empty():
 		var changed: Array = []
