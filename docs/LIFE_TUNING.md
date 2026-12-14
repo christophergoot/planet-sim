@@ -122,6 +122,28 @@ profile and its ancestors with
 (`top` = largest living species, or give a species id). `--prompt ID` prints
 the AI prompt. The run also prints how many living species fall in each trait tier.
 
+## Step size and the clock
+
+Growth, dispersal and die-off are defined per **reference tick**
+(`reference_tick_years`, 100,000 years) and converted for other tick lengths, and
+the `*_interval_ticks` settings count reference ticks of evolution time. At the
+reference step results are identical to the old fixed-tick engine.
+
+In the app, `adaptive_step` picks the tick length from the clock speed (about
+`target_tick_seconds` of viewing per tick, between `min_years_per_tick` and
+`max_years_per_tick`), so at slow speeds life follows the clock closely and at
+high speeds the step grows. Headless runs use the fixed `years_per_tick`.
+
+The panel clock is the evolution time. It leads the life on the planet by less
+than two ticks. Check it with:
+
+```bash
+godot --headless -s tools/life_headless.gd -- --clock 1e7 --frames 600
+```
+
+Other step sizes follow the reference run only roughly (a different step is a
+different random history); compare several seeds before trusting one run.
+
 ## Species cap and speed
 
 - **`max_species`** (2000, was 200). With the old default of 200 the cap was reached around

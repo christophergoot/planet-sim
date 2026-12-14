@@ -170,7 +170,7 @@ func _process(delta: float) -> void:
 			# Evolution runs in fixed ticks within a frame budget; when it can't
 			# keep up, the planet clock waits for it.
 			var wanted := dt_sim / PlanetConfig.YEAR_S
-			var accepted := _biosphere.advance(wanted)
+			var accepted := _biosphere.advance(wanted, _time_scale / PlanetConfig.YEAR_S)
 			_life_throttled = accepted < wanted * 0.999
 			dt_sim = accepted * PlanetConfig.YEAR_S
 		if delta > 0.0:
@@ -539,8 +539,9 @@ func _update_life_view() -> void:
 	var b := _biosphere
 	var status: String
 	if b.has_life():
-		status = "%d living species. Evolution clock: %s." % [b.living_species(),
-				TimeFormat.clock(b.year * PlanetConfig.YEAR_S)]
+		# One clock only: the panel clock (_sim_time) is the evolution time, kept
+		# within two ticks of the life on the planet (Biosphere.lag_years()).
+		status = "%d living species." % b.living_species()
 	elif b.origins > 0:
 		status = "All life is extinct."
 	elif b.year < _bio_cfg.origin_delay_years:
