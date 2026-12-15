@@ -24,6 +24,7 @@ const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
 const Tsunami = preload("res://scripts/geology/tsunami.gd")
 const HazardFlash = preload("res://scripts/hazard_flash.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
+const CrossSectionView = preload("res://scripts/life/cross_section_view.gd")
 const BIOSPHERE_CONFIG := "res://config/biosphere.tres"
 
 enum Phase { SETUP, RUNNING }
@@ -91,6 +92,7 @@ var _bio_cfg: Resource            ## BiosphereConfig (config/biosphere.tres)
 var _biosphere: Biosphere         ## Life; exists while RUNNING
 var _overlay: BiosphereOverlay
 var _life_panel: LifePanel
+var _flat_view: CrossSectionView  ## 2D side view / world map (F)
 var _terrain_elev := PackedFloat32Array()  ## Elevation (km) of every terrain vertex
 var _life_throttled := false      ## Evolution held the clock back this frame
 var _effective_speed := 0.0       ## Smoothed sim seconds per real second
@@ -183,6 +185,8 @@ func _ready() -> void:
 	_life_panel = LifePanel.new()
 	_life_panel.visible = false
 	add_child(_life_panel)
+	_flat_view = CrossSectionView.new()
+	add_child(_flat_view)
 	_life_panel.overlay_mode_changed.connect(func(_m: int) -> void: _update_life_view())
 
 	get_viewport().size_changed.connect(_update_camera)
@@ -377,6 +381,12 @@ func _input(event: InputEvent) -> void:
 		KEY_SPACE:
 			_paused = not _paused
 			_panel.set_time_state(_time_scale, _paused)
+		KEY_F:
+			_cycle_flat_view()
+		KEY_UP, KEY_DOWN:
+			if not _flat_view.visible or _flat_view.mode != CrossSectionView.Mode.SIDE:
+				return
+			_flat_view.move_slice(CrossSectionView.LAT_STEP * (1 if event.keycode == KEY_UP else -1))
 		KEY_BRACKETLEFT, KEY_MINUS, KEY_KP_SUBTRACT:
 			_step_speed(-1)
 		KEY_BRACKETRIGHT, KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
@@ -386,7 +396,27 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+## F: globe -> side view -> world map -> globe.
+func _cycle_flat_view() -> void:
+	if _biosphere == null:
+		return
+	var lim := _life_panel.limbs_only()
+	if not _flat_view.visible:
+		_flat_view.open(_biosphere, lim, CrossSectionView.Mode.SIDE)
+	elif _flat_view.mode == CrossSectionView.Mode.SIDE:
+		_flat_view.open(_biosphere, lim, CrossSectionView.Mode.MAP)
+	else:
+		_flat_view.close()
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _flat_view != null and _flat_view.visible:
+		if event is InputEventMouseButton and event.pressed and _flat_view.mode == CrossSectionView.Mode.SIDE:
+			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_flat_view.move_slice(CrossSectionView.LAT_STEP)
+			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_flat_view.move_slice(-CrossSectionView.LAT_STEP)
+		return
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			_dragging = event.pressed
@@ -540,6 +570,8 @@ func _show_drifted_terrain() -> void:
 
 
 func _stop_life() -> void:
+	if _flat_view != null:
+		_flat_view.close()
 	_end_tsunami()
 	_biosphere = null
 	cfg.aerosol_tau = 0.0
@@ -625,6 +657,8 @@ func _update_life_view() -> void:
 	_life_panel.set_status(status, note, stats)
 	_life_panel.show_biosphere(b)
 	_life_panel.set_limbs_available(b.has_limbed_life())
+	if _flat_view.visible:
+		_flat_view.set_limbs_only(_life_panel.limbs_only())
 
 
 # --- Disasters ---------------------------------------------------------------
