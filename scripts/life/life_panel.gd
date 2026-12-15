@@ -4,6 +4,7 @@ extends CanvasLayer
 signal overlay_mode_changed(mode: int)
 
 const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
+const ClimateZones = preload("res://scripts/life/climate_zones.gd")
 const HistoryGraph = preload("res://scripts/life/history_graph.gd")
 const Genome = preload("res://scripts/life/genome.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
@@ -24,6 +25,7 @@ var _stats: Label
 var _mode: OptionButton
 var _limbs_btn: CheckButton
 var _legend: Label
+var _zone_legend: VBoxContainer   ## Colour key, shown with the climate-zone overlay
 var _species_graph: HistoryGraph
 var _biomass_graph: HistoryGraph
 var _top_box: VBoxContainer
@@ -104,6 +106,23 @@ func _ready() -> void:
 	_legend.add_theme_font_size_override("font_size", 12)
 	_legend.modulate = Color(1, 1, 1, 0.6)
 	_box.add_child(_legend)
+	_zone_legend = VBoxContainer.new()
+	_zone_legend.add_theme_constant_override("separation", 1)
+	for z in range(1, ClimateZones.INFO.size()):
+		var zr := HBoxContainer.new()
+		var sw := ColorRect.new()
+		sw.custom_minimum_size = Vector2(12, 12)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sw.color = ClimateZones.zone_color(z)
+		zr.add_child(sw)
+		var zl := Label.new()
+		zl.text = ClimateZones.zone_name(z)
+		zl.add_theme_font_size_override("font_size", 12)
+		zl.modulate = Color(1, 1, 1, 0.75)
+		zr.add_child(zl)
+		_zone_legend.add_child(zr)
+	_zone_legend.visible = false
+	_box.add_child(_zone_legend)
 	_update_legend()
 
 	var tree_btn := Button.new()
@@ -470,6 +489,8 @@ func _species_row() -> HBoxContainer:
 
 
 func _update_legend() -> void:
+	if _zone_legend != null:
+		_zone_legend.visible = overlay_mode() == BiosphereOverlay.Mode.CLIMATE
 	match overlay_mode():
 		BiosphereOverlay.Mode.BIOMASS:
 			_legend.text = "Light orange: little life · dark orange: dense life (log scale). Uncoloured: lifeless."
@@ -477,6 +498,8 @@ func _update_legend() -> void:
 			_legend.text = "Each tile shows its most abundant species. Related species have similar colours; the list below names the largest."
 		BiosphereOverlay.Mode.PLATES:
 			_legend.text = "Each colour is a tectonic plate. White: active vents at mid-ocean ridges and volcanic arcs."
+		BiosphereOverlay.Mode.CLIMATE:
+			_legend.text = "Köppen-style climate zones on land, from temperature, seasons and rainfall."
 		_:
 			_legend.text = ""
 

@@ -95,6 +95,7 @@ var _cfg                      ## Private copy of the PlanetConfig: the climate a
 var _initial_age := 0.0
 var _insol: Dictionary
 var _prev_t := -1.0
+var climate: Dictionary = {}     ## Latest Climate.solve() result (for the climate-zone overlay)
 var _pending := 0.0           ## Years received but not yet simulated
 var _events := PackedStringArray()
 var _milestones := {}
@@ -524,7 +525,7 @@ func _refresh_environment() -> void:
 		if absf(glacial.sea_level_m() - _sea_applied_m) >= SEA_LEVEL_STEP_M:
 			_sea_applied_m = glacial.sea_level_m()
 			_apply_terrain(false)
-	var climate := Climate.solve(_cfg, _insol, _prev_t)
+	climate = Climate.solve(_cfg, _insol, _prev_t)
 	_prev_t = climate["t_global"]
 	env.set_climate(grid, _cfg, climate, _insol, bio)
 	_update_vent_mats()

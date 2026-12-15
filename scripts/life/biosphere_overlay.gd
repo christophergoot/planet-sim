@@ -10,12 +10,15 @@ extends RefCounted
 ##              (related species share similar hues)
 ##   PLATES   - tectonic plates (categorical colours), active ridges and
 ##              volcanic arcs in white
+##   CLIMATE  - Köppen-style climate zones on land (see climate_zones.gd)
 
-enum Mode { OFF, BIOMASS, DOMINANT, PLATES }
-const MODE_NAMES := ["Off", "Biomass", "Dominant species", "Plates"]
+enum Mode { OFF, BIOMASS, DOMINANT, PLATES, CLIMATE }
+const MODE_NAMES := ["Off", "Biomass", "Dominant species", "Plates", "Climate zones"]
 ## Categorical palette (dark-surface steps), in its fixed order.
 const PLATE_COLORS := [Color("#338ced"), Color("#e76624"), Color("#00a888"), Color("#d28e05"),
 		Color("#e24d8b"), Color("#0aac23"), Color("#9887ef"), Color("#eb6263")]
+
+const ClimateZones = preload("res://scripts/life/climate_zones.gd")
 
 const W := 256
 const H := 128
@@ -75,6 +78,11 @@ func update(biosphere, mode: int, limbs_only := false) -> void:
 			if vents[t] >= 0.7:
 				c = c.lerp(Color.WHITE, 0.7)
 			_put(t, c, 0.7)
+	elif mode == Mode.CLIMATE:
+		var zones := ClimateZones.classify(biosphere.grid, biosphere.env, biosphere.climate)
+		for t in zones.size():
+			if zones[t] > 0:
+				_put(t, ClimateZones.zone_color(zones[t]), 0.75)
 	var tr := _tile_rgba
 	var data := _data
 	var tt := _texel_tile

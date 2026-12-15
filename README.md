@@ -129,7 +129,10 @@ extinctions.
 - **Map overlay**: *Biomass* (light to dark orange, log scale), *Dominant
   species* (each tile in the colour of its most abundant species; related
   species have similar colours; hover the planet to see the species' name),
-  *Plates*, or *Off*.
+  *Plates*, *Climate zones* (Earth-style Köppen map of rainforest, savanna,
+  deserts, steppe, Mediterranean, temperate, continental, taiga, tundra and ice
+  cap, from each tile's temperature, seasons and rainfall, with a colour key),
+  or *Off*.
 - **Graphs** of living species and total biomass over time (hover for values).
 - **Most abundant species**, with a plain description of each genome.
 - **Family tree…**: every species that ever lived, drawn as a tree: the first
@@ -486,7 +489,8 @@ scripts/life/               # Life and evolution:
   species_registry.gd       #   every species ever: parent, origin, extinction, colour, birth conditions
   species_traits.gd         #   inherited trait sheets, descriptions, image fields, AI prompt
   biosphere.gd              #   the simulation: growth, dispersal, mutation, speciation
-  biosphere_overlay.gd      #   map overlay texture (biomass, dominant species, plates)
+  biosphere_overlay.gd      #   map overlay texture (biomass, dominant species, plates, climate zones)
+  climate_zones.gd          #   Köppen-style climate zones (rainforest, desert, tundra, ...)
   life_panel.gd             #   right-hand Life panel
   history_graph.gd          #   species / biomass graphs
   family_tree_view.gd       #   family tree of all species
