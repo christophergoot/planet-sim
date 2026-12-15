@@ -139,6 +139,21 @@ func _start_music() -> void:
 	add_child(player)
 	player.play()
 
+	var layer := CanvasLayer.new()
+	layer.layer = 10
+	add_child(layer)
+	var btn := Button.new()
+	btn.toggle_mode = true
+	btn.button_pressed = true
+	btn.text = "♪ Music: On"
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.tooltip_text = "Toggle background music"
+	btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
+	btn.toggled.connect(func(on: bool) -> void:
+		player.stream_paused = not on
+		btn.text = "♪ Music: On" if on else "♪ Music: Off")
+	layer.add_child(btn)
+
 
 func _ready() -> void:
 	randomize()
