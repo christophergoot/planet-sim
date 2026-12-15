@@ -136,6 +136,8 @@ func _start_music() -> void:
 	player.name = "Music"
 	player.stream = stream
 	player.volume_db = MUSIC_VOLUME_DB
+	player.process_mode = Node.PROCESS_MODE_ALWAYS  # never pauses with the sim
+	player.autoplay = true
 	add_child(player)
 	player.play()
 
@@ -153,6 +155,15 @@ func _start_music() -> void:
 		player.stream_paused = not on
 		btn.text = "♪ Music: On" if on else "♪ Music: Off")
 	layer.add_child(btn)
+	# Browsers block audio until the first click/key; make sure it (re)starts then.
+	if OS.has_feature("web"):
+		var kick := func() -> void:
+			if btn.button_pressed and not player.playing:
+				player.play()
+		get_viewport().gui_focus_changed.connect(func(_c: Control) -> void: kick.call())
+		btn.get_tree().root.window_input.connect(func(e: InputEvent) -> void:
+			if e is InputEventMouseButton or e is InputEventKey:
+				kick.call())
 
 
 func _ready() -> void:
