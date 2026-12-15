@@ -29,7 +29,7 @@ const SH := 180
 const MAX_ORGS := 60
 const DIV_PERIOD := 9.0     ## Seconds a creature takes to grow and split in two (plus up to 7 s of variety)
 const DIV_FRAMES := 28      ## Pictures of the dividing cell (one is drawn per step of the split)
-const DIV_SPLIT_AT := 0.85  ## Fraction of the cycle after which the two daughters are separate
+const DIV_SPLIT_AT := 0.78  ## Fraction of the cycle after which the two daughters are separate
 const OUTLINE_ZOOM := 2.0  ## Cell outlines appear from this zoom
 const COLUMNS := 360
 const LAT_STEP := 5.0
@@ -646,22 +646,22 @@ func _division_sprite(r: int, col: Color, f: int, vert: bool) -> ImageTexture:
 	var rr: float     # Radius of each lobe
 	var s: float      # Distance of each lobe's centre from the middle
 	var waist: float  # Half height of the bridge between the lobes
-	if v < 0.3:
-		rr = lerpf(dr, rf, v / 0.3)
+	if v < 0.2:
+		rr = lerpf(dr, rf, v / 0.2)
 		s = 0.0
 		waist = rr
-	elif v < 0.6:
-		var w := (v - 0.3) / 0.3
+	elif v < 0.42:
+		var w := (v - 0.2) / 0.22
 		rr = lerpf(rf, (rf + dr) * 0.5, w)
 		s = lerpf(0.0, 0.5 * rf, w)
 		waist = rr
-	elif v < 0.85:
-		var w := (v - 0.6) / 0.25
+	elif v < 0.8:
+		var w := (v - 0.42) / 0.38
 		rr = lerpf((rf + dr) * 0.5, dr, w)
 		s = lerpf(0.5 * rf, 0.8 * rf, w)
-		waist = lerpf(rr * 0.9, 0.0, w)   # The furrow closes
+		waist = lerpf(rr * 0.85, 0.0, w)   # The furrow closes
 	else:
-		var w := (v - 0.85) / 0.15
+		var w := (v - 0.8) / 0.2
 		rr = dr
 		s = lerpf(0.8 * rf, 1.4 * rf, w)
 		waist = 0.0
@@ -685,7 +685,7 @@ func _division_sprite(r: int, col: Color, f: int, vert: bool) -> ImageTexture:
 				var k := 1.0 - absf(ox) / maxf(s, 0.001)
 				bridge = absf(oy) <= waist + (rr - waist) * (1.0 - k * k)
 			inside[y * d + x] = 1 if (a or b or bridge) else 0
-	var nuclei := [Vector2(-s * 0.8, 0.0), Vector2(s * 0.8, 0.0)] if v > 0.5 else [Vector2.ZERO]
+	var nuclei := [Vector2(-s * 0.8, 0.0), Vector2(s * 0.8, 0.0)] if v > 0.35 else [Vector2.ZERO]
 	var img := Image.create(d, d, false, Image.FORMAT_RGBA8)
 	for y in d:
 		for x in d:
@@ -838,7 +838,7 @@ func _draw_cell_scene() -> void:
 	# Creatures: each one swims about and keeps dividing in the middle (binary fission)
 	for o in _orgs:
 		var h := _hash(_cell, o[0] * 131 + o[1], 21)
-		var rad := 4 + h % 4
+		var rad := 6 + h % 4   # Big enough to see the split
 		var px := float(h % (SW - 40)) + 20.0
 		var py: float
 		var ph := float(h % 628) / 100.0
