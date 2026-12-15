@@ -66,6 +66,7 @@ var _cell := -1                       ## Cell shown in the cell scene
 var _scene_tex: ImageTexture          ## Static backdrop of the cell scene
 var _scene_cell := -1
 var _vent_tops: Array[Vector2] = []   ## Where bubbles rise from (scene pixels)
+var _vent_feet: Array[Vector3] = []   ## Foot of each chimney: x, floor y, half width (scene pixels)
 var _floor_y := PackedFloat32Array()  ## Ground height per scene column
 var _orgs: Array = []                 ## [species id, index, colour] per creature drawn
 var _sprites := {}
@@ -308,6 +309,8 @@ func _paint_cells() -> void:
 		_terrain_color[t] = c
 		if t < _dominant.size() and _dominant[t] >= 0:
 			c = c.lerp(_biosphere.reg.color(_dominant[t]), clampf(0.6 + _biomass[t], 0.6, 0.95))
+		if e < 0.0 and _biosphere.vent_mat[t] > 0.05:
+			c = c.lerp(Color("#5fd15a"), clampf(_biosphere.vent_mat[t], 0.0, 1.0) * 0.5)   # Vent mat
 		_tile_color[t] = c
 
 
@@ -445,7 +448,7 @@ func _draw_map() -> void:
 		_canvas.draw_line(Vector2(r.position.x, ly), Vector2(r.end.x, ly), Color(1, 1, 1, 0.5), 1.0)
 	_canvas.draw_string(font, Vector2(r.position.x, 36), "World map", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
 	_canvas.draw_string(font, Vector2(r.position.x, 56), "Wheel zooms (%.1fx; cell outlines from %.0fx), drag pans, double-click (or Enter) steps inside a cell. F returns to the globe." % [_zoom, OUTLINE_ZOOM], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
-	_canvas.draw_string(font, Vector2(r.position.x, 74), "Colour = dominant species; blue = sea, white = ice and peaks. Green dots mark where life is. The line marks the side-view slice.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
+	_canvas.draw_string(font, Vector2(r.position.x, 74), "Colour = dominant species; blue = sea, white = ice and peaks. Green dots mark where life is; greener sea floor has a vent mat. The line marks the side-view slice.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
 
 
 static func _hash(a: int, b: int, c: int) -> int:
@@ -471,6 +474,7 @@ func _build_scene() -> void:
 	var t := _cell
 	_scene_cell = t
 	_vent_tops.clear()
+	_vent_feet.clear()
 	_scene_ocean = env.is_ocean[t] == 1
 	var depth: float = env.depth_km[t]
 	var vent: float = env.vent[t]
@@ -535,6 +539,7 @@ func _build_scene() -> void:
 		var base_y := _floor_y[clampi(int(cx), 0, SW - 1)] + 6.0
 		var top_y := base_y - h
 		_vent_tops.append(Vector2(cx, top_y))
+		_vent_feet.append(Vector3(cx, base_y - 6.0, w_base))
 		for y in range(int(top_y), mini(int(base_y), SH)):
 			if y < 0:
 				continue
@@ -625,6 +630,66 @@ func _sprite(kind: String, r: int, col: Color) -> ImageTexture:
 	return tex
 
 
+## Where the mat's grazers feed, in scene pixels: a spot over the mat around vent
+## `vi`, wandering with the time.
+func _mat_spot(vi: int, k: int, t: float, mat: float) -> Vector2:
+	var foot := _vent_feet[vi]
+	var h := _hash(_cell, vi * 53 + k, 31)
+	var span := 16.0 + mat * 56.0
+	var ph := float(h % 628) / 100.0
+	var spd := 0.35 + float(h % 40) / 100.0
+	var x := foot.x + (float((h / 3) % 2001) / 1000.0 - 1.0) * span * 0.7 + sin(t * spd + ph) * 9.0
+	var fl := _floor_y[clampi(int(x), 0, SW - 1)]
+	var y := fl - 5.0 - absf(sin(t * spd * 0.7 + ph)) * (6.0 + mat * 10.0)
+	return Vector2(x, y)
+
+
+## The vent mat (a living carpet of chemosynthetic microbes, the vent's plants),
+## the grazers cropping it and the predators hunting the grazers.
+func _draw_vent_mats(at: Callable, sc: float) -> void:
+	var mat: float = _biosphere.vent_mat[_cell]
+	if mat < 0.02 or _vent_feet.is_empty():
+		return
+	for vi in _vent_feet.size():
+		var foot := _vent_feet[vi]
+		var span := 16.0 + mat * 56.0
+		for x in range(int(foot.x - span), int(foot.x + span) + 1):
+			if x < 0 or x >= SW:
+				continue
+			var d := absf(float(x) - foot.x) / span
+			var h := _hash(x, vi, _cell + 41)
+			# Thickest at the vent's foot, thinning out to the edge of the patch.
+			if float(h % 100) / 100.0 > (1.0 - d * d) * (0.35 + 0.65 * mat):
+				continue
+			var blade := (2.0 + 9.0 * mat * (1.0 - d * 0.7)) * (0.5 + float((h / 100) % 100) / 100.0)
+			var sway := sin(_time * 1.6 + float(x) * 0.35) * 1.2
+			var base_y := _floor_y[x] + 1.0
+			var col := Color("#3fa24a").lerp(Color("#c9e87a"), float((h / 10000) % 100) / 100.0 * 0.6)
+			if (h / 7) % 9 == 0:
+				col = Color("#f3efc2")   # Pale sulphur-bacteria strands
+			_canvas.draw_line(at.call(Vector2(x + 0.5, base_y)), at.call(Vector2(x + 0.5 + sway, base_y - blade)), col, sc)
+			_canvas.draw_rect(Rect2(at.call(Vector2(x + sway, base_y - blade - 1.0)), Vector2(sc, sc)), col.lightened(0.35))
+	# Grazers crop the mat; predators shadow them. More mat feeds more of each.
+	var grazers := clampi(int(mat * 14.0) + 1, 1, 14)
+	var hunters := clampi(int(mat * grazers / 4.0), 0, 4)
+	var nv := _vent_feet.size()
+	var gtex := _sprite("org", 2, Color("#d9f26a"))
+	var gsz := Vector2(gtex.get_width(), gtex.get_height()) * sc
+	for g in grazers:
+		var p := _mat_spot(g % nv, g, _time, mat)
+		_canvas.draw_texture_rect(gtex, Rect2(at.call(p) - gsz * 0.5, gsz), false)
+	var ptex := _sprite("org", 4, Color("#e8643c"))
+	var psz := Vector2(ptex.get_width(), ptex.get_height()) * sc
+	for q in hunters:
+		# A predator trails its prey, a moment behind, circling as it closes in.
+		var prey := (q * 3) % grazers
+		var lag := _mat_spot(prey % nv, prey, _time - 0.9, mat)
+		var ang := _time * 1.7 + float(q) * 2.1
+		var pos := lag + Vector2(cos(ang) * 9.0, sin(ang) * 4.0)
+		pos.y = minf(pos.y, _floor_y[clampi(int(pos.x), 0, SW - 1)] - 5.0)
+		_canvas.draw_texture_rect(ptex, Rect2(at.call(pos) - psz * 0.5, psz), false)
+
+
 func _draw_cell_scene() -> void:
 	var env = _biosphere.env
 	var font := ThemeDB.fallback_font
@@ -663,6 +728,8 @@ func _draw_cell_scene() -> void:
 			var x := fposmod(float(h % SW) + _time * (3.0 + float(h % 30) / 10.0), float(SW))
 			var y := float((h / 5) % int(SH * 0.7)) + sin(_time * 0.7 + float(h % 60)) * 4.0
 			_canvas.draw_rect(Rect2(at.call(Vector2(x, y)), Vector2(sc, sc)), Color(1, 1, 0.85, 0.35 + float(h % 40) / 100.0))
+	if _scene_ocean:
+		_draw_vent_mats(at, sc)
 	# Creatures
 	for o in _orgs:
 		var h := _hash(_cell, o[0] * 131 + o[1], 21)
@@ -697,6 +764,10 @@ func _draw_cell_scene() -> void:
 	for sp in seen:
 		who.append("%s ×%d" % [_biosphere.reg.name_of(sp), seen[sp]])
 	var line := "No life here." if who.is_empty() else "Creatures drawn: " + ", ".join(who) + " (one sprite stands for many)"
+	var mat: float = _biosphere.vent_mat[_cell]
+	if _scene_ocean and mat >= 0.02 and not _vent_feet.is_empty():
+		var grazers := clampi(int(mat * 14.0) + 1, 1, 14)
+		line += "  |  Vent mat %d%% with %d grazers and %d predators" % [int(mat * 100.0), grazers, clampi(int(mat * grazers / 4.0), 0, 4)]
 	_canvas.draw_string(font, Vector2(r.position.x, r.end.y + 24), line, HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 13, Color.WHITE)
 
 

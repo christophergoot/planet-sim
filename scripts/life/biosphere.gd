@@ -47,6 +47,8 @@ const SALT_WIDTH := 0.25
 const MAX_MUTATIONS_PER_TICK := 4   ## Mutation events one population can have in a tick
 const HISTORY_MAX := 1200
 const SEA_LEVEL_STEP_M := 10.0   ## Sea level moves the tiles' coastlines in steps this big
+const VENT_MAT_GROW_YEARS := 3000.0
+const VENT_MAT_FADE_YEARS := 15000.0
 const CHUNK := 32             ## Tiles between budget checks
 
 enum Phase { IDLE, GROW, MIGRATE, MEANS, SPECIATE, CENSUS }
@@ -145,6 +147,8 @@ var _alk := 0.0               ## Ocean alkalinity (eq/L)
 var _terrain_raw := PackedFloat32Array()   ## Terrain elevation as given (km), before the sea level is applied
 var _sea_applied_m := 0.0     ## Sea level (m, <= 0) the tiles' land and sea were built with
 var _ocean_k := 288.0         ## Sea temperature the carbon bookkeeping was last at
+var vent_mat := PackedFloat32Array()  ## Chemosynthetic mat cover per tile (0..1): grows on sea-floor vents once life exists
+var _mat_year := 0.0
 var _ch4_src0 := 0.0          ## Background methane source (ppm/yr) that keeps the starting air in balance
 var _meth := PackedFloat32Array()    ## 1 for anaerobic, non-oxygenic populations (methanogens), per slot
 var _flux_meth := 0.0
@@ -169,6 +173,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	slot_species.fill(-1)
 	slot_biomass.resize(n)
 	_hit_mark.resize(grid.count)
+	vent_mat.resize(grid.count)
 	slot_genome.resize(n * G)
 	_cap.resize(slots)
 	_decay.resize(slots)
@@ -522,6 +527,24 @@ func _refresh_environment() -> void:
 	var climate := Climate.solve(_cfg, _insol, _prev_t)
 	_prev_t = climate["t_global"]
 	env.set_climate(grid, _cfg, climate, _insol, bio)
+	_update_vent_mats()
+
+
+## Mats of chemosynthetic microbes spread over the sea floor around active vents
+## once life has started (they are the plants of the vent): they grow towards the
+## vent's strength within a few thousand years and wither as the vent fades.
+func _update_vent_mats() -> void:
+	var dy := maxf(year - _mat_year, 0.0)
+	_mat_year = year
+	var alive := has_life()
+	var grow := 1.0 - exp(-dy / VENT_MAT_GROW_YEARS)
+	var fade := 1.0 - exp(-dy / VENT_MAT_FADE_YEARS)
+	for t in grid.count:
+		var target := 0.0
+		if alive and env.is_ocean[t] == 1 and env.temp_k[t] < env.boiling_k:
+			target = clampf((env.vent[t] - 0.1) / 0.5, 0.0, 1.0)
+		var m := vent_mat[t]
+		vent_mat[t] = m + (target - m) * (grow if target > m else fade)
 
 
 ## Moves the ice sheets on to the present (the orbit cycles faster than the
