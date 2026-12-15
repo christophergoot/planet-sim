@@ -54,7 +54,7 @@ Terrain rebuilds about 0.2 s after you stop dragging a slider.
 | Land grouping | 0 – 100 | 0 = one supercontinent, 100 = archipelago |
 | New world | — | New random terrain seed |
 | Surface pressure | 0.001 – 100 atm | Earth 1, Mars 0.006, Venus 92 |
-| CO2 / O2 / CH4 | 10 ppm – 100% / 0 – 40% / 0.1 ppm – 10% | Nitrogen fills the rest; water vapour comes from the oceans |
+| CO2 / O2 / CH4 | 10 ppm – 100% / 0 – 40% / 0.1 ppm – 10% | Nitrogen fills the rest; water vapour comes from the oceans. O2 starts at 0%: only life makes oxygen (you can still raise it by hand) |
 | Moons | 0 – 4 | Each with diameter, orbit distance (in planet radii) and orbit tilt |
 | Star mass | 0.1 – 3 × Sun | Sets the star's brightness, size, colour and lifespan |
 | Star age | 0 – 100 % of its lifespan | Stars brighten with age (the Sun is at 46%) |

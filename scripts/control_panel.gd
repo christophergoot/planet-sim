@@ -209,7 +209,7 @@ func _build() -> void:
 			_fmt_gas_percent, "climate")
 	_slider(box, "Methane (CH4)", 0.1, 100000, 0.1, cfg, "ch4_ppm", true,
 			_fmt_ppm, "climate")
-	_hint(box, "Nitrogen fills the rest. Water vapour comes from\nthe oceans and rises with temperature.")
+	_hint(box, "Nitrogen fills the rest. Oxygen starts at 0: life\nhas to make it. Water vapour comes from the oceans.")
 
 	# --- Moons ---
 	_header(box, "Moons")
