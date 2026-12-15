@@ -58,5 +58,29 @@ func _process(_delta: float) -> bool:
 		_main._flat_view._clamp_centre()
 	if _frames == end + 8:
 		root.get_viewport().get_texture().get_image().save_png(_args.get("out", "shot") + "_map.png")
+		if not _args.has("cell"):
+			return true
+		# Step inside a cell: --cell life (most biomass) | vent (strongest vents) | N (a cell number)
+		var b = _main._biosphere
+		var pick := 0
+		var arg: String = _args["cell"]
+		if arg.is_valid_int():
+			pick = int(arg)
+		elif arg == "vent":
+			for t in b.grid.count:
+				if b.env.vent[t] * float(b.env.is_ocean[t]) > b.env.vent[pick] * float(b.env.is_ocean[pick]):
+					pick = t
+		elif arg == "land":
+			for t in b.grid.count:
+				if b.env.is_ocean[t] == 0 and b.env.ice[t] < 0.3 and (b.env.is_ocean[pick] == 1 or b.env.elev_km[t] > b.env.elev_km[pick]) and b.env.elev_km[t] < 1.0:
+					pick = t
+		else:
+			var tb: PackedFloat32Array = b.tile_biomass()
+			for t in tb.size():
+				if tb[t] > tb[pick]:
+					pick = t
+		_main._flat_view.open_cell(pick)
+	if _frames == end + 60 and _args.has("cell"):
+		root.get_viewport().get_texture().get_image().save_png(_args.get("out", "shot") + "_cell.png")
 		return true
 	return false

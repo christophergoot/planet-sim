@@ -377,7 +377,10 @@ func _input(event: InputEvent) -> void:
 	match event.keycode:
 		KEY_ESCAPE:
 			if _flat_view.visible and _hazard_armed.is_empty():
-				_flat_view.close()
+				if _flat_view.mode == CrossSectionView.Mode.CELL:
+					_flat_view.leave_cell()
+				else:
+					_flat_view.close()
 			elif _hazard_armed.is_empty():
 				return
 			else:
@@ -387,6 +390,10 @@ func _input(event: InputEvent) -> void:
 			_panel.set_time_state(_time_scale, _paused)
 		KEY_F:
 			_cycle_flat_view()
+		KEY_ENTER, KEY_KP_ENTER:
+			if not _flat_view.visible:
+				return
+			_flat_view.open_cell()
 		KEY_UP, KEY_DOWN:
 			if not _flat_view.visible or _flat_view.mode != CrossSectionView.Mode.SIDE:
 				return
@@ -408,6 +415,8 @@ func _cycle_flat_view() -> void:
 	_dragging = false
 	if not _flat_view.visible:
 		_flat_view.open(_biosphere, lim, CrossSectionView.Mode.SIDE)
+	elif _flat_view.mode == CrossSectionView.Mode.CELL:
+		_flat_view.leave_cell()
 	elif _flat_view.mode == CrossSectionView.Mode.SIDE:
 		_flat_view.open(_biosphere, lim, CrossSectionView.Mode.MAP)
 	else:

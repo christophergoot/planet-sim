@@ -10,9 +10,11 @@ extends CanvasLayer
 ## World map: every cell drawn as its own polygon (the cells are the Voronoi
 ## regions of the life grid's vertices), coloured by terrain and life.
 ##
-## Zoomed in far enough, a map cell turns into a pixel-art picture of itself:
-## terrain pixels with the cell's creatures as individual coloured pixels (the
-## more biomass, the more of them; each species' share follows its biomass).
+## Double-click a map cell (or press Enter over it) to step inside: a side-on
+## pixel-art scene of that cell's environment - sea floor or land, hydrothermal
+## vents with glowing lava veins, rising bubbles, drifting marine snow - with
+## its creatures swimming about as round cells (one per ~pixel-art sprite, more
+## of them with more biomass, species in proportion to their biomass).
 ##
 ## Both zoom with the mouse wheel and pan by dragging, down to single cells.
 
@@ -20,10 +22,11 @@ const ControlPanel = preload("res://scripts/control_panel.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 
-enum Mode { SIDE, MAP }
+enum Mode { SIDE, MAP, CELL }
 const MAX_ZOOM := 120.0
-const PIXEL_CELL_PX := 110.0  ## Cells wider than this on screen are drawn in pixels
-const GRID := 24              ## Pixels across a cell
+const SW := 320               ## Cell scene resolution (virtual pixels)
+const SH := 180
+const MAX_ORGS := 60
 const OUTLINE_ZOOM := 2.0  ## Cell outlines appear from this zoom
 const COLUMNS := 360
 const LAT_STEP := 5.0
@@ -59,7 +62,15 @@ var _limbs_only := false
 var _timer := 0.0
 var _cell_poly: Array[PackedVector2Array] = []  ## Cell outlines, in map (u, v) coordinates
 var _cell_box := PackedFloat32Array() ## umin, vmin, umax, vmax per cell
-var _cell_mask := {}                  ## cell -> PackedByteArray (GRID x GRID, 1 = inside the cell)
+var _cell := -1                       ## Cell shown in the cell scene
+var _scene_tex: ImageTexture          ## Static backdrop of the cell scene
+var _scene_cell := -1
+var _vent_tops: Array[Vector2] = []   ## Where bubbles rise from (scene pixels)
+var _floor_y := PackedFloat32Array()  ## Ground height per scene column
+var _orgs: Array = []                 ## [species id, index, colour] per creature drawn
+var _sprites := {}
+var _scene_ocean := true
+var _time := 0.0
 
 
 func _init() -> void:
@@ -71,6 +82,7 @@ func _init() -> void:
 	_canvas.draw.connect(_draw_view)
 	_canvas.gui_input.connect(_on_gui_input)
 	_canvas.resized.connect(_canvas.queue_redraw)
+	_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(_canvas)
 	_hover = Control.new()
 	_hover.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -127,13 +139,21 @@ func _process(delta: float) -> void:
 	_timer -= delta
 	if _timer <= 0.0:
 		_refresh()
+	if mode == Mode.CELL:
+		_time += delta
+		_canvas.queue_redraw()
 	_hover.queue_redraw()
 
 
 func _on_gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
+		if mode == Mode.CELL:
+			return
 		var r := _view_rect()
 		if event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed and event.double_click and mode == Mode.MAP and r.has_point(event.position):
+				open_cell(_cell_at(event.position, r))
+				return
 			_panning = event.pressed
 		elif event.pressed and r.has_point(event.position) and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
 			var f := 1.25 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.8
@@ -144,13 +164,46 @@ func _on_gui_input(event: InputEvent) -> void:
 			_centre += before - after
 			_clamp_centre()
 			_canvas.queue_redraw()
-	elif event is InputEventMouseMotion and _panning:
+	elif event is InputEventMouseMotion and _panning and mode != Mode.CELL:
 		if not (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 			_panning = false
 			return
 		var r := _view_rect()
 		_centre -= Vector2(event.relative.x / r.size.x, event.relative.y / r.size.y) / _zoom
 		_clamp_centre()
+		_canvas.queue_redraw()
+
+
+## The cell under a screen point on the map.
+func _cell_at(p: Vector2, r: Rect2) -> int:
+	var uv := _uv_at(p, r)
+	return _biosphere.grid.nearest(_dir_of(Vector2(fposmod(uv.x, 1.0), uv.y)))
+
+
+## Steps into a cell (-1: the one under the pointer).
+func open_cell(t := -1) -> void:
+	if _biosphere == null or mode == Mode.SIDE:
+		return
+	if t < 0:
+		var r := _view_rect()
+		var m := _canvas.get_local_mouse_position()
+		if mode != Mode.MAP or not r.has_point(m):
+			return
+		t = _cell_at(m, r)
+	_cell = t
+	mode = Mode.CELL
+	_panning = false
+	_hover_cell = -1
+	_hover_clip.queue_redraw()
+	_build_scene()
+	_refresh()
+
+
+## Back out of a cell to the map (where we were).
+func leave_cell() -> void:
+	if mode == Mode.CELL:
+		mode = Mode.MAP
+		_paint_cells()
 		_canvas.queue_redraw()
 
 
@@ -181,6 +234,9 @@ func _plot_rect() -> Rect2:
 ## The rectangle the map (or side-view plot) occupies.
 func _view_rect() -> Rect2:
 	var r := _plot_rect()
+	if mode == Mode.CELL:
+		var sc := minf(r.size.x / SW, r.size.y / SH)
+		return Rect2(r.position.x + (r.size.x - SW * sc) * 0.5, r.position.y + (r.size.y - SH * sc) * 0.5, SW * sc, SH * sc)
 	if mode == Mode.MAP:
 		var w := minf(r.size.x, r.size.y * 2.0)
 		return Rect2(r.position.x + (r.size.x - w) * 0.5, r.position.y + (r.size.y - w * 0.5) * 0.5, w, w * 0.5)
@@ -231,6 +287,8 @@ func _refresh() -> void:
 	_biomass = _biosphere.tile_biomass(_limbs_only)
 	if mode == Mode.MAP:
 		_paint_cells()
+	elif mode == Mode.CELL:
+		_pick_creatures()
 	_canvas.queue_redraw()
 
 
@@ -332,6 +390,8 @@ func _draw_view() -> void:
 		return
 	if mode == Mode.MAP:
 		_draw_map()
+	elif mode == Mode.CELL:
+		_draw_cell_scene()
 	else:
 		_draw_side()
 
@@ -350,8 +410,6 @@ func _draw_map() -> void:
 	var vis := Rect2(_centre - half, half * 2.0)
 	var outline := _zoom >= OUTLINE_ZOOM
 	var line_c := Color(0, 0, 0, 0.5)
-	# A typical cell is about 0.0126 of the map wide.
-	var pixel_mode := 0.0126 * _zoom * r.size.x >= PIXEL_CELL_PX
 	for t in _cell_poly.size():
 		var b := t * 4
 		for shift in [-1.0, 0.0, 1.0]:
@@ -359,9 +417,7 @@ func _draw_map() -> void:
 					or _cell_box[b + 3] < vis.position.y or _cell_box[b + 1] > vis.end.y:
 				continue
 			var poly := _screen_poly(t, shift, r)
-			_canvas.draw_colored_polygon(poly, _terrain_color[t] if pixel_mode else _tile_color[t])
-			if pixel_mode:
-				_draw_cell_pixels(t, shift, r)
+			_canvas.draw_colored_polygon(poly, _tile_color[t])
 			if outline:
 				poly.append(poly[0])
 				_canvas.draw_polyline(poly, line_c, 1.0)
@@ -376,9 +432,7 @@ func _draw_map() -> void:
 	if ly >= r.position.y and ly <= r.end.y:
 		_canvas.draw_line(Vector2(r.position.x, ly), Vector2(r.end.x, ly), Color(1, 1, 1, 0.5), 1.0)
 	_canvas.draw_string(font, Vector2(r.position.x, 36), "World map", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
-	_canvas.draw_string(font, Vector2(r.position.x, 56), "Wheel zooms (%.1fx; cell outlines from %.0fx), drag pans. F returns to the globe." % [_zoom, OUTLINE_ZOOM], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
-	if pixel_mode:
-		_canvas.draw_string(font, Vector2(r.end.x - 260, r.end.y - 8), "Pixel view: each coloured pixel is a creature", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.8))
+	_canvas.draw_string(font, Vector2(r.position.x, 56), "Wheel zooms (%.1fx; cell outlines from %.0fx), drag pans, double-click (or Enter) steps inside a cell. F returns to the globe." % [_zoom, OUTLINE_ZOOM], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
 	_canvas.draw_string(font, Vector2(r.position.x, 74), "Colour = dominant species; blue = sea, white = ice and peaks. The line marks the side-view slice.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
 
 
@@ -388,53 +442,121 @@ static func _hash(a: int, b: int, c: int) -> int:
 	return (h ^ (h >> 16)) & 0x7fffffff
 
 
-## Which pixels of a cell's GRID x GRID picture lie inside the cell (cached).
-func _mask_of(t: int) -> PackedByteArray:
-	if _cell_mask.has(t):
-		return _cell_mask[t]
-	var b := t * 4
-	var pu := (_cell_box[b + 2] - _cell_box[b]) / GRID
-	var pv := (_cell_box[b + 3] - _cell_box[b + 1]) / GRID
-	var mask := PackedByteArray()
-	mask.resize(GRID * GRID)
-	for gy in GRID:
-		for gx in GRID:
-			var c := Vector2(_cell_box[b] + (gx + 0.5) * pu, _cell_box[b + 1] + (gy + 0.5) * pv)
-			mask[gy * GRID + gx] = 1 if Geometry2D.is_point_in_polygon(c, _cell_poly[t]) else 0
-	_cell_mask[t] = mask
-	return mask
+# --- Cell scene ---------------------------------------------------------------
+
+func _noise(seed_v: int, freq: float) -> FastNoiseLite:
+	var n := FastNoiseLite.new()
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.seed = seed_v
+	n.frequency = freq
+	return n
 
 
-## Pixel-art picture of one cell: speckled terrain, creatures as bright pixels.
-func _draw_cell_pixels(t: int, shift: float, r: Rect2) -> void:
-	var b := t * 4
-	var pu := (_cell_box[b + 2] - _cell_box[b]) / GRID
-	var pv := (_cell_box[b + 3] - _cell_box[b + 1]) / GRID
-	var mask := _mask_of(t)
-	var origin := _screen_of(Vector2(_cell_box[b] + shift, _cell_box[b + 1]), r)
-	var px := Vector2(pu, pv) * _zoom * r.size
-	var base := _terrain_color[t]
-	var inside := PackedInt32Array()
-	for i in GRID * GRID:
-		if mask[i] == 1:
-			inside.append(i)
-		var gx := i % GRID
-		var gy := i / GRID
-		if mask[i] == 0:
-			continue
-		var n := _hash(t, i, 1) % 100
-		var shade := 1.0 + (float(n) - 50.0) / 700.0  # +-7% speckle
-		_canvas.draw_rect(Rect2(origin + Vector2(gx, gy) * px, px + Vector2(0.6, 0.6)),
-				Color(base.r * shade, base.g * shade, base.b * shade))
-	if inside.is_empty():
+## Paints the static backdrop of the cell: water or sky, far hills, ground,
+## and (in the sea) vent chimneys with glowing lava veins.
+func _build_scene() -> void:
+	var env = _biosphere.env
+	var t := _cell
+	_scene_cell = t
+	_vent_tops.clear()
+	_scene_ocean = env.is_ocean[t] == 1
+	var depth: float = env.depth_km[t]
+	var vent: float = env.vent[t]
+	var ice: float = env.ice[t]
+	var ground: Color = _terrain_color[t] if t < _terrain_color.size() else Color("#5f8a4a")
+	var img := Image.create(SW, SH, false, Image.FORMAT_RGBA8)
+	var top: Color
+	var bot: Color
+	if _scene_ocean:
+		top = Color("#1d4f7c").lerp(Color("#070d20"), clampf(depth / 1.5, 0.0, 1.0))
+		bot = top.lerp(Color("#03060f"), 0.75)
+	else:
+		var lit := clampf(float(env.light[t]), 0.2, 1.2)
+		top = Color("#35527f").lerp(Color("#79b0e0"), clampf(lit, 0.0, 1.0))
+		bot = Color("#b9d6ee").lerp(top, 0.35)
+	var far := _noise(t * 7 + 1, 0.012)
+	var near := _noise(t * 7 + 2, 0.03)
+	var grain := _noise(t * 7 + 3, 0.5)
+	var floor_base := SH * (0.86 if _scene_ocean else 0.78)
+	_floor_y.resize(SW)
+	for x in SW:
+		_floor_y[x] = floor_base + near.get_noise_1d(x) * 5.0
+	var rock_c := Color("#5b4b63") if _scene_ocean else ground.darkened(0.15)
+	# Sky / water and far hills
+	for y in SH:
+		var f := float(y) / SH
+		var bg := top.lerp(bot, f)
+		for x in SW:
+			var c := bg
+			var hill := SH * 0.58 + far.get_noise_1d(x) * 28.0
+			if y > hill:
+				c = bg.lerp(Color("#27406d") if _scene_ocean else Color("#4c6a86"), 0.28)
+			if y > _floor_y[x]:
+				var g := grain.get_noise_2d(x, y)
+				var shade := 0.92 + g * 0.12
+				c = (Color("#3a3446") if _scene_ocean else ground).lerp(Color.WHITE, 0.8 * ice if not _scene_ocean else 0.0)
+				c = Color(c.r * shade, c.g * shade, c.b * shade)
+				if _hash(x, y, t) % 100 < 6:
+					c = c.darkened(0.35)
+			img.set_pixel(x, y, c)
+	# Vent chimneys
+	var count := 0
+	if _scene_ocean:
+		count = clampi(int(vent * 6.0), 0, 6)
+		if vent > 0.05 and count == 0:
+			count = 1
+	for i in count:
+		var cx := SW * (i + 0.5) / count + float(_hash(t, i, 5) % 31) - 15.0
+		var h := 70.0 + float(_hash(t, i, 6) % 70)
+		var w_base := 15.0 + float(_hash(t, i, 7) % 9)
+		var w_top := 8.0 + float(_hash(t, i, 8) % 4)
+		var phase := float(_hash(t, i, 9) % 628) / 100.0
+		var vein := _noise(t * 31 + i, 0.035)
+		var base_y := _floor_y[clampi(int(cx), 0, SW - 1)] + 6.0
+		var top_y := base_y - h
+		_vent_tops.append(Vector2(cx, top_y))
+		for y in range(int(top_y), mini(int(base_y), SH)):
+			if y < 0:
+				continue
+			var rel := (float(y) - top_y) / h
+			var hw := w_top + (w_base - w_top) * pow(rel, 0.8) + 2.6 * sin(rel * h / 7.0 + phase)
+			for x in range(int(cx - hw), int(cx + hw) + 1):
+				if x < 0 or x >= SW:
+					continue
+				var edge := minf(hw - absf(float(x) - cx), 3.0)
+				var c := rock_c
+				var lightness := 1.0 + (0.12 if float(x) < cx else -0.1)
+				c = Color(c.r * lightness, c.g * lightness, c.b * lightness)
+				if edge < 1.5:
+					c = c.darkened(0.3)
+				var g := grain.get_noise_2d(x * 1.7, y * 1.7)
+				c = c.lightened(g * 0.08)
+				if _hash(x, y, t + i) % 100 < 9:
+					c = Color("#251b2d")
+				if absf(vein.get_noise_2d(x, y)) < 0.017 * (0.5 + vent * 0.7):
+					c = Color("#f58b2b") if _hash(x, y, 3) % 5 != 0 else Color("#ffb44d")
+				img.set_pixel(x, y, c)
+		for x in range(int(cx - w_top - 1), int(cx + w_top + 2)):  # The cap
+			if x >= 0 and x < SW:
+				for y in range(maxi(int(top_y) - 2, 0), int(top_y) + 1):
+					img.set_pixel(x, y, Color("#7b5e4c"))
+	if _scene_tex == null:
+		_scene_tex = ImageTexture.create_from_image(img)
+	else:
+		_scene_tex.set_image(img)
+
+
+## Chooses which creatures to show: the cell's species in proportion to biomass.
+func _pick_creatures() -> void:
+	_orgs.clear()
+	if _biosphere == null or _cell < 0:
 		return
-	# Creatures: individuals per species follow biomass.
 	var bio = _biosphere
 	var ids := []
 	var amounts := []
 	var total := 0.0
 	for k in bio.slots:
-		var si: int = t * bio.slots + k
+		var si: int = _cell * bio.slots + k
 		var sp: int = bio.slot_species[si]
 		if sp >= 0 and bio.slot_biomass[si] > 0.0 and (not _limbs_only or bio.slot_is_limbed_or_plant(si)):
 			ids.append(sp)
@@ -442,21 +564,113 @@ func _draw_cell_pixels(t: int, shift: float, r: Rect2) -> void:
 			total += bio.slot_biomass[si]
 	if total <= 0.0:
 		return
-	var density := clampf(log(maxf(total, 0.003) / 0.003) / log(1.0 / 0.003), 0.04, 1.0)
-	var crowd := int(float(inside.size()) * 0.55 * density) + 1
+	var density := clampf(log(maxf(total, 0.003) / 0.003) / log(1.0 / 0.003), 0.05, 1.0)
+	var crowd := int(MAX_ORGS * density) + 1
 	for j in ids.size():
 		var cnt := maxi(1, int(round(crowd * amounts[j] / total)))
-		var col: Color = bio.reg.color(ids[j])
 		for q in cnt:
-			var h := _hash(t, ids[j] * 977 + q, 2)
-			var i := inside[h % inside.size()]
-			var tone := 0.88 + float(_hash(t, q, ids[j]) % 24) / 100.0
-			var c := Color(minf(col.r * tone, 1.0), minf(col.g * tone, 1.0), minf(col.b * tone, 1.0))
-			var gx := i % GRID
-			var gy := i / GRID
-			var rc := Rect2(origin + Vector2(gx, gy) * px, px + Vector2(0.6, 0.6))
-			_canvas.draw_rect(rc, Color(0, 0, 0, 0.4))
-			_canvas.draw_rect(rc.grow(-px.x * 0.12), c)
+			if _orgs.size() < MAX_ORGS:
+				_orgs.append([ids[j], q, bio.reg.color(ids[j])])
+
+
+func _sprite(kind: String, r: int, col: Color) -> ImageTexture:
+	var key := "%s%d%s" % [kind, r, col.to_html()]
+	if _sprites.has(key):
+		return _sprites[key]
+	var d := 2 * r + 3
+	var img := Image.create(d, d, false, Image.FORMAT_RGBA8)
+	var mid := Vector2(d - 1, d - 1) * 0.5
+	for y in d:
+		for x in d:
+			var off := Vector2(x, y) - mid
+			var dist := off.length()
+			if dist > r + 0.5:
+				continue
+			var c := Color(0, 0, 0, 0)
+			if kind == "bubble":
+				c = Color(0.78, 0.88, 1.0, 0.95) if dist > r - 1.0 else Color(0.2, 0.32, 0.5, 0.35)
+				if off.x < -r * 0.3 and off.y < -r * 0.3 and dist > r * 0.45 and dist < r * 0.8:
+					c = Color(1, 1, 1, 0.8)
+			else:
+				c = col.lightened(clampf(-(off.x + off.y) / (2.0 * r), -0.2, 0.3))
+				if dist > r - 1.0:
+					c = col.darkened(0.3)
+				if dist < r * 0.3 + 0.5:
+					c = col.darkened(0.55).lerp(Color("#5a3a1a"), 0.5)
+				if off.x < -r * 0.45 and off.y < -r * 0.45 and dist < r * 0.85 and dist > r * 0.5:
+					c = col.lightened(0.55)
+			img.set_pixel(x, y, c)
+	var tex := ImageTexture.create_from_image(img)
+	_sprites[key] = tex
+	return tex
+
+
+func _draw_cell_scene() -> void:
+	var env = _biosphere.env
+	var font := ThemeDB.fallback_font
+	var r := _view_rect()
+	var sc := r.size.x / SW
+	if _scene_cell != _cell or _scene_tex == null:
+		_build_scene()
+	_canvas.draw_texture_rect(_scene_tex, r, false)
+	var at := func(p: Vector2) -> Vector2: return r.position + Vector2(floorf(p.x), floorf(p.y)) * sc
+	if _scene_ocean:
+		# Marine snow
+		for i in 110:
+			var h := _hash(_cell, i, 11)
+			var spd := 2.0 + float(h % 40) / 10.0
+			var x := float(h % SW) + sin(_time * 0.4 + float(h % 100)) * 3.0
+			var y := fposmod(float((h / 7) % SH) + _time * spd, float(SH))
+			if y < _floor_y[clampi(int(x), 0, SW - 1)]:
+				_canvas.draw_rect(Rect2(at.call(Vector2(x, y)), Vector2(sc, sc)), Color(0.85, 0.92, 1.0, 0.25 + float(h % 50) / 100.0))
+		# Bubbles rising from the vents
+		for vi in _vent_tops.size():
+			for b in 6:
+				var h := _hash(_cell, vi * 17 + b, 12)
+				var life := 70.0 + float(h % 40)
+				var ph := fposmod(_time * (12.0 + float(h % 8)) + float(h % 100), life)
+				var rad := 2 + h % 4
+				var pos := _vent_tops[vi] + Vector2(sin(ph * 0.25 + float(h % 7)) * 6.0 + float(h % 9) - 4.0, -ph - 3.0)
+				if pos.y < 4.0:
+					continue
+				var tex := _sprite("bubble", rad, Color.WHITE)
+				var sz := Vector2(tex.get_width(), tex.get_height()) * sc
+				_canvas.draw_texture_rect(tex, Rect2(at.call(pos) - sz * 0.5, sz), false, Color(1, 1, 1, clampf(1.5 - ph / life, 0.0, 1.0)))
+	# Creatures
+	for o in _orgs:
+		var h := _hash(_cell, o[0] * 131 + o[1], 21)
+		var rad := 4 + h % 4
+		var tex := _sprite("org", rad, o[2])
+		var sz := Vector2(tex.get_width(), tex.get_height()) * sc
+		var px := float(h % (SW - 40)) + 20.0
+		var py: float
+		var ph := float(h % 628) / 100.0
+		var spd := 0.25 + float(h % 50) / 100.0
+		if _scene_ocean:
+			var fl := _floor_y[clampi(int(px), 0, SW - 1)]
+			py = 16.0 + float((h / 13) % 1000) / 1000.0 * (fl - 40.0)
+			px += sin(_time * spd + ph) * 14.0
+			py += cos(_time * spd * 0.8 + ph) * 6.0
+		else:
+			px += sin(_time * spd * 0.5 + ph) * 12.0
+			py = _floor_y[clampi(int(px), 0, SW - 1)] - rad + 1.0 - absf(sin(_time * spd * 2.0 + ph)) * 2.0
+		_canvas.draw_texture_rect(tex, Rect2(at.call(Vector2(px, py)) - sz * 0.5, sz), false)
+	_canvas.draw_rect(r, Color(1, 1, 1, 0.3), false, 1.0)
+
+	# Text: where, what the environment is like, who lives here
+	var lat := 90.0 - _uv_of(_biosphere.grid.dirs[_cell]).y * 180.0
+	var lon := _uv_of(_biosphere.grid.dirs[_cell]).x * 360.0 - 180.0
+	var e: float = env.elev_km[_cell]
+	_canvas.draw_string(font, Vector2(r.position.x, 36), "Inside cell %d" % _cell, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
+	_canvas.draw_string(font, Vector2(r.position.x, 56), "Lat %.0f° Lon %.0f°  |  %s %.1f km  |  %.0f °C  |  vents %d%%  |  F or Esc returns to the map." % [lat, lon, "sea depth" if e < 0.0 else "elevation", absf(e), env.temp_k[_cell] - 273.15, int(env.vent[_cell] * 100.0)], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.7))
+	var who := PackedStringArray()
+	var seen := {}
+	for o in _orgs:
+		seen[o[0]] = seen.get(o[0], 0) + 1
+	for sp in seen:
+		who.append("%s ×%d" % [_biosphere.reg.name_of(sp), seen[sp]])
+	var line := "No life here." if who.is_empty() else "Creatures drawn: " + ", ".join(who) + " (one sprite stands for many)"
+	_canvas.draw_string(font, Vector2(r.position.x, r.end.y + 24), line, HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 13, Color.WHITE)
 
 
 func _draw_side() -> void:
@@ -533,6 +747,8 @@ func _draw_hover() -> void:
 		return
 	var font := ThemeDB.fallback_font
 	var env = _biosphere.env
+	if mode == Mode.CELL:
+		return
 	var r := _view_rect()
 	var m := _hover.get_local_mouse_position()
 	if not r.has_point(m):
