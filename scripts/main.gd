@@ -236,6 +236,7 @@ func _ready() -> void:
 	_flat_view.left_panel = _panel
 	add_child(_flat_view)
 	_life_panel.overlay_mode_changed.connect(func(_m: int) -> void: _update_life_view())
+	_life_panel.species_view_requested.connect(_show_species_2d)
 
 	get_viewport().size_changed.connect(_update_camera)
 	_regenerate_planet()
@@ -452,6 +453,26 @@ func _input(event: InputEvent) -> void:
 		_:
 			return
 	get_viewport().set_input_as_handled()
+
+
+## From the family tree: open the 2D scene of the cell where a species is most
+## abundant, with the species ringed.
+func _show_species_2d(id: int) -> void:
+	if _biosphere == null:
+		return
+	var bio = _biosphere
+	var best := -1
+	var best_b := 0.0
+	for i in bio.slot_species.size():
+		if bio.slot_species[i] == id and bio.slot_biomass[i] > best_b:
+			best_b = bio.slot_biomass[i]
+			best = i / bio.slots
+	if best < 0:
+		return
+	_dragging = false
+	_flat_view.open(bio, _life_panel.limbs_only(), CrossSectionView.Mode.MAP)
+	_flat_view.open_cell(best)
+	_flat_view.focus_species = id
 
 
 ## F: globe -> side view -> world map -> globe.

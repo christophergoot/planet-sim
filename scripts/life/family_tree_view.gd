@@ -14,8 +14,13 @@ extends Control
 ##
 ## Mouse wheel zooms across (around the pointer), dragging pans, hovering shows
 ## a species' details and clicking a branch selects it (species_clicked).
+## Double-clicking a branch opens the species in the 2D view; the little
+## pictures at the branch tips are shaded as 3D cells, and double-clicking one
+## opens it big, to turn around with the mouse.
 
 signal species_clicked(id: int, at: Vector2)
+signal species_opened(id: int)          ## Double click on a branch: go and see it
+signal picture_opened(id: int)          ## Double click on a picture: the big 3D view
 
 const Genome = preload("res://scripts/life/genome.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
@@ -54,6 +59,8 @@ var _hover := -1
 var _press_pos := Vector2.ZERO
 var _pressed := false
 var _dragged := false
+var _icons: Array = []                  ## [centre, radius, id] of the pictures drawn last frame
+var _swallow := false                   ## The release after a double click is not a click
 
 
 func _init() -> void:
@@ -199,13 +206,24 @@ func _gui_input(event: InputEvent) -> void:
 			_pressed = true
 			_dragged = false
 			_press_pos = event.position
+			if event.double_click:
+				_swallow = true
+				var pic := _icon_at(event.position)
+				if pic >= 0:
+					picture_opened.emit(pic)
+				else:
+					var sp := _pick(event.position)
+					if sp >= 0:
+						species_opened.emit(sp)
+				accept_event()
 	elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if _pressed and not _dragged:
+		if _pressed and not _dragged and not _swallow:
 			var id := _pick(event.position)
 			if id >= 0:
 				species_clicked.emit(id, get_global_transform_with_canvas() * event.position)
 				accept_event()
 		_pressed = false
+		_swallow = false
 	elif event is InputEventMouseMotion:
 		if _pressed:
 			if not _dragged and event.position.distance_to(_press_pos) > CLICK_SLOP:
@@ -223,6 +241,15 @@ func _notification(what: int) -> void:
 		_hover = -1
 		_pressed = false
 		queue_redraw()
+
+
+## The species whose picture is under the pointer, or -1.
+func _icon_at(pos: Vector2) -> int:
+	for k in range(_icons.size() - 1, -1, -1):
+		var ic: Array = _icons[k]
+		if pos.distance_to(ic[0]) <= float(ic[1]):
+			return int(ic[2])
+	return -1
 
 
 ## Species under the pointer: the nearest column (within a few pixels) whose
@@ -341,6 +368,7 @@ func _draw_icons() -> void:
 	var p := _plot()
 	var cw := _col_w()
 	var r := minf(ICON_R, cw * 0.5)
+	_icons.clear()
 	if r < 7.0 or cw < 14.0:
 		return
 	var taken: Array[Rect2] = []
@@ -369,6 +397,19 @@ func _draw_icons() -> void:
 		draw_circle(Vector2(x, y), r, Color(0.07, 0.09, 0.14, 0.85))
 		draw_arc(Vector2(x, y), r, 0.0, TAU, 24, Color(1, 1, 1, 0.9) if important else Color(reg.color(id, 1.0 if alive else 0.4)), 1.5, true)
 		CreatureArt.draw(self, reg, id, Vector2(x, y), r * 0.8, 1.0 if alive else 0.45)
+		_shade_sphere(Vector2(x, y), r, 1.0 if alive else 0.45)
+		_icons.append([Vector2(x, y), r, id])
+
+
+## Makes a flat picture badge look like a lit glass ball: a darkened rim, a soft
+## highlight up and to the left.
+func _shade_sphere(c: Vector2, r: float, alpha: float) -> void:
+	for k in 5:
+		var f := 1.0 - 0.1 * k
+		draw_arc(c, r * f - 1.0, 0.0, TAU, 24, Color(0, 0, 0, 0.07 * alpha), r * 0.2, true)
+	var hl := c + Vector2(-0.35, -0.38) * r
+	for k in 4:
+		draw_circle(hl, r * (0.42 - 0.1 * k), Color(1, 1, 1, 0.07 * alpha))
 
 
 ## Names along the branches, reading upward and ending at the tip, wherever
@@ -469,7 +510,7 @@ func _tooltip(font: Font, id: int) -> void:
 		for l in _wrap(font, inn, fs, wrap_w):
 			news.append(l)
 			lines.append(l)
-	lines.append("Click for details and to rename")
+	lines.append("Click: details and rename · double-click: see it in 2D · double-click its picture: 3D")
 	var w := 0.0
 	for l in lines:
 		w = maxf(w, font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)

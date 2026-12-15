@@ -2,6 +2,7 @@ extends CanvasLayer
 ## Right-hand panel for the life simulation (running phase only).
 
 signal overlay_mode_changed(mode: int)
+signal species_view_requested(id: int)    ## Show this species in the 2D cell view
 
 const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
 const ClimateZones = preload("res://scripts/life/climate_zones.gd")
@@ -10,6 +11,7 @@ const Genome = preload("res://scripts/life/genome.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
 const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const FamilyTreeView = preload("res://scripts/life/family_tree_view.gd")
+const CreatureViewer = preload("res://scripts/life/creature_viewer.gd")
 const TREE_REFRESH_S := 1.0
 const TOP_SPECIES := 8
 const PANEL_WIDTH := 300.0
@@ -31,6 +33,7 @@ var _biomass_graph: HistoryGraph
 var _top_box: VBoxContainer
 var _tree_popup: PanelContainer
 var _tree: FamilyTreeView
+var _viewer: CreatureViewer
 var _tree_age := 0.0
 var _rename_box: PanelContainer
 var _rename_swatch: ColorRect
@@ -188,7 +191,7 @@ func _build_tree_popup() -> void:
 	title.add_theme_font_size_override("font_size", 18)
 	bar.add_child(title)
 	var hint := Label.new()
-	hint.text = "   time ↑   ·   faded: extinct   ·   wheel: zoom, drag: pan, click: details & rename"
+	hint.text = "   time ↑   ·   faded: extinct   ·   wheel: zoom, drag: pan, click: details & rename, double-click: see it in 2D, double-click a 3D picture: enlarge"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.55)
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -201,7 +204,37 @@ func _build_tree_popup() -> void:
 	_tree = FamilyTreeView.new()
 	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tree.species_clicked.connect(open_rename)
+	_tree.species_opened.connect(_on_species_opened)
+	_tree.picture_opened.connect(_on_picture_opened)
 	col.add_child(_tree)
+	# The big 3D picture sits over the tree.
+	_viewer = CreatureViewer.new()
+	_viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_viewer.offset_left = 370.0
+	_viewer.offset_right = -PANEL_WIDTH - 30.0
+	_viewer.offset_top = 30.0
+	_viewer.offset_bottom = -30.0
+	add_child(_viewer)
+
+
+## Double click on a branch: close the tree and look at the species in 2D. A
+## species that has died out has nowhere to be seen, so it opens in 3D instead.
+func _on_species_opened(id: int) -> void:
+	if _b == null or id < 0 or id >= _b.reg.count:
+		return
+	close_rename()
+	if _b.reg.is_alive(id):
+		set_tree_visible(false)
+		species_view_requested.emit(id)
+	else:
+		_viewer.show_species(_b.reg, id, "extinct: no living population to visit")
+
+
+func _on_picture_opened(id: int) -> void:
+	if _b == null or id < 0 or id >= _b.reg.count:
+		return
+	close_rename()
+	_viewer.show_species(_b.reg, id)
 
 
 ## A small box for naming a species; opens next to where it was clicked.
@@ -398,6 +431,8 @@ func show_planet_hover(id: int, share: float, at: Vector2) -> void:
 
 func set_tree_visible(on: bool) -> void:
 	_tree_popup.visible = on
+	if not on and _viewer != null:
+		_viewer.close_viewer()
 	if not on and _rename_box.visible:
 		close_rename()
 	if on and _b != null:

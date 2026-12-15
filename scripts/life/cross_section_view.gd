@@ -69,6 +69,7 @@ var _vent_tops: Array[Vector2] = []   ## Where bubbles rise from (scene pixels)
 var _vent_shape: Array[Vector3] = []   ## Per chimney: height, top half width, wobble phase
 var _vent_feet: Array[Vector3] = []   ## Foot of each chimney: x, floor y, half width (scene pixels)
 var _floor_y := PackedFloat32Array()  ## Ground height per scene column
+var focus_species := -1               ## Species to point out in the cell scene (from the family tree)
 var _orgs: Array = []                 ## [species id, index, colour] per creature drawn
 var _sprites := {}
 var _scene_ocean := true
@@ -114,6 +115,7 @@ func open(biosphere, limbs_only: bool, new_mode := Mode.SIDE) -> void:
 
 
 func close() -> void:
+	focus_species = -1
 	_hover_cell = -1
 	visible = false
 	_biosphere = null
@@ -203,6 +205,7 @@ func open_cell(t := -1) -> void:
 
 ## Back out of a cell to the map (where we were).
 func leave_cell() -> void:
+	focus_species = -1
 	if mode == Mode.CELL:
 		mode = Mode.MAP
 		_paint_cells()
@@ -586,7 +589,7 @@ func _pick_creatures() -> void:
 	for k in bio.slots:
 		var si: int = _cell * bio.slots + k
 		var sp: int = bio.slot_species[si]
-		if sp >= 0 and bio.slot_biomass[si] > 0.0 and (not _limbs_only or bio.slot_is_limbed_or_plant(si)):
+		if sp >= 0 and bio.slot_biomass[si] > 0.0 and (sp == focus_species or not _limbs_only or bio.slot_is_limbed_or_plant(si)):
 			ids.append(sp)
 			amounts.append(bio.slot_biomass[si])
 			total += bio.slot_biomass[si]
@@ -874,6 +877,9 @@ func _draw_cell_scene() -> void:
 		if not _scene_ocean:
 			axis = sin(axis) * 0.3   # On the ground the pair stays roughly side by side
 		_draw_dividing_org(r, sc, Vector2(px, py), float(rad), tex, o[2], phase, axis)
+		if o[0] == focus_species:
+			var ring_c: Vector2 = at.call(Vector2(px, py))
+			_canvas.draw_arc(ring_c, (rad + 4.0) * sc, 0.0, TAU, 28, Color(1, 1, 1, 0.55 + 0.35 * sin(_time * 4.0)), 1.5, true)
 	_canvas.draw_rect(r, Color(1, 1, 1, 0.3), false, 1.0)
 
 	# Text: where, what the environment is like, who lives here
@@ -888,6 +894,8 @@ func _draw_cell_scene() -> void:
 		seen[o[0]] = seen.get(o[0], 0) + 1
 	for sp in seen:
 		who.append("%s ×%d" % [_biosphere.reg.name_of(sp), seen[sp]])
+	if focus_species >= 0 and focus_species < _biosphere.reg.count:
+		_canvas.draw_string(font, Vector2(r.position.x, 76), "Ringed in white: %s" % _biosphere.reg.name_of(focus_species), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1, 0.9))
 	var line := "No life here." if who.is_empty() else "Creatures drawn: " + ", ".join(who) + " (one sprite stands for many)"
 	var mat: float = _biosphere.vent_mat[_cell]
 	if _scene_ocean and mat >= 0.02 and not _vent_feet.is_empty():
