@@ -120,6 +120,26 @@ var _land_fraction := 0.0
 var _tide_interval := TIDE_INTERVAL
 
 
+## Calm background jazz loop, kept quiet (see tools/make_jazz.py).
+const MUSIC_PATH := "res://assets/audio/calm_jazz.ogg"
+const MUSIC_VOLUME_DB := -22.0
+
+
+func _start_music() -> void:
+	if not ResourceLoader.exists(MUSIC_PATH):
+		return
+	var stream := load(MUSIC_PATH) as AudioStreamOggVorbis
+	if stream == null:
+		return
+	stream.loop = true
+	var player := AudioStreamPlayer.new()
+	player.name = "Music"
+	player.stream = stream
+	player.volume_db = MUSIC_VOLUME_DB
+	add_child(player)
+	player.play()
+
+
 func _ready() -> void:
 	randomize()
 	cfg = PlanetConfig.new()
@@ -128,6 +148,7 @@ func _ready() -> void:
 		_tide_interval = TIDE_INTERVAL_WEB
 	_view_basis = _default_view()
 	_build_environment()
+	_start_music()
 
 	_planet_pivot = Node3D.new()
 	_planet_pivot.name = "Planet"
