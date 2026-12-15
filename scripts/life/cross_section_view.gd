@@ -423,17 +423,29 @@ func _draw_map() -> void:
 				_canvas.draw_polyline(poly, line_c, 1.0)
 	# The map was drawn without clipping: cover what spills past its frame.
 	var s := _canvas.size
+	var grid = _biosphere.grid
 	_canvas.draw_rect(Rect2(0, 0, s.x, r.position.y), SKY)
 	_canvas.draw_rect(Rect2(0, r.end.y, s.x, s.y - r.end.y), SKY)
 	_canvas.draw_rect(Rect2(0, 0, r.position.x, s.y), SKY)
 	_canvas.draw_rect(Rect2(r.end.x, 0, s.x - r.end.x, s.y), SKY)
 	_canvas.draw_rect(r, Color(1, 1, 1, 0.35), false, 1.0)
+	# Green marker on every tile that holds life.
+	var mark_r := clampf(2.0 + _zoom * 0.6, 3.0, 7.0)
+	for t in _dominant.size():
+		if _dominant[t] < 0:
+			continue
+		var uv := _uv_of(grid.dirs[t])
+		for shift in [-1.0, 0.0, 1.0]:
+			var sp := _screen_of(Vector2(uv.x + shift, uv.y), r)
+			if r.has_point(sp):
+				_canvas.draw_circle(sp, mark_r + 1.5, Color(0, 0, 0, 0.7))
+				_canvas.draw_circle(sp, mark_r, Color("#2bff5a"))
 	var ly := _screen_of(Vector2(0.5, (90.0 - lat_deg) / 180.0), r).y
 	if ly >= r.position.y and ly <= r.end.y:
 		_canvas.draw_line(Vector2(r.position.x, ly), Vector2(r.end.x, ly), Color(1, 1, 1, 0.5), 1.0)
 	_canvas.draw_string(font, Vector2(r.position.x, 36), "World map", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
 	_canvas.draw_string(font, Vector2(r.position.x, 56), "Wheel zooms (%.1fx; cell outlines from %.0fx), drag pans, double-click (or Enter) steps inside a cell. F returns to the globe." % [_zoom, OUTLINE_ZOOM], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
-	_canvas.draw_string(font, Vector2(r.position.x, 74), "Colour = dominant species; blue = sea, white = ice and peaks. The line marks the side-view slice.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
+	_canvas.draw_string(font, Vector2(r.position.x, 74), "Colour = dominant species; blue = sea, white = ice and peaks. Green dots mark where life is. The line marks the side-view slice.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
 
 
 static func _hash(a: int, b: int, c: int) -> int:
