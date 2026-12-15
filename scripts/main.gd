@@ -19,6 +19,8 @@ const SunBody = preload("res://scripts/sun_body.gd")
 const AtmosphereShell = preload("res://scripts/atmosphere_shell.gd")
 const Biosphere = preload("res://scripts/life/biosphere.gd")
 const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
+const Tsunami = preload("res://scripts/geology/tsunami.gd")
+const HazardFlash = preload("res://scripts/hazard_flash.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
 const BIOSPHERE_CONFIG := "res://config/biosphere.tres"
 
@@ -41,6 +43,18 @@ const DRAG_SENSITIVITY := 0.005    ## Radians of view rotation per pixel dragged
 ## Where the year starts: the star 20° before the spring equinox, which puts it
 ## to the right of and slightly in front of the planet in the default view.
 const START_SUN_LONGITUDE_DEG := -20.0
+
+## Tsunamis: waves are played in their own time (a crossing of the ocean takes
+## about WAVE_CROSSING_S real seconds, whatever the planet clock does). Natural
+## tsunamis are only started when the clock is slow enough to watch them.
+const WAVE_CROSSING_S := 28.0
+const WAVE_MAX_STEPS := 3              ## Wave solver steps per frame at most
+const TSUNAMI_MAX_CLOCK := 10.0 * 86400.0
+const WAVE_SHOW_MAX_UNITS := 0.05      ## Tallest drawn wave (display units, 1 = 1,000 km)
+const WAVE_SHOW_REF_M := 2.0           ## Wave height that is drawn at 76% of that
+const IMPACT_SIZES_KM := [0.1, 0.5, 2.0, 10.0, 50.0]
+const VOLCANO_VEIS := [4, 5, 6, 7, 8, 9]
+const QUAKE_MAGNITUDES := [7.5, 8.0, 8.5, 9.0, 9.5]
 
 var cfg: PlanetConfig
 
@@ -78,6 +92,13 @@ var _life_throttled := false      ## Evolution held the clock back this frame
 var _effective_speed := 0.0       ## Smoothed sim seconds per real second
 var _terrain_shown := -1          ## Biosphere terrain_version drawn on the mesh
 var _terrain_cooldown := 0.0      ## Seconds until the mesh may be rebuilt again
+
+var _tsunami: Tsunami             ## Wave simulation (built when first needed)
+var _tsunami_live := false        ## A tsunami is being played
+var _tsunami_text := ""
+var _hazard_armed := {}           ## {"kind","level"}: the next click on the planet fires it
+var _hazard_rate := 1.0           ## Natural disaster frequency multiplier
+var _press_pos := Vector2.ZERO
 
 var _follow := true               ## Camera co-rotates with the planet (geosynchronous)
 var _view_basis := Basis()        ## Camera orientation, in the planet's frame when following
@@ -145,6 +166,12 @@ func _ready() -> void:
 	)
 	_panel.view_reset.connect(func() -> void: _view_basis = _default_view())
 	_panel.follow_toggled.connect(_set_follow)
+	_panel.hazard_requested.connect(_arm_hazard)
+	_panel.hazard_rate_changed.connect(func(m: float) -> void:
+		_hazard_rate = m
+		if _biosphere != null and _biosphere.hazards != null:
+			_biosphere.hazards.rate_mult = m
+	)
 
 	_bio_cfg = load(BIOSPHERE_CONFIG)
 	_life_panel = LifePanel.new()
@@ -167,6 +194,9 @@ func _process(delta: float) -> void:
 	elif not _paused:
 		dt_sim = delta * _time_scale
 		if _biosphere != null:
+			if _biosphere.hazards != null:
+				_biosphere.hazards.clock_year = (_sim_time + dt_sim) / PlanetConfig.YEAR_S
+				_biosphere.hazards.years_per_second = _time_scale / PlanetConfig.YEAR_S
 			# Evolution runs in fixed ticks within a frame budget. The planet
 			# clock never waits for it: if it can't keep up, life skips ahead.
 			_biosphere.advance(dt_sim / PlanetConfig.YEAR_S, _time_scale / PlanetConfig.YEAR_S)
@@ -178,6 +208,7 @@ func _process(delta: float) -> void:
 		if _biosphere != null:
 			for e in _biosphere.take_events():
 				_log_event(e)
+	_update_hazards(delta)
 	_terrain_cooldown -= delta
 	if _biosphere != null and _biosphere.plates != null \
 			and _biosphere.terrain_version != _terrain_shown and _terrain_cooldown <= 0.0:
@@ -332,6 +363,10 @@ func _input(event: InputEvent) -> void:
 	if _phase != Phase.RUNNING or not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	match event.keycode:
+		KEY_ESCAPE:
+			if _hazard_armed.is_empty():
+				return
+			_disarm_hazard()
 		KEY_SPACE:
 			_paused = not _paused
 			_panel.set_time_state(_time_scale, _paused)
@@ -348,6 +383,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			_dragging = event.pressed
+			if event.pressed:
+				_press_pos = event.position
+			elif not _hazard_armed.is_empty() and event.position.distance_to(_press_pos) < 6.0:
+				_fire_hazard(event.position)
 		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_zoom = maxf(MIN_ZOOM, _zoom * 0.9)
 		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -421,6 +460,7 @@ func _update_climate(fresh: bool) -> void:
 	if fresh or _insolation.is_empty():
 		_insolation = Climate.insolation_table(cfg)
 	var prev := -1.0 if (fresh or _climate.is_empty()) else float(_climate["t_global"])
+	cfg.aerosol_tau = _haze_now()
 	_climate = Climate.solve(cfg, _insolation, prev)
 	var regime: String = _climate["regime"]
 	if _phase == Phase.RUNNING and not fresh and regime != _regime:
@@ -462,6 +502,8 @@ func _start_life() -> void:
 	for mat in [_planet_mat, _ocean.shader_material]:
 		mat.set_shader_parameter("life_tex", _overlay.texture)
 	_life_panel.visible = true
+	if _biosphere.hazards != null:
+		_biosphere.hazards.rate_mult = _hazard_rate
 	_terrain_shown = _biosphere.terrain_version
 	if _biosphere.plates != null:
 		_log_event("%d tectonic plates drift at %.0f–%.0f cm per year." % [_biosphere.plates.plate_count,
@@ -483,7 +525,10 @@ func _show_drifted_terrain() -> void:
 
 
 func _stop_life() -> void:
+	_end_tsunami()
 	_biosphere = null
+	cfg.aerosol_tau = 0.0
+	_disarm_hazard()
 	_life_throttled = false
 	_life_panel.set_tree_visible(false)
 	_life_panel.visible = false
@@ -508,6 +553,15 @@ func _update_planet_hover() -> void:
 
 ## The life tile under a screen position, or -1 if the planet isn't there.
 func _tile_under(screen: Vector2) -> int:
+	var dir := _dir_under(screen)
+	if dir == Vector3.ZERO:
+		return -1
+	return _biosphere.grid.nearest(dir)
+
+
+## The point of the planet under a screen position, as a unit vector in the
+## planet's own frame (Vector3.ZERO if the planet isn't there).
+func _dir_under(screen: Vector2) -> Vector3:
 	var o := _camera.project_ray_origin(screen)
 	var d := _camera.project_ray_normal(screen)
 	var r := _vis_radius()
@@ -516,12 +570,12 @@ func _tile_under(screen: Vector2) -> int:
 	var c := o.dot(o) - r * r
 	var disc := b * b - c
 	if disc < 0.0:
-		return -1
+		return Vector3.ZERO
 	var t := -b - sqrt(disc)
 	if t < 0.0:
-		return -1
+		return Vector3.ZERO
 	var local := _planet_pivot.global_transform.affine_inverse() * (o + d * t)
-	return _biosphere.grid.nearest(local.normalized())
+	return local.normalized()
 
 
 ## Repaints the life overlay and the life panel.
@@ -555,6 +609,125 @@ func _update_life_view() -> void:
 	_life_panel.set_status(status, note, stats)
 	_life_panel.show_biosphere(b)
 	_life_panel.set_limbs_available(b.has_limbed_life())
+
+
+# --- Disasters ---------------------------------------------------------------
+
+## Haze (optical depth) in the sky now, on the planet clock, for the climate shown.
+func _haze_now() -> float:
+	if _biosphere == null or _biosphere.hazards == null:
+		return 0.0
+	var frame_years := _time_scale * get_process_delta_time() / PlanetConfig.YEAR_S
+	return _biosphere.hazards.haze_tau(_sim_time / PlanetConfig.YEAR_S, maxf(frame_years, 1.0))
+
+
+func _arm_hazard(kind: String, level: int) -> void:
+	if _phase != Phase.RUNNING or _biosphere == null or _biosphere.hazards == null:
+		return
+	_hazard_armed = {"kind": kind, "level": level}
+	var what := {"impact": "an asteroid to hit", "volcano": "a volcano to erupt", "tsunami": "an earthquake to start a tsunami"}
+	_panel.set_hazard_note("Click the planet where you want %s. Esc cancels." % what[kind])
+
+
+func _disarm_hazard() -> void:
+	_hazard_armed = {}
+	_panel.set_hazard_note("")
+
+
+func _fire_hazard(screen: Vector2) -> void:
+	var dir := _dir_under(screen)
+	if dir == Vector3.ZERO or _biosphere == null or _biosphere.hazards == null:
+		return
+	var hz = _biosphere.hazards
+	hz.clock_year = _sim_time / PlanetConfig.YEAR_S
+	var level: int = _hazard_armed["level"]
+	match _hazard_armed["kind"]:
+		"impact":
+			hz.impact_at(dir, IMPACT_SIZES_KM[level])
+		"volcano":
+			hz.erupt_at(dir, VOLCANO_VEIS[level])
+		"tsunami":
+			hz.quake(dir, QUAKE_MAGNITUDES[level], -1, true)
+	_disarm_hazard()
+	_biosphere.terrain_edited()
+	_drain_biosphere_events()
+
+
+func _drain_biosphere_events() -> void:
+	for e in _biosphere.take_events():
+		_log_event(e)
+
+
+## Every frame: flashes for new events, tsunami waves, and the log while paused.
+func _update_hazards(delta: float) -> void:
+	if _biosphere == null or _biosphere.hazards == null:
+		return
+	var hz = _biosphere.hazards
+	hz.clock_year = _sim_time / PlanetConfig.YEAR_S
+	if _paused:
+		_drain_biosphere_events()
+	hz.visual_ok = _time_scale <= TSUNAMI_MAX_CLOCK and not _tsunami_live and not _paused
+	for f in hz.flashes:
+		var fx := HazardFlash.new()
+		_planet_pivot.add_child(fx)
+		fx.setup(f["dir"], _vis_radius(), f["kind"], f["size"])
+	hz.flashes.clear()
+	if not _tsunami_live and not hz.tsunami_requests.is_empty():
+		var best: Dictionary = hz.tsunami_requests[0]
+		for r in hz.tsunami_requests:
+			if float(r["amp"]) * float(r["radius_km"]) > float(best["amp"]) * float(best["radius_km"]):
+				best = r
+		hz.tsunami_requests.clear()
+		_start_tsunami(best)
+	elif _tsunami_live:
+		hz.tsunami_requests.clear()
+		_play_tsunami(delta)
+
+
+func _start_tsunami(req: Dictionary) -> void:
+	var plates = _biosphere.plates
+	if _tsunami == null:
+		_tsunami = Tsunami.new(plates.grid, cfg.radius_m(), cfg.surface_gravity())
+	var hours: float = 1.3 * PI * cfg.radius_m() / _tsunami.ocean_speed() / 3600.0
+	_tsunami.start(plates.elev, req["damping"], hours)
+	_tsunami.add_source(req["dir"], req["amp"], req["radius_km"], req["kind"])
+	_tsunami_live = true
+
+
+func _play_tsunami(delta: float) -> void:
+	var rate := _tsunami.playback_rate(WAVE_CROSSING_S)
+	_tsunami.advance(delta * rate, WAVE_MAX_STEPS)
+	var n := _ocean.vertex_count()
+	var shown := PackedFloat32Array()
+	shown.resize(n)
+	var eta := _tsunami.eta
+	for i in n:
+		shown[i] = WAVE_SHOW_MAX_UNITS * tanh(eta[i] / WAVE_SHOW_REF_M)
+	_ocean.set_waves(shown)
+	if not _tsunami.active:
+		_end_tsunami()
+
+
+## The wave is over: flood the coast it reached and report.
+func _end_tsunami() -> void:
+	if not _tsunami_live:
+		return
+	_tsunami_live = false
+	_ocean.set_waves(PackedFloat32Array())
+	if _biosphere == null or _biosphere.plates == null:
+		return
+	var flood := _tsunami.flood_depths(_biosphere.plates.elev)
+	var worst := 0.0
+	for f in flood:
+		worst = maxf(worst, f)
+	var hit := _biosphere.apply_flood(flood)
+	var high := 0.0
+	for e in _tsunami.eta_max:
+		high = maxf(high, e)
+	if worst > 0.5:
+		_log_event("The tsunami floods %d coastal areas, up to %.0f m deep at the shore." % [hit, worst])
+	else:
+		_log_event("The tsunami fades without flooding the land (highest wave %.1f m)." % high)
 
 
 func _update_camera() -> void:

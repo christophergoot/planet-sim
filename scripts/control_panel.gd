@@ -13,6 +13,8 @@ signal pause_toggled(paused: bool)
 signal speed_stepped(direction: int)  ## -1 slower preset, +1 faster preset
 signal view_reset
 signal follow_toggled(on: bool)
+signal hazard_requested(kind: String, level: int)  ## "impact", "volcano" or "tsunami": then click the planet
+signal hazard_rate_changed(multiplier: float)      ## How often natural disasters happen (1 = Earth's rate)
 
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 const TimeFormat = preload("res://scripts/time_format.gd")
@@ -44,7 +46,15 @@ var _speed_label: Label
 var _speed_slider: HSlider
 var _preset_buttons: Array = []
 var _pause_btn: Button
+const IMPACT_SIZES := ["Small, 100 m", "City-killer, 500 m", "Large, 2 km", "Dinosaur-killer, 10 km", "Giant, 50 km"]
+const VOLCANO_SIZES := ["VEI 4 (Eyjafjallajökull)", "VEI 5 (Mount St Helens)", "VEI 6 (Pinatubo)",
+		"VEI 7 (Tambora)", "VEI 8 (Toba supervolcano)", "Flood basalt (Siberian Traps)"]
+const TSUNAMI_SIZES := ["Mw 7.5", "Mw 8.0", "Mw 8.5 (Chile 1960 was 9.5)", "Mw 9.0 (Tohoku)", "Mw 9.5"]
+const HAZARD_RATES := [0.0, 0.3, 1.0, 3.0, 10.0]
+const HAZARD_RATE_NAMES := ["Off", "Rare", "Earth's rate", "Frequent", "Extreme"]
+
 var _events_label: Label
+var _hazard_note: Label
 var _confirm: ConfirmationDialog
 var _footer: VBoxContainer
 
@@ -329,6 +339,8 @@ func _build_running() -> void:
 
 	_view_controls(box)
 
+	_disaster_controls(box)
+
 	# --- Events ---
 	_header(box, "Events")
 	_events_label = Label.new()
@@ -387,6 +399,74 @@ func _view_controls(box: VBoxContainer) -> void:
 	reset.pressed.connect(func() -> void: view_reset.emit())
 	row.add_child(reset)
 	box.add_child(row)
+
+
+## Volcano, asteroid and tsunami buttons: pick a size, press the button, then
+## click the planet where it should happen.
+func _disaster_controls(box: VBoxContainer) -> void:
+	_header(box, "Disasters")
+	_hazard_row(box, "Asteroid", "impact", IMPACT_SIZES, 2)
+	_hazard_row(box, "Volcano", "volcano", VOLCANO_SIZES, 2)
+	_hazard_row(box, "Tsunami", "tsunami", TSUNAMI_SIZES, 3)
+	_hazard_note = Label.new()
+	_hazard_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hazard_note.add_theme_font_size_override("font_size", 12)
+	_hazard_note.add_theme_color_override("font_color", NOTE_COLOR)
+	_hazard_note.visible = false
+	box.add_child(_hazard_note)
+	_hint(box, "Press a button, then click the planet. Tsunamis start at the spot (click the sea).")
+
+	var rate_row := HBoxContainer.new()
+	var rate_name := Label.new()
+	rate_name.text = "Natural disasters"
+	rate_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rate_name.add_theme_font_size_override("font_size", 14)
+	rate_row.add_child(rate_name)
+	var rate_val := Label.new()
+	rate_val.add_theme_color_override("font_color", VALUE_COLOR)
+	rate_val.add_theme_font_size_override("font_size", 14)
+	rate_val.text = HAZARD_RATE_NAMES[2]
+	rate_row.add_child(rate_val)
+	box.add_child(rate_row)
+	var rate := HSlider.new()
+	rate.min_value = 0
+	rate.max_value = HAZARD_RATES.size() - 1
+	rate.step = 1
+	rate.value = 2
+	rate.focus_mode = Control.FOCUS_NONE
+	rate.tooltip_text = "How often volcanoes erupt, asteroids hit and great earthquakes happen by themselves."
+	rate.value_changed.connect(func(v: float) -> void:
+		rate_val.text = HAZARD_RATE_NAMES[int(v)]
+		hazard_rate_changed.emit(HAZARD_RATES[int(v)])
+	)
+	box.add_child(rate)
+
+
+func _hazard_row(box: VBoxContainer, title: String, kind: String, sizes: Array, default_level: int) -> void:
+	var row := HBoxContainer.new()
+	var pick := OptionButton.new()
+	for name in sizes:
+		pick.add_item(name)
+	pick.select(default_level)
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pick.clip_text = true
+	row.add_child(pick)
+	var go := Button.new()
+	go.text = title
+	go.focus_mode = Control.FOCUS_NONE
+	go.custom_minimum_size = Vector2(84, 0)
+	go.pressed.connect(func() -> void: hazard_requested.emit(kind, pick.selected))
+	row.add_child(go)
+	box.add_child(row)
+
+
+## Shows (or, with "", hides) what the disaster buttons are waiting for.
+func set_hazard_note(text: String) -> void:
+	if not is_instance_valid(_hazard_note):
+		return
+	_hazard_note.text = text
+	_hazard_note.visible = text != ""
 
 
 func _hint(box: VBoxContainer, text: String) -> void:

@@ -212,6 +212,51 @@ the planet's water share. The terrain mesh is redrawn every couple of
 seconds. The climate still only knows latitude bands, so moving continents
 change life's habitats but not the temperature.
 
+### Volcanoes, asteroids and tsunamis
+
+Natural disasters (`scripts/geology/hazards.gd`, on by default with the plates)
+happen on the planet clock at Earth's rates, scaled to the planet's size and
+to how much volcanic and plate activity it has. The **Disasters** section of
+the running panel also lets you cause one: pick a size, press the button, then
+click the planet. A slider sets how often natural ones happen (off to extreme).
+Everything that happens is logged in **Events**, with a flash on the globe.
+
+- **Volcanoes.** Eruptions of VEI 4 to 8, and rare flood basalts, strike at
+  random along ridges and arcs, plus over five fixed mantle hot spots that the
+  drifting plates carry across (island chains). An eruption piles up a cone
+  (its volume spread over the map cell), kills life under its ash, warms the
+  vent, and throws sulphate haze into the sky that cools the climate for a few
+  years (a deep sea smothers most of it). Flood basalts also release CO2. An
+  eruption in shallow water can start a tsunami.
+- **Asteroids.** Sizes follow N(>D) ≈ 2×10⁻⁶ D⁻² per year (D in km): a 1 km
+  body about every 500,000 years, 10 km every 50 million. Thick air burns the
+  small ones. The crater comes from the Collins et al. (2005) impact scaling
+  (energy, speed, angle, gravity, simple vs complex craters). The excavated
+  volume is removed from the terrain with an ejecta blanket around it, a
+  hydrothermal vent is lit, sediment slowly fills the crater, blast and heat
+  kill life nearby (and for the largest impacts on land everywhere), and dust
+  dims the sun. Ocean impacts push a cavity of water out and start a tsunami.
+- **Tsunamis.** Strain builds where plates close on each other and is
+  released as earthquakes with the Gutenberg-Richter size spread; great
+  (Mw 7.5 or more) quakes under the sea lift the sea floor. The wave is
+  simulated on the terrain grid (`scripts/geology/tsunami.gd`) as shallow-water
+  waves, with speed √(g·depth), so they cross an ocean in about a day, slow
+  down and grow on shelves, and reflect off coasts. You see it as a pale ring
+  of crests and dark troughs on the sea. It plays in its own time (a crossing
+  takes about 30 s however the clock is set). When it ends, coasts the wave
+  reached are flooded (run-up about twice the wave at the coast), which kills
+  life there. Natural tsunamis are only started when the clock is slower than
+  10 days per second; at faster speeds you can still cause one by hand.
+
+Limits: map cells are ~220 km across on an Earth-sized planet, so craters
+smaller than a cell lower the cell's average height rather than showing as
+bowls, waves shorter than a few cells are not resolved (impact waves get extra
+damping instead), and at high clock speeds a step spans thousands of eruptions
+and impacts, which are then sampled as weighted groups (terrain and haze
+statistics stay right; only the large single events are logged). Haze is
+averaged over each evolution tick for life, so a one-year volcanic winter only
+shows on the displayed climate at slow clock speeds.
+
 ## Physics
 
 Physics uses real SI units (`scripts/planet_config.gd`):
@@ -331,6 +376,9 @@ scripts/tidal_evolution.gd  # Long-term spin and orbit evolution, events
 scripts/time_format.gd      # Clock, speed and duration formatting
 scripts/control_panel.gd    # Setup sliders and running-mode timeline UI
 scripts/geology/plates.gd   # Plate tectonics: drifting crust, ridges, arcs, mountains
+scripts/geology/hazards.gd  # Volcanoes, asteroid impacts, earthquakes (and their haze, craters, life kills)
+scripts/geology/tsunami.gd  # Shallow-water tsunami waves on the terrain grid, coastal flooding
+scripts/hazard_flash.gd     # The glow where a disaster just happened
 scripts/life/               # Life and evolution:
   biosphere_config.gd       #   every tuning parameter (values in config/biosphere.tres)
   genome.gd                 #   20-gene float genome helpers (flat arrays)
@@ -368,6 +416,14 @@ godot --headless -s tools/plates_headless.gd
 ```
 
 prints relief, collisions and ridges every 100 million years.
+
+```bash
+godot --headless -s tools/hazards_headless.gd
+```
+
+causes impacts of 100 m to 50 km, every eruption size and a Mw 9 tsunami on an
+Earth-like planet and prints craters, energies, wave speeds and timing, then
+counts natural events at several tick lengths.
 
 ```bash
 godot --headless -s tools/scene_smoke.gd
