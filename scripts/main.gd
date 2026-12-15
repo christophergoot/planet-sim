@@ -186,6 +186,7 @@ func _ready() -> void:
 	_life_panel.visible = false
 	add_child(_life_panel)
 	_flat_view = CrossSectionView.new()
+	_flat_view.left_panel = _panel
 	add_child(_flat_view)
 	_life_panel.overlay_mode_changed.connect(func(_m: int) -> void: _update_life_view())
 
@@ -375,9 +376,12 @@ func _input(event: InputEvent) -> void:
 		return
 	match event.keycode:
 		KEY_ESCAPE:
-			if _hazard_armed.is_empty():
+			if _flat_view.visible and _hazard_armed.is_empty():
+				_flat_view.close()
+			elif _hazard_armed.is_empty():
 				return
-			_disarm_hazard()
+			else:
+				_disarm_hazard()
 		KEY_SPACE:
 			_paused = not _paused
 			_panel.set_time_state(_time_scale, _paused)
@@ -401,6 +405,7 @@ func _cycle_flat_view() -> void:
 	if _biosphere == null:
 		return
 	var lim := _life_panel.limbs_only()
+	_dragging = false
 	if not _flat_view.visible:
 		_flat_view.open(_biosphere, lim, CrossSectionView.Mode.SIDE)
 	elif _flat_view.mode == CrossSectionView.Mode.SIDE:
