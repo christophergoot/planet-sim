@@ -39,7 +39,7 @@ const PERIHELION_LONGITUDE_DEG := 283.0
 ## Nitrogen (plus a little argon) makes up whatever the other gases leave.
 @export var pressure_atm: float = 1.0         ## Surface pressure
 @export var co2_percent: float = 0.042
-@export var o2_percent: float = 0.0     ## Starts anoxic: life has to make the oxygen
+@export var o2_percent: float = 0.0     ## Always starts at 0: only life makes oxygen (no UI control)
 @export var ch4_ppm: float = 1.9
 
 # --- Planet ---------------------------------------------------------------
