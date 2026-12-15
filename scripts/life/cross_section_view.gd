@@ -27,6 +27,9 @@ const MAX_ZOOM := 120.0
 const SW := 320               ## Cell scene resolution (virtual pixels)
 const SH := 180
 const MAX_ORGS := 60
+const DIV_PERIOD := 9.0     ## Seconds a creature takes to grow and split in two (plus up to 7 s of variety)
+const DIV_FRAMES := 28      ## Pictures of the dividing cell (one is drawn per step of the split)
+const DIV_SPLIT_AT := 0.85  ## Fraction of the cycle after which the two daughters are separate
 const OUTLINE_ZOOM := 2.0  ## Cell outlines appear from this zoom
 const COLUMNS := 360
 const LAT_STEP := 5.0
@@ -630,6 +633,108 @@ func _sprite(kind: String, r: int, col: Color) -> ImageTexture:
 	return tex
 
 
+## Frame `f` (0..DIV_FRAMES-1) of a cell dividing: it grows, stretches, its
+## nucleus splits in two, a furrow pinches it across the middle and the two
+## daughters part. `vert` splits it top-to-bottom instead of left-to-right.
+func _division_sprite(r: int, col: Color, f: int, vert: bool) -> ImageTexture:
+	var key := "div%d%s%d%s" % [r, col.to_html(), f, str(vert)]
+	if _sprites.has(key):
+		return _sprites[key]
+	var v := float(f) / float(DIV_FRAMES - 1)
+	var rf := float(r)
+	var dr := float(_daughter_radius(r))
+	var rr: float     # Radius of each lobe
+	var s: float      # Distance of each lobe's centre from the middle
+	var waist: float  # Half height of the bridge between the lobes
+	if v < 0.3:
+		rr = lerpf(dr, rf, v / 0.3)
+		s = 0.0
+		waist = rr
+	elif v < 0.6:
+		var w := (v - 0.3) / 0.3
+		rr = lerpf(rf, (rf + dr) * 0.5, w)
+		s = lerpf(0.0, 0.5 * rf, w)
+		waist = rr
+	elif v < 0.85:
+		var w := (v - 0.6) / 0.25
+		rr = lerpf((rf + dr) * 0.5, dr, w)
+		s = lerpf(0.5 * rf, 0.8 * rf, w)
+		waist = lerpf(rr * 0.9, 0.0, w)   # The furrow closes
+	else:
+		var w := (v - 0.85) / 0.15
+		rr = dr
+		s = lerpf(0.8 * rf, 1.4 * rf, w)
+		waist = 0.0
+	var half := int(ceil(1.4 * rf + dr)) + 2
+	var d := 2 * half + 1
+	var inside := PackedByteArray()
+	inside.resize(d * d)
+	for y in d:
+		for x in d:
+			var ox := float(x - half)
+			var oy := float(y - half)
+			if vert:
+				var t := ox
+				ox = oy
+				oy = t
+			var a := Vector2(ox - s, oy).length() <= rr + 0.3
+			var b := Vector2(ox + s, oy).length() <= rr + 0.3
+			# Hourglass bridge: full width over each lobe, narrowing to the furrow in the middle
+			var bridge := false
+			if waist >= 0.8 and absf(ox) <= s:
+				var k := 1.0 - absf(ox) / maxf(s, 0.001)
+				bridge = absf(oy) <= waist + (rr - waist) * (1.0 - k * k)
+			inside[y * d + x] = 1 if (a or b or bridge) else 0
+	var nuclei := [Vector2(-s * 0.8, 0.0), Vector2(s * 0.8, 0.0)] if v > 0.5 else [Vector2.ZERO]
+	var img := Image.create(d, d, false, Image.FORMAT_RGBA8)
+	for y in d:
+		for x in d:
+			if inside[y * d + x] == 0:
+				continue
+			var edge := x == 0 or y == 0 or x == d - 1 or y == d - 1 \
+				or inside[y * d + x - 1] == 0 or inside[y * d + x + 1] == 0 \
+				or inside[(y - 1) * d + x] == 0 or inside[(y + 1) * d + x] == 0
+			var off := Vector2(x - half, y - half)
+			var c := col.lightened(clampf(-(off.x + off.y) / (2.0 * rf), -0.2, 0.3))
+			if edge:
+				c = col.darkened(0.3)
+			else:
+				for n in nuclei:
+					var q: Vector2 = (Vector2(n.y, n.x) if vert else n)
+					if (off - q).length() < rf * (0.3 if nuclei.size() == 1 else 0.22) + 0.5:
+						c = col.darkened(0.55).lerp(Color("#5a3a1a"), 0.5)
+			img.set_pixel(x, y, c)
+	var tex := ImageTexture.create_from_image(img)
+	_sprites[key] = tex
+	return tex
+
+
+static func _daughter_radius(r: int) -> int:
+	return maxi(2, roundi(r * 0.8))
+
+
+## One creature at `pos` (scene pixels) a fraction `u` of the way round its life:
+## growing and dividing in the middle, then the two daughters drift apart; one
+## fades out (it stands for the rest of the crowd) while the other settles back
+## to the start of the next round.
+func _draw_dividing(at: Callable, sc: float, pos: Vector2, r: int, col: Color, u: float, vert: bool) -> void:
+	var axis := Vector2(0, 1) if vert else Vector2(1, 0)
+	if u < DIV_SPLIT_AT:
+		var f := clampi(int(u / DIV_SPLIT_AT * float(DIV_FRAMES - 1) + 0.5), 0, DIV_FRAMES - 1)
+		var tex := _division_sprite(r, col, f, vert)
+		var sz := Vector2(tex.get_width(), tex.get_height()) * sc
+		_canvas.draw_texture_rect(tex, Rect2(at.call(pos) - sz * 0.5, sz), false)
+		return
+	var w := (u - DIV_SPLIT_AT) / (1.0 - DIV_SPLIT_AT)
+	var dr := _daughter_radius(r)
+	var tex := _sprite("org", dr, col)
+	var sz := Vector2(tex.get_width(), tex.get_height()) * sc
+	var apart := 1.4 * float(r)
+	# Daughter A glides back to the middle; daughter B drifts further off and fades.
+	_canvas.draw_texture_rect(tex, Rect2(at.call(pos - axis * apart * (1.0 - w)) - sz * 0.5, sz), false)
+	_canvas.draw_texture_rect(tex, Rect2(at.call(pos + axis * apart * (1.0 + w * 0.5)) - sz * 0.5, sz), false, Color(1, 1, 1, 1.0 - w))
+
+
 ## Where the mat's grazers feed, in scene pixels: a spot over the mat around vent
 ## `vi`, wandering with the time.
 func _mat_spot(vi: int, k: int, t: float, mat: float) -> Vector2:
@@ -730,12 +835,10 @@ func _draw_cell_scene() -> void:
 			_canvas.draw_rect(Rect2(at.call(Vector2(x, y)), Vector2(sc, sc)), Color(1, 1, 0.85, 0.35 + float(h % 40) / 100.0))
 	if _scene_ocean:
 		_draw_vent_mats(at, sc)
-	# Creatures
+	# Creatures: each one swims about and keeps dividing in the middle (binary fission)
 	for o in _orgs:
 		var h := _hash(_cell, o[0] * 131 + o[1], 21)
 		var rad := 4 + h % 4
-		var tex := _sprite("org", rad, o[2])
-		var sz := Vector2(tex.get_width(), tex.get_height()) * sc
 		var px := float(h % (SW - 40)) + 20.0
 		var py: float
 		var ph := float(h % 628) / 100.0
@@ -748,7 +851,9 @@ func _draw_cell_scene() -> void:
 		else:
 			px += sin(_time * spd * 0.5 + ph) * 12.0
 			py = _floor_y[clampi(int(px), 0, SW - 1)] - rad + 1.0 - absf(sin(_time * spd * 2.0 + ph)) * 2.0
-		_canvas.draw_texture_rect(tex, Rect2(at.call(Vector2(px, py)) - sz * 0.5, sz), false)
+		var period := DIV_PERIOD + float((h / 31) % 70) / 10.0
+		var u := fposmod(_time / period + float((h / 7) % 1000) / 1000.0, 1.0)
+		_draw_dividing(at, sc, Vector2(px, py), rad, o[2], u, (h / 11) % 3 == 0 and _scene_ocean)
 	_canvas.draw_rect(r, Color(1, 1, 1, 0.3), false, 1.0)
 
 	# Text: where, what the environment is like, who lives here
