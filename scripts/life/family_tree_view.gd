@@ -21,6 +21,7 @@ const Genome = preload("res://scripts/life/genome.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
 const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const HistoryGraph = preload("res://scripts/life/history_graph.gd")
+const CreatureArt = preload("res://scripts/life/creature_art.gd")
 
 const TEXT := Color(0.85, 0.88, 0.95)
 const TEXT_DIM := Color(0.61, 0.63, 0.68)
@@ -33,6 +34,8 @@ const MARGIN_B := 30.0                  ## Ground and "origin of life"
 const EXTINCT_ALPHA := 0.25
 const LABEL_FONT := 11
 const MAX_LABELS := 80                  ## Names drawn per frame, at most
+const ICON_R := 17.0                    ## Radius of a creature picture at a branch tip
+const PORTRAIT_R := 38.0                ## Radius of the picture in the tooltip
 const CLICK_SLOP := 4.0                 ## Pixels a press may move and still be a click
 
 var selected := -1                      ## Highlighted species (e.g. being renamed)
@@ -297,6 +300,7 @@ func _draw() -> void:
 		if id >= 0 and id < reg.count:
 			_draw_branch(id, Color.WHITE, _width(id) + 3.0)
 			_draw_branch(id, reg.color(id), _width(id))
+	_draw_icons()
 	_draw_labels(font)
 	if _hover >= 0:
 		_tooltip(font, _hover)
@@ -326,6 +330,45 @@ func _draw_branch(id: int, col: Color, width: float) -> void:
 	var into := reg.merged_into[id]
 	if into >= 0:
 		draw_dashed_line(Vector2(x, y1), Vector2(_col_x(_col[into]), y1), col, 1.0, 3.0)
+
+
+## A small picture of each species at the tip of its branch (living ones at full
+## strength, extinct ones faded), when columns are wide enough that they don't
+## overlap: zoom in to see more. Highest living species first so crowded
+## pictures favour the abundant.
+func _draw_icons() -> void:
+	var reg: SpeciesRegistry = _b.reg
+	var p := _plot()
+	var cw := _col_w()
+	var r := minf(ICON_R, cw * 0.5)
+	if r < 7.0 or cw < 14.0:
+		return
+	var taken: Array[Rect2] = []
+	var order := PackedInt32Array()
+	for id in [selected, _hover]:
+		if id >= 0 and id < reg.count:
+			order.append(id)
+	order.append_array(_label_order)
+	for id in order:
+		var x := _col_x(_col[id])
+		if x < p.position.x - r or x > p.end.x + r:
+			continue
+		var y := maxf(_time_y(_end_year(id)) - r - 2.0, p.position.y + r)
+		var box := Rect2(x - r, y - r, r * 2.0, r * 2.0)
+		var important: bool = id == selected or id == _hover
+		if not important:
+			var clash := false
+			for q in taken:
+				if q.intersects(box):
+					clash = true
+					break
+			if clash:
+				continue
+		taken.append(box)
+		var alive := reg.is_alive(id)
+		draw_circle(Vector2(x, y), r, Color(0.07, 0.09, 0.14, 0.85))
+		draw_arc(Vector2(x, y), r, 0.0, TAU, 24, Color(1, 1, 1, 0.9) if important else Color(reg.color(id, 1.0 if alive else 0.4)), 1.5, true)
+		CreatureArt.draw(self, reg, id, Vector2(x, y), r * 0.8, 1.0 if alive else 0.45)
 
 
 ## Names along the branches, reading upward and ending at the tip, wherever
@@ -431,7 +474,8 @@ func _tooltip(font: Font, id: int) -> void:
 	for l in lines:
 		w = maxf(w, font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 	w += 16.0
-	var h := lines.size() * 16.0 + 10.0
+	w = maxf(w, PORTRAIT_R * 2.0 + 24.0)
+	var h := lines.size() * 16.0 + 10.0 + PORTRAIT_R * 2.0 + 10.0
 	var mouse := get_local_mouse_position()
 	var bx := clampf(mouse.x + 16.0, 0.0, size.x - w)
 	var by := clampf(mouse.y + 16.0, 0.0, size.y - h)
@@ -439,6 +483,10 @@ func _tooltip(font: Font, id: int) -> void:
 		bx = clampf(mouse.x - 16.0 - w, 0.0, size.x - w)
 	draw_rect(Rect2(bx, by, w, h), Color(0.12, 0.14, 0.2, 0.96))
 	draw_rect(Rect2(bx, by, 4, h), reg.color(id))
+	draw_circle(Vector2(bx + w * 0.5, by + 8.0 + PORTRAIT_R), PORTRAIT_R, Color(0.07, 0.09, 0.14, 1.0))
+	CreatureArt.draw(self, reg, id, Vector2(bx + w * 0.5, by + 8.0 + PORTRAIT_R), PORTRAIT_R * 0.85,
+			1.0 if reg.is_alive(id) else 0.6)
+	by += PORTRAIT_R * 2.0 + 10.0
 	for k in lines.size():
 		var c := TEXT if k == 0 else TEXT_DIM
 		if lines[k] in news:
