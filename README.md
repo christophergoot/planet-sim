@@ -136,7 +136,8 @@ extinctions.
   swing behind them (continental interiors, polar winters) widens the range
   of temperatures a population must tolerate, so life does best in mild,
   maritime climates and needs broad tolerance in extreme ones (tuning:
-  `season_stress`).
+  `season_stress`). Dry-season climates (Mediterranean, savanna, dry-winter)
+  also cost life part of its moisture (`dry_season_stress`).
 - **Graphs** of living species and total biomass over time (hover for values).
 - **Most abundant species**, with a plain description of each genome.
 - **Family tree…**: every species that ever lived, drawn as a tree: the first

@@ -98,6 +98,9 @@ extends Resource
 ## the temperature a population must tolerate. Width added = swing * this, in
 ## quadrature with the genome's own tolerance. 0 = seasons do not matter.
 @export var season_stress: float = 0.5
+## Dry seasons (Mediterranean, savanna, ...): share of a tile's moisture that
+## life effectively loses where the rain misses the growing season. 0 = off.
+@export var dry_season_stress: float = 0.35
 ## Vascular plants (needs a chloroplast): moisture tolerance added to the
 ## width of the moisture niche (gene units), light competition weight added,
 ## and energy cost.

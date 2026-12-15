@@ -61,14 +61,17 @@ static func zone_color(z: int) -> Color:
 
 ## Classifies every tile of env (a TileEnvironment) on grid, using the Climate.solve()
 ## result. Returns {"zone": one Zone per tile (NONE for sea),
-## "swing": half the yearly temperature range per tile, in K (small at sea)}.
+## "swing": half the yearly temperature range per tile, in K (small at sea),
+## "dry": 0..1 how much of the rain misses the growing season}.
 static func analyze(grid, env, climate: Dictionary) -> Dictionary:
 	var out := PackedInt32Array()
 	out.resize(env.count)
 	var swing_k := PackedFloat32Array()
 	swing_k.resize(env.count)
+	var dry := PackedFloat32Array()
+	dry.resize(env.count)
 	if climate.is_empty() or not climate.has("season"):
-		return {"zone": out, "swing": swing_k}
+		return {"zone": out, "swing": swing_k, "dry": dry}
 	# Warmest / coldest month per latitude band.
 	var warm := PackedFloat32Array()
 	var cold := PackedFloat32Array()
@@ -105,9 +108,23 @@ static func analyze(grid, env, climate: Dictionary) -> Dictionary:
 		tw += swing
 		tc -= swing
 		swing_k[t] = 0.5 * (tw - tc)
+		if is_summer_dry(absf(lat), inland):
+			dry[t] = 1.0     # The growing season is the dry one
+		elif is_winter_dry(absf(lat), inland):
+			dry[t] = 0.5     # Plants can rest through it
 		out[t] = _zone(lat, tm - FREEZE, tw - FREEZE, tc - FREEZE,
 				env.moisture[t] * MM_PER_MOISTURE, inland, env.ice[t])
-	return {"zone": out, "swing": swing_k}
+	return {"zone": out, "swing": swing_k, "dry": dry}
+
+
+## Rain seasons (stand-in, see the header): dry summers on the subtropical belt
+## near coasts, dry winters near the tropics and deep inland.
+static func is_summer_dry(alat: float, inland: float) -> bool:
+	return alat > 28.0 and alat < 46.0 and inland < 0.55
+
+
+static func is_winter_dry(alat: float, inland: float) -> bool:
+	return (alat < 30.0 and inland > 0.15) or (alat >= 30.0 and inland > 0.7)
 
 
 ## One tile's zone from temperatures in °C (mean, warmest and coldest month),
@@ -121,8 +138,8 @@ static func _zone(lat: float, tm: float, tw: float, tc: float, rain: float,
 
 	# Seasonality of the rain (stand-in): dry summer on the subtropical belt,
 	# dry winter near the tropics and deep inland.
-	var summer_dry := alat > 28.0 and alat < 46.0 and inland < 0.55
-	var winter_dry := (alat < 30.0 and inland > 0.15) or (alat >= 30.0 and inland > 0.7)
+	var summer_dry := is_summer_dry(alat, inland)
+	var winter_dry := is_winter_dry(alat, inland)
 
 	# B: dry, if rain is below a threshold that grows with temperature.
 	var threshold := 20.0 * tm + (280.0 if not summer_dry else 140.0)

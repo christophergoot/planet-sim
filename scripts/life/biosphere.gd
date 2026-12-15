@@ -854,6 +854,8 @@ func _grow(t0: int, t1: int) -> void:
 	var e_nut := env.nutrients
 	var e_uv := env.uv
 	var e_swing := env.swing_k
+	var e_dry := env.dry_season
+	var d_stress: float = bio.dry_season_stress
 	var s_stress: float = bio.season_stress
 	var cap := _cap
 	var rate := _rate
@@ -937,7 +939,7 @@ func _grow(t0: int, t1: int) -> void:
 		if occupied == 0:
 			continue
 		var T := e_temp[t]
-		var M := e_moist[t]
+		var M := e_moist[t] * (1.0 - d_stress * e_dry[t])
 		var S := e_salt[t]
 		var H := e_hab[t]
 		var V := e_vent[t] * cy

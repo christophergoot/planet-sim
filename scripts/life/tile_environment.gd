@@ -38,6 +38,7 @@ var nutrients := PackedFloat32Array()  ## 0..1
 var uv := PackedFloat32Array()         ## UV dose reaching life
 var ice := PackedFloat32Array()        ## 0..1 permanent ice
 var zone := PackedInt32Array()         ## ClimateZones.Zone per tile (0 = sea)
+var dry_season := PackedFloat32Array() ## 0..1 rain missing the growing season
 var swing_k := PackedFloat32Array()    ## Half the yearly temperature range (K)
 var o2_percent := 0.0
 var uv_surface := 1.0
@@ -61,6 +62,7 @@ func _init(n: int) -> void:
 	ice.resize(n)
 	zone.resize(n)
 	swing_k.resize(n)
+	dry_season.resize(n)
 	is_ocean.resize(n)
 	coast_hops.resize(n)
 
@@ -165,6 +167,7 @@ func set_climate(grid, cfg, climate: Dictionary, insol: Dictionary, bio) -> void
 	var za := ClimateZones.analyze(grid, self, climate)
 	zone = za["zone"]
 	swing_k = za["swing"]
+	dry_season = za["dry"]
 
 
 ## Stand-in for geology when plates are off: narrow "mid-ocean ridges" from
