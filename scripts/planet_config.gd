@@ -39,7 +39,7 @@ const PERIHELION_LONGITUDE_DEG := 283.0
 ## Nitrogen (plus a little argon) makes up whatever the other gases leave.
 @export var pressure_atm: float = 1.0         ## Surface pressure
 @export var co2_percent: float = 0.042
-@export var o2_percent: float = 20.95
+@export var o2_percent: float = 0.0     ## Always starts at 0: only life makes oxygen (no UI control)
 @export var ch4_ppm: float = 1.9
 
 # --- Planet ---------------------------------------------------------------
@@ -79,7 +79,7 @@ func reset_earth_like() -> void:
 	eccentricity = 0.0167
 	pressure_atm = 1.0
 	co2_percent = 0.042
-	o2_percent = 20.95
+	o2_percent = 0.0
 	ch4_ppm = 1.9
 	vertical_exaggeration = 25.0
 	tide_exaggeration = 10000.0
@@ -139,7 +139,7 @@ func randomize_earthlike() -> void:
 	eccentricity = snappedf(_vary(0.0167), 0.001)
 	pressure_atm = snappedf(_vary(1.0), 0.01)
 	co2_percent = snappedf(_vary(0.042), 0.001)
-	o2_percent = snappedf(_vary(20.95), 0.1)
+	o2_percent = 0.0  # anoxic start: only life makes oxygen
 	ch4_ppm = snappedf(_vary(1.9), 0.1)
 	moons.clear()
 	for i in randi_range(0, MAX_MOONS - 1):
