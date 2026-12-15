@@ -675,11 +675,16 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 				var bc: Color = bands[b]
 				bc = bc.lerp(Color.WHITE, float((h / 100 + b) % 7) / 7.0 * 0.12)   # Grainy texture
 				_canvas.draw_rect(Rect2(at.call(Vector2(x, y1)), Vector2(sc, maxf(y0 - y1, 1.0) * sc)), bc)
-			# Pale sulphur-bacteria filaments streaming off the mat in the vent's flow.
-			if (h / 7) % 9 == 0:
+			# Yellow sulphur growth on top of the mat: a crust of patches that
+			# thickens with the mat, and tufts of filaments swaying in the flow.
+			var yellow := Color("#f2d230").lerp(Color("#ffe97a"), float((h / 10000) % 100) / 100.0)
+			if float((h / 13) % 100) / 100.0 < 0.25 + 0.5 * mat:
+				var crust := (1.0 + 2.5 * mat) * (0.6 + float((h / 100) % 50) / 100.0)
+				_canvas.draw_rect(Rect2(at.call(Vector2(x, base_y - thick - crust)), Vector2(sc, crust * sc)), yellow)
+			if (h / 7) % 7 == 0:
 				var sway := sin(_time * 1.6 + float(x) * 0.35) * 2.0
-				var fil := 3.0 + 6.0 * mat
-				_canvas.draw_line(at.call(Vector2(x + 0.5, base_y - thick)), at.call(Vector2(x + 0.5 + sway, base_y - thick - fil)), Color("#f3efc2"), sc)
+				var fil := 3.0 + 7.0 * mat
+				_canvas.draw_line(at.call(Vector2(x + 0.5, base_y - thick)), at.call(Vector2(x + 0.5 + sway, base_y - thick - fil)), yellow, sc)
 	# Grazers crop the mat; predators shadow them. More mat feeds more of each.
 	var grazers := clampi(int(mat * 14.0) + 1, 1, 14)
 	var hunters := clampi(int(mat * grazers / 4.0), 0, 4)
