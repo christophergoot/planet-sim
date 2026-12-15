@@ -137,7 +137,9 @@ func set_climate(grid, cfg, climate: Dictionary, insol: Dictionary, bio) -> void
 			# Shelves and upwelling are rich; the open ocean is a nutrient desert.
 			nutrients[t] = clampf(0.15 + 0.6 * exp(-depth_km[t] / 0.4) + 0.3 * vent[t]
 					+ 0.15 * alat / 90.0, 0.0, 1.0)
-			uv[t] = uv_surface * bio.uv_ocean_factor * (1.0 - frozen)
+			# Tidal flats are exposed to the sky at low tide: they get a share of land UV.
+			var tidal: float = exp(-depth_km[t] / 0.08) * bio.tidal_uv_exposure
+			uv[t] = uv_surface * lerpf(bio.uv_ocean_factor, 1.0, tidal) * (1.0 - frozen)
 		else:
 			var tl: float = tb - LAPSE_K_PER_KM * maxf(elev_km[t], 0.0)
 			temp_k[t] = tl

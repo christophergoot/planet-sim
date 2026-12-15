@@ -879,6 +879,10 @@ func _grow(t0: int, t1: int) -> void:
 	var limb_land: float = bio.limb_land_bonus
 	var limb_sea: float = bio.limb_sea_cost
 	var upkeep: float = bio.body_upkeep
+	var shore_bonus: float = bio.shore_bonus
+	var tidal_slack: float = bio.tidal_habitat_slack
+	var land_pull: float = bio.land_pioneer_pull
+	var land_bias: float = bio.land_mutation_bias
 	var gr: float = bio.growth_rate
 	var cy: float = bio.chemo_yield
 	var py: float = bio.photo_yield
@@ -937,6 +941,10 @@ func _grow(t0: int, t1: int) -> void:
 		var LN := e_light[t] * e_nut[t] * py
 		var U := e_uv[t]
 		var liquid := T > 250.0 and T < boil
+		# Tidal shallows and wet shores: light, nutrients and little competition,
+		# the stepping stone between sea and land.
+		var shore_zone := exp(-pow((H - 0.5) / 0.2, 2.0))
+		var h_slack := tidal_slack * shore_zone   # habitat mismatch forgiven across the shore band
 		var ph_k := 1.0 - acid_loss if e_ocean[t] == 1 else 1.0
 		# Pass A: fitness -> capacity, growth rate, competitive weight, niche position.
 		for s in K:
@@ -952,7 +960,7 @@ func _grow(t0: int, t1: int) -> void:
 			var g_vasc := gn[o + Genome.VASCULAR] * g_plast   # Roots and stems need a chloroplast
 			var dM := (M - gn[o + Genome.MOIST_OPT]) / (0.05 + 0.6 * g_mtol + vas_m * g_vasc)
 			var dS := (S - gn[o + Genome.SALT_OPT]) / SALT_WIDTH
-			var dH := (H - gn[o + Genome.HABITAT_OPT]) / (0.03 + 0.35 * g_htol)
+			var dH := maxf(absf(H - gn[o + Genome.HABITAT_OPT]) - h_slack, 0.0) / (0.03 + 0.35 * g_htol)
 			var g_uv := gn[o + Genome.UV_TOL]
 			var g_pig := gn[o + Genome.PIGMENT]
 			var uv_dmg := maxf(U - 1.5 * g_uv - pig_uv * g_pig, 0.0)
@@ -988,7 +996,7 @@ func _grow(t0: int, t1: int) -> void:
 			if liquid and energy > 0.0:
 				var shore := clampf((H - 0.42) / 0.16, 0.0, 1.0)   # 0 in the sea, 1 on land
 				var limbs := 1.0 + g_limb * gate * (limb_land * shore - limb_sea * (1.0 - shore))
-				cap[s] = ph_k * limbs * capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
+				cap[s] = ph_k * limbs * (1.0 + shore_bonus * shore_zone) * capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
 						/ ((1.0 + tol_c * g_ttol) * (1.0 + tol_c * g_mtol) * (1.0 + tol_c * g_htol))
 			else:
 				cap[s] = 0.0
@@ -1080,6 +1088,14 @@ func _grow(t0: int, t1: int) -> void:
 				if target >= 0:
 					Genome.copy(gn, o, gn, target * G)
 					Genome.mutate(gn, target * G, rng, mut_size)
+					if land_bias > 0.0 and H > 0.25:
+						# Aim at the most landward neighbour (or this tile if it is the shore's top).
+						var lt := t
+						for k in range(nb_start[t], nb_start[t + 1]):
+							if e_hab[nb[k]] > e_hab[lt]:
+								lt = nb[k]
+						_land_nudge(gn, target * G, land_bias * clampf(B / maxf(cap[s], 1.0e-6), 0.0, 1.0),
+								e_hab[lt], e_moist[lt], e_uv[lt])
 					sp[target] = sp[i]
 					bm[target] = split
 					born |= 1 << (target - base)
@@ -1095,7 +1111,15 @@ func _grow(t0: int, t1: int) -> void:
 				var m := _mig_count
 				_mig_count += 1
 				mg_sp[m] = sp[i]
-				mg_tile[m] = nb[nb_start[t] + rng.randi() % deg]
+				var pick := nb_start[t] + rng.randi() % deg
+				if land_pull > 0.0 and rng.randf() < land_pull * clampf(B / maxf(cap[s], 1.0e-6), 0.0, 1.0):
+					# Crowded populations send pioneers up the beach: the most landward neighbour.
+					var best := e_hab[nb[pick]]
+					for k in range(nb_start[t], nb_start[t + 1]):
+						if e_hab[nb[k]] > best:
+							best = e_hab[nb[k]]
+							pick = k
+				mg_tile[m] = nb[pick]
 				mg_amt[m] = out
 				var mo := m * G
 				for k in G:
@@ -1105,6 +1129,18 @@ func _grow(t0: int, t1: int) -> void:
 	_flux_oxy += flux_oxy * f
 	_flux_plant += flux_plant * f
 	_flux_meth += flux_meth * f
+
+
+## Pioneers on a crowded shore: a mutant leans toward the land it borders. Its habitat
+## preference creeps landward, its moisture preference toward the local dryness and its
+## UV defence up to the local dose. Selection still decides whether the lean pays off.
+static func _land_nudge(gn: PackedFloat32Array, o: int, k: float, h: float, m: float, u: float) -> void:
+	var hab := o + Genome.HABITAT_OPT
+	gn[hab] = clampf(gn[hab] + (h - gn[hab]) * minf(k * 3.0, 1.0), 0.0, 1.0)
+	var mo := o + Genome.MOIST_OPT
+	gn[mo] += (m - gn[mo]) * minf(k * 3.0, 1.0)
+	var uv := o + Genome.UV_TOL
+	gn[uv] = clampf(gn[uv] + k * u * 3.0, 0.0, 1.0)
 
 
 ## MIGRATE for migrants m0..m1-1. Unsuitable habitat or salinity at the
@@ -1119,10 +1155,13 @@ func _migrate(m0: int, m1: int) -> void:
 	var e_hab := env.habitat
 	var e_salt := env.salinity
 	var min_mig := _min_mig
+	var slack: float = bio.tidal_habitat_slack
 	for m in range(m0, m1):
 		var dest := _mig_tile[m]
 		var mo := m * G
-		var dH := (e_hab[dest] - mg[mo + Genome.HABITAT_OPT]) / (0.03 + 0.35 * mg[mo + Genome.HABITAT_TOL])
+		var hd: float = e_hab[dest]
+		var dH := maxf(absf(hd - mg[mo + Genome.HABITAT_OPT]) - slack * exp(-pow((hd - 0.5) / 0.2, 2.0)), 0.0) \
+				/ (0.03 + 0.35 * mg[mo + Genome.HABITAT_TOL])
 		var dS := (e_salt[dest] - mg[mo + Genome.SALT_OPT]) / SALT_WIDTH
 		var amt := _mig_amount[m] * exp(-0.5 * (dH * dH + dS * dS))
 		if amt < min_mig:

@@ -97,6 +97,25 @@ Reference results with the defaults (one tick = 100,000 years):
   **`uv_tolerance_cost`**, or raise **`coast_moisture_hops`**. Land
   colonisation is rare with the defaults.
 
+### Land colonisation pressure
+
+Cells are nudged toward the shore (group **Land colonisation**, each knob 0 = off):
+
+- **`shore_bonus`**: capacity bonus in the tidal shallows and wet beaches.
+- **`tidal_habitat_slack`**: across the shore band (habitat 0.3-0.7) a habitat
+  mismatch is forgiven, so sea and land genomes both live on a beach.
+- **`tidal_uv_exposure`**: tidal flats get a share of land UV, so UV tolerance
+  and pigment pay off in the shallows before life ever steps ashore.
+- **`land_pioneer_pull`**: crowded populations send migrants to their most
+  landward neighbour.
+- **`land_mutation_bias`**: mutants born crowded on a shore lean toward the
+  neighbouring land's habitat, moisture and UV. Selection still decides.
+
+Check with `life_headless.gd` over about 1.1 Gyr (`--ticks 11000`): the
+"most landward habitat gene" line rises from ~0.38 to ~0.55, and species in the
+shallows (`medium=1`) go from 15 to 26. Land stays sparse until photosynthesis
+and an ozone layer arrive.
+
 ## Body plan and species descriptions
 
 Symmetry, segments, limbs and pigment density are genes under selection (the

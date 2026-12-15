@@ -238,6 +238,19 @@ extends Resource
 ## Share of surface UV that reaches life in the sea.
 @export var uv_ocean_factor: float = 0.15
 
+@export_group("Land colonisation")
+## Capacity bonus in the tidal shallows and wet shores (habitat ~0.42): the stepping stone to land.
+@export var shore_bonus: float = 0.5
+## Chance (x crowding) that a migrant from a crowded population heads for its most landward neighbour.
+@export var land_pioneer_pull: float = 0.5
+## Habitat mismatch forgiven in the shore band (habitat 0.3-0.7), in gene units: sea and land
+## genomes both do well on a beach.
+@export var tidal_habitat_slack: float = 0.2
+## Share of land UV that reaches tidal flats (exposed at low tide). Rewards UV defence in the shallows.
+@export var tidal_uv_exposure: float = 0.6
+## Per-mutation nudge toward land (habitat, moisture and UV genes) for mutants born crowded on a shore. 0 = off.
+@export var land_mutation_bias: float = 0.04
+
 # --- Plate tectonics -------------------------------------------------------------
 @export_group("Hazards")
 ## Volcanoes, asteroid impacts and earthquakes at natural rates (scripts/geology/hazards.gd).
