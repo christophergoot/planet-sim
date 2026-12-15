@@ -35,6 +35,7 @@ const Climate = preload("res://scripts/climate.gd")
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 const Plates = preload("res://scripts/geology/plates.gd")
 const Hazards = preload("res://scripts/geology/hazards.gd")
+const Chemistry = preload("res://scripts/chemistry.gd")
 
 const G := Genome.SIZE
 ## Limbs gene / body size gene from which a population counts as a limbed creature
@@ -73,6 +74,8 @@ var total_biomass := 0.0
 var origins := 0              ## Times life has started
 var o2_percent := 0.0         ## Oxygen in the air (% of the atmosphere), built by life
 var co2_percent := 0.0        ## Carbon dioxide in the air (%), drawn down by life
+var ch4_ppm := 0.0            ## Methane in the air (ppm): methanogens and vents make it, oxygen destroys it
+var ocean_ph := 0.0           ## Surface sea pH from the carbonate system (0 = no liquid ocean)
 var plates: Plates            ## Plate tectonics (null when disabled)
 var terrain_version := 0      ## Bumped whenever the terrain changes
 var hazards: Hazards          ## Volcanoes, impacts, quakes (null when disabled)
@@ -132,6 +135,14 @@ var _hit_mark := PackedInt32Array()   ## Scratch for disturb(): tiles already re
 var _hit_id := 0
 var _terrain_stale := false   ## Hazards changed the terrain since the tiles were rebuilt
 var _endosymbioses := 0
+# Chemistry state.
+var _sea_l := 0.0             ## Litres of ocean (water is conserved: sea level follows the water share)
+var _air_mol := 0.0           ## Moles of gas in the whole atmosphere
+var _alk := 0.0               ## Ocean alkalinity (eq/L)
+var _ocean_k := 288.0         ## Sea temperature the carbon bookkeeping was last at
+var _ch4_src0 := 0.0          ## Background methane source (ppm/yr) that keeps the starting air in balance
+var _meth := PackedFloat32Array()    ## 1 for anaerobic, non-oxygenic populations (methanogens), per slot
+var _flux_meth := 0.0
 
 
 ## planet_cfg: the locked-in PlanetConfig. bio_cfg: BiosphereConfig.
@@ -159,6 +170,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	_niche.resize(slots * 4)
 	_next.resize(slots)
 	_oxy.resize(slots)
+	_meth.resize(slots)
 	_plantness.resize(slots)
 	_mig_species.resize(n)
 	_mig_tile.resize(n)
@@ -180,6 +192,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	_refresh_environment()
 	_t_ref = _prev_t
 	_land_ref = maxf(1.0 - env.ocean_fraction, 0.02)
+	_init_chemistry()
 	_record_history()
 
 
@@ -312,7 +325,7 @@ func _begin_tick() -> void:
 ## What the disasters since the last tick did to the air and terrain. (They
 ## themselves are drawn each frame in advance(), on the planet clock.)
 func _run_hazards() -> void:
-	co2_percent = clampf(co2_percent + hazards.take_co2(), 0.0, 100.0)
+	_add_co2(hazards.take_co2())
 	if hazards.major_change or _terrain_stale:
 		hazards.major_change = false
 		_terrain_stale = false
@@ -498,8 +511,10 @@ func _update_atmosphere() -> void:
 	var ticks := _flux_w if _flux_w > 0.0 else 1.0
 	var f_oxy := _flux_oxy / ticks
 	var f_plant := _flux_plant / ticks
+	var f_meth := _flux_meth / ticks
 	_flux_oxy = 0.0
 	_flux_plant = 0.0
+	_flux_meth = 0.0
 	_flux_w = 0.0
 	var ref := maxf(bio.flux_reference, 1.0e-6)
 	var plant_share := clampf(f_plant / ref, 0.0, 1.0)
@@ -517,9 +532,118 @@ func _update_atmosphere() -> void:
 	var strength: float = land_f * warm * (1.0 + bio.co2_plant_weathering * plant_share + bio.co2_photo_drawdown * photo_share)
 	var target := clampf(_co2_ref / (strength * strength), bio.co2_min_percent, 100.0)
 	target = minf(target, maxf(_co2_ref, bio.co2_min_percent)) if strength >= 1.0 else target
-	co2_percent += (target - co2_percent) * minf(dt_myr / maxf(bio.co2_relax_myr, 0.1), 1.0)
+	var relax := minf(dt_myr / maxf(bio.co2_relax_myr, 0.1), 1.0)
+	if _sea_active():
+		# The thermostat moves the carbon of air and sea together; the sea then
+		# shares it out again at the current temperature (a warm sea holds less).
+		var t_sea := Chemistry.sea_temperature(_prev_t)
+		var p: float = _cfg.pressure_atm
+		var now := Chemistry.total_carbon(co2_percent / 100.0, p, _alk, _ocean_k, _air_mol, _sea_l)
+		var goal := Chemistry.total_carbon(target / 100.0, p, _alk, t_sea, _air_mol, _sea_l)
+		_share_carbon(now + (goal - now) * relax, t_sea)
+		# Carbonate compensation: the sea's alkalinity follows calcite saturation.
+		var sat := Chemistry.alk_saturated(co2_percent / 100.0 * p, t_sea)
+		_alk += (sat - _alk) * minf(dt_myr / maxf(bio.carbonate_compensation_myr, 1.0e-3), 1.0)
+		ocean_ph = Chemistry.ph(co2_percent / 100.0 * p, _alk, t_sea)
+		env.ocean_ph = ocean_ph
+	else:
+		co2_percent += (target - co2_percent) * relax
+		ocean_ph = 0.0
+		env.ocean_ph = 0.0
+	_update_methane(dt_myr * 1.0e6, f_meth, plant_share)
 	_cfg.o2_percent = o2_percent
 	_cfg.co2_percent = co2_percent
+	_cfg.ch4_ppm = ch4_ppm
+
+
+## The sea and its carbonate chemistry exist: liquid water at the surface.
+func _sea_active() -> bool:
+	return bio.ocean_chemistry and _sea_l > 0.0 and _cfg.pressure_atm >= 0.00604 \
+			and _prev_t < env.boiling_k
+
+
+## Starting state of the chemistry: the ocean's volume, the alkalinity that
+## balances the starting CO2 (calcite saturation), and the methane source that
+## balances the starting methane.
+func _init_chemistry() -> void:
+	var r: float = _cfg.radius_m()
+	var area := 4.0 * PI * r * r
+	_air_mol = Chemistry.air_moles(_cfg.pressure_atm, r, _cfg.surface_gravity())
+	var sea_tiles := 0
+	var depth_sum := 0.0
+	for t in grid.count:
+		if env.is_ocean[t] == 1:
+			sea_tiles += 1
+			depth_sum += env.depth_km[t]
+	if sea_tiles > 0 and _cfg.water_percent > 0.0:
+		var mean_depth_m := depth_sum / sea_tiles * 1000.0
+		_sea_l = area * float(sea_tiles) / grid.count * mean_depth_m * 1000.0
+	_ocean_k = Chemistry.sea_temperature(_prev_t)
+	_alk = Chemistry.alk_saturated(co2_percent / 100.0 * _cfg.pressure_atm, _ocean_k)
+	if _sea_active():
+		ocean_ph = Chemistry.ph(co2_percent / 100.0 * _cfg.pressure_atm, _alk, _ocean_k)
+	env.ocean_ph = ocean_ph
+	ch4_ppm = _cfg.ch4_ppm
+	var tau0 := Chemistry.ch4_lifetime_years(o2_percent, bio.ch4_anoxic_lifetime_years, bio.ch4_o2_half)
+	_ch4_src0 = maxf(bio.ch4_abiotic_ppm_per_yr, ch4_ppm / tau0)
+
+
+## Puts `percent` of CO2 (of the air) into the air and lets the sea take its share.
+func _add_co2(percent: float) -> void:
+	if percent == 0.0:
+		return
+	if not _sea_active():
+		co2_percent = clampf(co2_percent + percent, 0.0, 100.0)
+		return
+	var t_sea := Chemistry.sea_temperature(_prev_t)
+	var p: float = _cfg.pressure_atm
+	var total := Chemistry.total_carbon(co2_percent / 100.0, p, _alk, _ocean_k, _air_mol, _sea_l) \
+			+ percent / 100.0 * _air_mol
+	_share_carbon(total, t_sea)
+	ocean_ph = Chemistry.ph(co2_percent / 100.0 * p, _alk, t_sea)
+	env.ocean_ph = ocean_ph
+
+
+## Splits `total_mol` of carbon between air and sea at sea temperature t_sea.
+func _share_carbon(total_mol: float, t_sea: float) -> void:
+	var f := Chemistry.partition(total_mol, _cfg.pressure_atm, _alk, t_sea, _air_mol, _sea_l)
+	co2_percent = clampf(f * 100.0, 0.0, 100.0)
+	_ocean_k = t_sea
+
+
+## Methane: sources (vents, methanogens, wetlands) against oxidation, whose
+## lifetime shrinks as oxygen builds up. The lifetime is far shorter than a
+## tick, so the amount follows its steady state, source x lifetime.
+## years: time since the last update; methanogens: anaerobic biomass flux;
+## plant_share: 0..1 land plant cover for wetlands.
+func _update_methane(years: float, methanogens: float, plant_share: float) -> void:
+	var tau := Chemistry.ch4_lifetime_years(o2_percent, bio.ch4_anoxic_lifetime_years, bio.ch4_o2_half)
+	var source := _ch4_src0 + bio.ch4_per_biomass * methanogens + bio.ch4_wetland_ppm_per_yr * plant_share
+	var target := minf(source * tau, bio.ch4_max_ppm)
+	ch4_ppm += (target - ch4_ppm) * (1.0 - exp(-years / tau))
+	ch4_ppm = clampf(ch4_ppm, 0.0, bio.ch4_max_ppm)
+	# Milestones in the log.
+	var peak := maxf(float(_milestones.get("ch4_peak", 0.0)), ch4_ppm)
+	_milestones["ch4_peak"] = peak
+	if ch4_ppm > 100.0 and not _milestones.has("ch4_rich"):
+		_milestones["ch4_rich"] = true
+		_events.append("Methane builds up in the air: %s ppm, made by microbes that live without oxygen." % _ppm_text(ch4_ppm))
+	if _milestones.has("ch4_rich") and ch4_ppm < 0.1 * peak and o2_percent > 0.05 and not _milestones.has("ch4_gone"):
+		_milestones["ch4_gone"] = true
+		_events.append("Oxygen destroys the methane: it falls from %s to %s ppm, and its greenhouse warming goes with it." % [
+				_ppm_text(peak), _ppm_text(ch4_ppm)])
+	if ocean_ph > 0.0:
+		var acid := bool(_milestones.get("acid", false))
+		if ocean_ph < 6.5 and not acid:
+			_milestones["acid"] = true
+			_events.append("The sea turns acid: pH %.1f from dissolved CO2. Sea life is under stress." % ocean_ph)
+		elif ocean_ph > 7.0 and acid:
+			_milestones["acid"] = false
+			_events.append("The sea recovers from acidification: pH back to %.1f." % ocean_ph)
+
+
+static func _ppm_text(v: float) -> String:
+	return "%d" % roundi(v) if v >= 10.0 else "%.2f" % v
 
 
 ## Rare: a complex aerobic cell swallows an oxygen-producing microbe on a
@@ -693,6 +817,13 @@ func _grow(t0: int, t1: int) -> void:
 	var e_ocean := env.is_ocean
 	var flux_oxy := 0.0
 	var flux_plant := 0.0
+	var flux_meth := 0.0
+	var meth_s := _meth
+	# Acid seas cost marine life capacity (pH below the comfort level).
+	var acid_loss := 0.0
+	if env.ocean_ph > 0.0:
+		acid_loss = bio.ph_max_penalty * clampf((bio.ph_comfort - env.ocean_ph) \
+				/ maxf(bio.ph_comfort - bio.ph_lethal, 0.1), 0.0, 1.0)
 	var capscale: float = bio.capacity_scale
 	var inv_w2 := 1.0 / maxf(bio.niche_width * bio.niche_width, 1.0e-9)
 	var ext: float = bio.extinction_biomass
@@ -723,6 +854,7 @@ func _grow(t0: int, t1: int) -> void:
 		var LN := e_light[t] * e_nut[t] * py
 		var U := e_uv[t]
 		var liquid := T > 250.0 and T < boil
+		var ph_k := 1.0 - acid_loss if e_ocean[t] == 1 else 1.0
 		# Pass A: fitness -> capacity, growth rate, competitive weight, niche position.
 		for s in K:
 			var i := base + s
@@ -769,10 +901,11 @@ func _grow(t0: int, t1: int) -> void:
 			# Oxygen released per unit biomass: the oxygenic share of the light energy used.
 			oxy_s[s] = (gp * LN * p_eff * g_oxy / gsum) if g_oxy > 0.5 else 0.0
 			plant_s[s] = 1.0 if (g_plast > 0.5 and e_ocean[t] == 0) else 0.0
+			meth_s[s] = 1.0 if (ga < 0.5 and g_oxy < 0.5) else 0.0
 			if liquid and energy > 0.0:
 				var shore := clampf((H - 0.42) / 0.16, 0.0, 1.0)   # 0 in the sea, 1 on land
 				var limbs := 1.0 + g_limb * gate * (limb_land * shore - limb_sea * (1.0 - shore))
-				cap[s] = limbs * capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
+				cap[s] = ph_k * limbs * capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
 						/ ((1.0 + tol_c * g_ttol) * (1.0 + tol_c * g_mtol) * (1.0 + tol_c * g_htol))
 			else:
 				cap[s] = 0.0
@@ -835,6 +968,7 @@ func _grow(t0: int, t1: int) -> void:
 			var made: float = B * oxy_s[s]
 			flux_oxy += made
 			flux_plant += made * plant_s[s]
+			flux_meth += B * meth_s[s]
 			# Mutation events this tick: a share of the rate may exceed one per tick at
 			# long steps (rate * years / 1e6 > 1), so allow several (same single draw
 			# as before while it stays under one, so the reference step is unchanged).
@@ -887,6 +1021,7 @@ func _grow(t0: int, t1: int) -> void:
 			bm[i] = B
 	_flux_oxy += flux_oxy * f
 	_flux_plant += flux_plant * f
+	_flux_meth += flux_meth * f
 
 
 ## MIGRATE for migrants m0..m1-1. Unsuitable habitat or salinity at the

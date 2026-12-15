@@ -137,6 +137,30 @@ extends Resource
 ## Lowest CO2 life can draw the air down to (% of the air; 0.01 = 100 ppm).
 @export var co2_min_percent: float = 0.01
 
+# --- Chemistry: ocean carbonate system and methane (scripts/chemistry.gd) -----------
+@export_group("Chemistry")
+## The sea dissolves CO2 (Henry's law, carbonate buffer): it soaks up volcanic
+## CO2 pulses, releases CO2 as it warms, and its pH follows the air's CO2.
+@export var ocean_chemistry: bool = true
+## Carbonate compensation: alkalinity relaxes to the calcite-saturated value this fast (Myr).
+@export var carbonate_compensation_myr: float = 0.1
+## Sea life suffers below this pH (capacity falls linearly) ...
+@export var ph_comfort: float = 7.0
+## ... down to this pH, where the loss reaches ph_max_penalty (share of capacity lost).
+@export var ph_lethal: float = 5.0
+@export var ph_max_penalty: float = 0.9
+## Methane: oxidation lifetime without oxygen (years), and the O2 level (% of the
+## air) at which it is halved. Earth's air gives about 9 years.
+@export var ch4_anoxic_lifetime_years: float = 10000.0
+@export var ch4_o2_half: float = 0.02
+## Methane sources, in ppm of the air per year: abiotic (vents, volcanoes; the
+## planet's starting methane counts as balanced by a source this large), per unit
+## of anaerobic biomass (methanogens), and wetlands at full plant share.
+@export var ch4_abiotic_ppm_per_yr: float = 0.002
+@export var ch4_per_biomass: float = 0.0005
+@export var ch4_wetland_ppm_per_yr: float = 0.2
+@export var ch4_max_ppm: float = 100000.0
+
 # --- Trait costs ---------------------------------------------------------------
 @export_group("Trait costs")
 ## Peak fitness divided by (1 + cost x tolerance gene) for temperature, moisture

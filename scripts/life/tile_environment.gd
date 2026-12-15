@@ -40,6 +40,7 @@ var o2_percent := 0.0
 var uv_surface := 1.0
 var boiling_k := 373.15
 var ocean_fraction := 0.0
+var ocean_ph := 0.0                    ## Surface sea pH (0 = no ocean chemistry), set by the biosphere
 
 
 func _init(n: int) -> void:
