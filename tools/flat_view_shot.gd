@@ -34,11 +34,27 @@ func _process(_delta: float) -> bool:
 		_main._flat_view._zoom = float(_args.get("zoom", "1"))
 		_main._flat_view._centre = Vector2(float(_args.get("cx", "0.5")), float(_args.get("cy", "0.5")))
 		_main._flat_view._clamp_centre()
+	if _frames == end + 2 and _args.has("life"):
+		var v = _main._flat_view
+		var tb: PackedFloat32Array = _main._biosphere.tile_biomass()
+		var best := 0
+		for t in tb.size():
+			if tb[t] > tb[best]:
+				best = t
+		v._centre = v._uv_of(_main._biosphere.grid.dirs[best])
+		v._clamp_centre()
 	if _frames == end + 4:
 		root.get_viewport().get_texture().get_image().save_png(_args.get("out", "shot") + "_side.png")
 		_main._cycle_flat_view()
 		_main._flat_view._zoom = float(_args.get("zoom", "1"))
 		_main._flat_view._centre = Vector2(float(_args.get("cx", "0.5")), float(_args.get("cy", "0.5")))
+		if _args.has("life"):
+			var tb2: PackedFloat32Array = _main._biosphere.tile_biomass()
+			var b2 := 0
+			for t in tb2.size():
+				if tb2[t] > tb2[b2]:
+					b2 = t
+			_main._flat_view._centre = _main._flat_view._uv_of(_main._biosphere.grid.dirs[b2])
 		_main._flat_view._clamp_centre()
 	if _frames == end + 8:
 		root.get_viewport().get_texture().get_image().save_png(_args.get("out", "shot") + "_map.png")

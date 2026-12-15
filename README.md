@@ -75,7 +75,7 @@ evolution*).
   second**, plus a log slider for anything in between, and pause.
   **F** (once the planet is running) cycles the globe, a 2D side view (a slice
   through the planet at one latitude, moved with Up/Down, showing
-  sea floor, land, sea level and the life on each cell) and a flat 2D world map. In both 2D views the mouse wheel zooms and dragging pans, down to single cells (the map draws every cell as its own polygon, outlined once zoomed in), and **Esc** returns to the globe.
+  sea floor, land, sea level and the life on each cell) and a flat 2D world map. In both 2D views the mouse wheel zooms and dragging pans, down to single cells (the map draws every cell as its own polygon, outlined once zoomed in). Zoom in far enough and a cell becomes a pixel-art picture of itself, with each creature drawn as a coloured pixel (more biomass, more pixels). **Esc** returns to the globe.
   Keyboard: **Space** pauses, **[** / **]** (or **−** / **+**) step to the next
   slower or faster preset. The living-planet simulation (plate tectonics,
   climate and, once it exists, evolution) sets the top speed: 20 Myr/s is about

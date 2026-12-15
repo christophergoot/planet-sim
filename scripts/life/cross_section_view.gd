@@ -10,6 +10,10 @@ extends CanvasLayer
 ## World map: every cell drawn as its own polygon (the cells are the Voronoi
 ## regions of the life grid's vertices), coloured by terrain and life.
 ##
+## Zoomed in far enough, a map cell turns into a pixel-art picture of itself:
+## terrain pixels with the cell's creatures as individual coloured pixels (the
+## more biomass, the more of them; each species' share follows its biomass).
+##
 ## Both zoom with the mouse wheel and pan by dragging, down to single cells.
 
 const ControlPanel = preload("res://scripts/control_panel.gd")
@@ -17,7 +21,9 @@ const LifePanel = preload("res://scripts/life/life_panel.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 
 enum Mode { SIDE, MAP }
-const MAX_ZOOM := 60.0
+const MAX_ZOOM := 120.0
+const PIXEL_CELL_PX := 110.0  ## Cells wider than this on screen are drawn in pixels
+const GRID := 24              ## Pixels across a cell
 const OUTLINE_ZOOM := 2.0  ## Cell outlines appear from this zoom
 const COLUMNS := 360
 const LAT_STEP := 5.0
@@ -36,6 +42,8 @@ var mode := Mode.SIDE
 var left_panel: CanvasLayer           ## Set by main.gd: its width is the left margin
 
 var _canvas: Control                  ## The view itself (redrawn when something changes)
+var _hover_clip: Control
+var _hover_cell := -1
 var _hover: Control                   ## Pointer readout on top (redrawn every frame)
 var _biosphere
 var _zoom := 1.0
@@ -45,11 +53,13 @@ var _margin_left := 0.0
 var _tiles := PackedInt32Array()      ## Tile under each side-view column
 var _dominant := PackedInt32Array()
 var _biomass := PackedFloat32Array()
-var _tile_color := PackedColorArray() ## Map colour of each cell
+var _tile_color := PackedColorArray() ## Map colour of each cell (terrain + life)
+var _terrain_color := PackedColorArray() ## Terrain only (the backdrop of the pixel view)
 var _limbs_only := false
 var _timer := 0.0
 var _cell_poly: Array[PackedVector2Array] = []  ## Cell outlines, in map (u, v) coordinates
 var _cell_box := PackedFloat32Array() ## umin, vmin, umax, vmax per cell
+var _cell_mask := {}                  ## cell -> PackedByteArray (GRID x GRID, 1 = inside the cell)
 
 
 func _init() -> void:
@@ -67,6 +77,11 @@ func _init() -> void:
 	_hover.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_hover.draw.connect(_draw_hover)
 	add_child(_hover)
+	_hover_clip = Control.new()  # Clips the highlighted cell to the map frame
+	_hover_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_clip.clip_contents = true
+	_hover_clip.draw.connect(_draw_hover_cell)
+	add_child(_hover_clip)
 
 
 func open(biosphere, limbs_only: bool, new_mode := Mode.SIDE) -> void:
@@ -85,6 +100,7 @@ func open(biosphere, limbs_only: bool, new_mode := Mode.SIDE) -> void:
 
 
 func close() -> void:
+	_hover_cell = -1
 	visible = false
 	_biosphere = null
 	_panning = false
@@ -221,6 +237,7 @@ func _refresh() -> void:
 func _paint_cells() -> void:
 	var env = _biosphere.env
 	_tile_color.resize(env.count)
+	_terrain_color.resize(env.count)
 	for t in env.count:
 		var e: float = env.elev_km[t]
 		var c: Color
@@ -230,6 +247,7 @@ func _paint_cells() -> void:
 			c = Color("#5f8a4a").lerp(Color("#8a7458"), clampf(e / 2.5, 0.0, 1.0)).lerp(SNOW, clampf((e - 3.0) / 3.0, 0.0, 1.0))
 		if env.ice[t] > 0.3:
 			c = c.lerp(SNOW, 0.85)
+		_terrain_color[t] = c
 		if t < _dominant.size() and _dominant[t] >= 0:
 			c = c.lerp(_biosphere.reg.color(_dominant[t]), clampf(0.6 + _biomass[t], 0.6, 0.95))
 		_tile_color[t] = c
@@ -332,6 +350,8 @@ func _draw_map() -> void:
 	var vis := Rect2(_centre - half, half * 2.0)
 	var outline := _zoom >= OUTLINE_ZOOM
 	var line_c := Color(0, 0, 0, 0.5)
+	# A typical cell is about 0.0126 of the map wide.
+	var pixel_mode := 0.0126 * _zoom * r.size.x >= PIXEL_CELL_PX
 	for t in _cell_poly.size():
 		var b := t * 4
 		for shift in [-1.0, 0.0, 1.0]:
@@ -339,7 +359,9 @@ func _draw_map() -> void:
 					or _cell_box[b + 3] < vis.position.y or _cell_box[b + 1] > vis.end.y:
 				continue
 			var poly := _screen_poly(t, shift, r)
-			_canvas.draw_colored_polygon(poly, _tile_color[t])
+			_canvas.draw_colored_polygon(poly, _terrain_color[t] if pixel_mode else _tile_color[t])
+			if pixel_mode:
+				_draw_cell_pixels(t, shift, r)
 			if outline:
 				poly.append(poly[0])
 				_canvas.draw_polyline(poly, line_c, 1.0)
@@ -355,7 +377,86 @@ func _draw_map() -> void:
 		_canvas.draw_line(Vector2(r.position.x, ly), Vector2(r.end.x, ly), Color(1, 1, 1, 0.5), 1.0)
 	_canvas.draw_string(font, Vector2(r.position.x, 36), "World map", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
 	_canvas.draw_string(font, Vector2(r.position.x, 56), "Wheel zooms (%.1fx; cell outlines from %.0fx), drag pans. F returns to the globe." % [_zoom, OUTLINE_ZOOM], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
+	if pixel_mode:
+		_canvas.draw_string(font, Vector2(r.end.x - 260, r.end.y - 8), "Pixel view: each coloured pixel is a creature", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.8))
 	_canvas.draw_string(font, Vector2(r.position.x, 74), "Colour = dominant species; blue = sea, white = ice and peaks. The line marks the side-view slice.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
+
+
+static func _hash(a: int, b: int, c: int) -> int:
+	var h := (a * 73856093) ^ (b * 19349663) ^ (c * 83492791)
+	h = (h ^ (h >> 13)) * 1274126177
+	return (h ^ (h >> 16)) & 0x7fffffff
+
+
+## Which pixels of a cell's GRID x GRID picture lie inside the cell (cached).
+func _mask_of(t: int) -> PackedByteArray:
+	if _cell_mask.has(t):
+		return _cell_mask[t]
+	var b := t * 4
+	var pu := (_cell_box[b + 2] - _cell_box[b]) / GRID
+	var pv := (_cell_box[b + 3] - _cell_box[b + 1]) / GRID
+	var mask := PackedByteArray()
+	mask.resize(GRID * GRID)
+	for gy in GRID:
+		for gx in GRID:
+			var c := Vector2(_cell_box[b] + (gx + 0.5) * pu, _cell_box[b + 1] + (gy + 0.5) * pv)
+			mask[gy * GRID + gx] = 1 if Geometry2D.is_point_in_polygon(c, _cell_poly[t]) else 0
+	_cell_mask[t] = mask
+	return mask
+
+
+## Pixel-art picture of one cell: speckled terrain, creatures as bright pixels.
+func _draw_cell_pixels(t: int, shift: float, r: Rect2) -> void:
+	var b := t * 4
+	var pu := (_cell_box[b + 2] - _cell_box[b]) / GRID
+	var pv := (_cell_box[b + 3] - _cell_box[b + 1]) / GRID
+	var mask := _mask_of(t)
+	var origin := _screen_of(Vector2(_cell_box[b] + shift, _cell_box[b + 1]), r)
+	var px := Vector2(pu, pv) * _zoom * r.size
+	var base := _terrain_color[t]
+	var inside := PackedInt32Array()
+	for i in GRID * GRID:
+		if mask[i] == 1:
+			inside.append(i)
+		var gx := i % GRID
+		var gy := i / GRID
+		if mask[i] == 0:
+			continue
+		var n := _hash(t, i, 1) % 100
+		var shade := 1.0 + (float(n) - 50.0) / 700.0  # +-7% speckle
+		_canvas.draw_rect(Rect2(origin + Vector2(gx, gy) * px, px + Vector2(0.6, 0.6)),
+				Color(base.r * shade, base.g * shade, base.b * shade))
+	if inside.is_empty():
+		return
+	# Creatures: individuals per species follow biomass.
+	var bio = _biosphere
+	var ids := []
+	var amounts := []
+	var total := 0.0
+	for k in bio.slots:
+		var si: int = t * bio.slots + k
+		var sp: int = bio.slot_species[si]
+		if sp >= 0 and bio.slot_biomass[si] > 0.0 and (not _limbs_only or bio.slot_is_limbed_or_plant(si)):
+			ids.append(sp)
+			amounts.append(bio.slot_biomass[si])
+			total += bio.slot_biomass[si]
+	if total <= 0.0:
+		return
+	var density := clampf(log(maxf(total, 0.003) / 0.003) / log(1.0 / 0.003), 0.04, 1.0)
+	var crowd := int(float(inside.size()) * 0.55 * density) + 1
+	for j in ids.size():
+		var cnt := maxi(1, int(round(crowd * amounts[j] / total)))
+		var col: Color = bio.reg.color(ids[j])
+		for q in cnt:
+			var h := _hash(t, ids[j] * 977 + q, 2)
+			var i := inside[h % inside.size()]
+			var tone := 0.88 + float(_hash(t, q, ids[j]) % 24) / 100.0
+			var c := Color(minf(col.r * tone, 1.0), minf(col.g * tone, 1.0), minf(col.b * tone, 1.0))
+			var gx := i % GRID
+			var gy := i / GRID
+			var rc := Rect2(origin + Vector2(gx, gy) * px, px + Vector2(0.6, 0.6))
+			_canvas.draw_rect(rc, Color(0, 0, 0, 0.4))
+			_canvas.draw_rect(rc.grow(-px.x * 0.12), c)
 
 
 func _draw_side() -> void:
@@ -435,6 +536,9 @@ func _draw_hover() -> void:
 	var r := _view_rect()
 	var m := _hover.get_local_mouse_position()
 	if not r.has_point(m):
+		if _hover_cell >= 0:
+			_hover_cell = -1
+			_hover_clip.queue_redraw()
 		return
 	var uv := _uv_at(m, r)
 	var t: int
@@ -442,11 +546,10 @@ func _draw_hover() -> void:
 	if mode == Mode.MAP:
 		t = _biosphere.grid.nearest(_dir_of(Vector2(fposmod(uv.x, 1.0), uv.y)))
 		place = "Lat %.0f° Lon %.0f°" % [90.0 - uv.y * 180.0, uv.x * 360.0 - 180.0]
-		for shift in [-1.0, 0.0, 1.0]:
-			var poly := _screen_poly(t, shift, r)
-			if poly.size() > 2:
-				poly.append(poly[0])
-				_hover.draw_polyline(poly, Color(1, 1, 1, 0.9), 2.0)
+		_hover_cell = t
+		_hover_clip.position = r.position
+		_hover_clip.size = r.size
+		_hover_clip.queue_redraw()
 	else:
 		var x := clampi(int(uv.x * COLUMNS), 0, COLUMNS - 1)
 		if _tiles.size() != COLUMNS:
@@ -462,3 +565,16 @@ func _draw_hover() -> void:
 	else:
 		line += "  |  no life"
 	_hover.draw_string(font, Vector2(r.position.x, r.end.y + 40), line, HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 14, Color.WHITE)
+
+
+func _draw_hover_cell() -> void:
+	if _hover_cell < 0 or _biosphere == null or mode != Mode.MAP:
+		return
+	var r := _view_rect()
+	for shift in [-1.0, 0.0, 1.0]:
+		var poly := _screen_poly(_hover_cell, shift, r)
+		if poly.size() > 2:
+			for i in poly.size():
+				poly[i] -= r.position
+			poly.append(poly[0])
+			_hover_clip.draw_polyline(poly, Color(1, 1, 1, 0.9), 2.0)
