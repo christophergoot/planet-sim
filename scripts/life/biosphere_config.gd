@@ -215,6 +215,12 @@ extends Resource
 @export var uv_ocean_factor: float = 0.15
 
 # --- Plate tectonics -------------------------------------------------------------
+@export_group("Hazards")
+## Volcanoes, asteroid impacts and earthquakes at natural rates (scripts/geology/hazards.gd).
+## Needs plates_enabled. hazard_rate_scale multiplies every rate (0 = none).
+@export var hazards_enabled: bool = true
+@export var hazard_rate_scale: float = 1.0
+
 @export_group("Plates")
 ## Drift the continents (scripts/geology/plates.gd). Off = static terrain.
 @export var plates_enabled: bool = true

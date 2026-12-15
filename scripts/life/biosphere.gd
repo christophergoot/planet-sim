@@ -34,6 +34,7 @@ const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const Climate = preload("res://scripts/climate.gd")
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 const Plates = preload("res://scripts/geology/plates.gd")
+const Hazards = preload("res://scripts/geology/hazards.gd")
 
 const G := Genome.SIZE
 ## Limbs gene / body size gene from which a population counts as a limbed creature
@@ -74,6 +75,7 @@ var o2_percent := 0.0         ## Oxygen in the air (% of the atmosphere), built 
 var co2_percent := 0.0        ## Carbon dioxide in the air (%), drawn down by life
 var plates: Plates            ## Plate tectonics (null when disabled)
 var terrain_version := 0      ## Bumped whenever the terrain changes
+var hazards: Hazards          ## Volcanoes, impacts, quakes (null when disabled)
 
 # History (for graphs), sampled every history_interval_ticks; halved when full.
 var hist_year := PackedFloat64Array()
@@ -125,6 +127,10 @@ var _co2_ref := 0.0
 var _t_ref := -1.0
 var _land_ref := 0.0
 var _next_endo_year := 0.0
+var _tau_applied := 0.0       ## Haze (optical depth) the current climate was solved with
+var _hit_mark := PackedInt32Array()   ## Scratch for disturb(): tiles already reached
+var _hit_id := 0
+var _terrain_stale := false   ## Hazards changed the terrain since the tiles were rebuilt
 var _endosymbioses := 0
 
 
@@ -144,6 +150,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	slot_species.resize(n)
 	slot_species.fill(-1)
 	slot_biomass.resize(n)
+	_hit_mark.resize(grid.count)
 	slot_genome.resize(n * G)
 	_cap.resize(slots)
 	_decay.resize(slots)
@@ -160,6 +167,10 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	if bio.plates_enabled:
 		plates = Plates.new(planet_cfg, bio, terrain_elev)
 		_next_plate_year = _plate_interval()
+		if bio.hazards_enabled:
+			hazards = Hazards.new(_cfg, plates, bio.rng_seed)
+			hazards.rate_mult = bio.hazard_rate_scale
+			hazards.disturbance = disturb
 	set_terrain(terrain_elev)
 	_insol = Climate.insolation_table(_cfg)
 	o2_percent = _cfg.o2_percent
@@ -201,6 +212,10 @@ func _plate_interval() -> float:
 ## at high speeds. Leave it 0 for the fixed years_per_tick (headless runs).
 func advance(years: float, years_per_second: float = 0.0) -> float:
 	var dt := _next_tick_years(years_per_second)
+	if hazards != null:
+		# Volcanoes, impacts and quakes happen on the planet clock, not on evolution's
+		# ticks: drawn first, for the time the ticks below are about to cover.
+		hazards.step(years, year + _pending + years)
 	_pending += years
 	var deadline := Time.get_ticks_usec() + int(bio.frame_budget_ms * 1000.0)
 	var finished := 0
@@ -241,6 +256,8 @@ func lag_years() -> float:
 func take_events() -> PackedStringArray:
 	var e := _events
 	_events = PackedStringArray()
+	if hazards != null:
+		e.append_array(hazards.take_events())
 	return e
 
 
@@ -279,6 +296,8 @@ func _begin_tick() -> void:
 		_refresh_environment()
 	elif due_env:
 		_refresh_environment()
+	if hazards != null:
+		_run_hazards()
 	if reg.living.is_empty():
 		_try_origin()
 	if reg.living.is_empty():
@@ -288,6 +307,93 @@ func _begin_tick() -> void:
 	_mig_count = 0
 	_flux_w += _f
 	_set_phase(Phase.GROW)
+
+
+## What the disasters since the last tick did to the air and terrain. (They
+## themselves are drawn each frame in advance(), on the planet clock.)
+func _run_hazards() -> void:
+	co2_percent = clampf(co2_percent + hazards.take_co2(), 0.0, 100.0)
+	if hazards.major_change or _terrain_stale:
+		hazards.major_change = false
+		_terrain_stale = false
+		set_terrain(plates.elev)
+	# A haze that has changed a lot since the climate was last solved needs a new solve.
+	var tau := hazards.haze_tau_life(year, _dt)
+	if absf(tau - _tau_applied) > maxf(0.03, 0.25 * _tau_applied):
+		_refresh_environment()
+
+
+## Kills a share of the life around a place: mortality (0..1) at the centre,
+## falling off toward radius_km; radius_km <= 0 means everywhere equally.
+## land / sea scale the death rate on land and in the sea.
+func disturb(dir: Vector3, radius_km: float, mortality: float, land := 1.0, sea := 1.0) -> void:
+	var rm: float = _cfg.radius_m()
+	var tile_km2 := 4.0 * PI * pow(rm / 1000.0, 2.0) / grid.count
+	var global := radius_km <= 0.0
+	var reach := maxf(radius_km, 0.6 * sqrt(tile_km2) * 1.07)
+	var cos_r := cos(minf(reach * 1000.0 / rm, PI))
+	var cover := 1.0 if global else clampf(PI * radius_km * radius_km / tile_km2, 0.0, 1.0)
+	var tiles := PackedInt32Array()
+	if global:
+		tiles.resize(grid.count)
+		for t in grid.count:
+			tiles[t] = t
+	else:
+		# Walk outward from the nearest tile, as far as the radius reaches.
+		var first := grid.nearest(dir)
+		tiles.append(first)
+		_hit_mark[first] = _hit_id + 1
+		_hit_id += 1
+		var head := 0
+		while head < tiles.size():
+			var u := tiles[head]
+			head += 1
+			for k in range(grid.nbr_start[u], grid.nbr_start[u + 1]):
+				var w := grid.nbr[k]
+				if _hit_mark[w] != _hit_id and grid.dirs[w].dot(dir) >= cos_r:
+					_hit_mark[w] = _hit_id
+					tiles.append(w)
+	for t in tiles:
+		var f := mortality
+		if not global:
+			var x := acos(clampf(grid.dirs[t].dot(dir), -1.0, 1.0)) * rm / 1000.0 / reach
+			f = mortality * (1.0 - 0.7 * x * x) * cover
+		f *= land if env.is_ocean[t] == 0 else sea
+		if f <= 0.0:
+			continue
+		var keep := 1.0 - minf(f, 1.0)
+		var base := t * slots
+		for k in slots:
+			if slot_species[base + k] >= 0:
+				slot_biomass[base + k] *= keep
+
+
+## Haze (optical depth) the climate was last solved with.
+func haze_tau() -> float:
+	return _tau_applied
+
+
+## Life lost to a tsunami's flooding of the coast: flood (m) per terrain vertex.
+func apply_flood(flood: PackedFloat32Array) -> int:
+	var hit := 0
+	for t in grid.count:
+		var depth := flood[t]
+		if depth <= 0.0:
+			continue
+		hit += 1
+		var keep := 1.0 - clampf(0.04 * depth, 0.02, 0.6)
+		var base := t * slots
+		for k in slots:
+			if slot_species[base + k] >= 0:
+				slot_biomass[base + k] *= keep
+	return hit
+
+
+## Terrain was changed from outside the tick (a manual disaster): redraw it
+## and rebuild the tiles at the next tick.
+func terrain_edited() -> void:
+	_terrain_stale = true
+	terrain_version += 1
 
 
 ## True once each time evolution time crosses a multiple of `interval` years
@@ -366,6 +472,9 @@ func _refresh_environment() -> void:
 	_update_atmosphere()
 	var age: float = _initial_age + year * PlanetConfig.YEAR_S / _cfg.star_lifetime_s()
 	_cfg.star_age_fraction = minf(age, 1.0)
+	if hazards != null:
+		_tau_applied = hazards.haze_tau_life(year, maxf(_dt, 1.0))
+		_cfg.aerosol_tau = _tau_applied
 	var climate := Climate.solve(_cfg, _insol, _prev_t)
 	_prev_t = climate["t_global"]
 	env.set_climate(grid, _cfg, climate, _insol, bio)

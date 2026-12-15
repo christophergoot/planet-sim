@@ -31,6 +31,7 @@ var version := 0                      ## Bumped every step that changes the terr
 var steps := 0
 var last_collisions := 0              ## Convergent vertices in the last step (debug)
 var last_ridges := 0
+var convergence := PackedFloat32Array()  ## Closing speed (m/yr) of the plates at each vertex in the last step; 0 elsewhere
 
 var _pole := PackedVector3Array()     ## Euler pole per plate
 var _omega := PackedFloat32Array()    ## Rotation rate (rad/yr) per plate
@@ -39,17 +40,20 @@ var _p_plate := PackedInt32Array()    ## -1 = dead (free slot)
 var _p_elev := PackedFloat32Array()
 var _p_cont := PackedByteArray()      ## 1 = continental crust
 var _p_cell := PackedInt32Array()     ## Vertex it was nearest to last step
+var _p_scar := PackedFloat32Array()   ## Impact depression (km) this crust still has to fill with sediment
 var _p_next := PackedInt32Array()     ## Next particle on the same vertex
 var _head := PackedInt32Array()       ## First particle per vertex
 var _free := PackedInt32Array()
 var _rng := RandomNumberGenerator.new()
 
 const CONTINENT_BASE_KM := 0.4        ## Erosion stops here: continents float
+const IMPACT_INFILL_PER_MYR := 0.03   ## Share of a crater's depth filled in per Myr
 
 var _water := 0.7
 var _depth := 11.0                    ## Deepest ocean (km)
 var _peak := 9.0                      ## Highest mountain (km)
 var bio                               ## BiosphereConfig (plate parameters)
+var _radius_m := 6.371e6
 
 
 ## planet_cfg: PlanetConfig; bio_cfg: BiosphereConfig; elevation: km per vertex.
@@ -58,13 +62,17 @@ func _init(planet_cfg, bio_cfg, elevation: PackedFloat32Array) -> void:
 	grid = TileGrid.new(PlanetGenerator.PLANET_SUBDIV)
 	_rng.seed = hash([bio_cfg.rng_seed, planet_cfg.terrain_seed, "plates"])
 	_water = clampf(planet_cfg.water_percent / 100.0, 0.0, 1.0)
+	_radius_m = planet_cfg.radius_m()
 	_depth = planet_cfg.terrain_height_km * 0.55
 	_peak = planet_cfg.terrain_height_km * 0.45
 	var n := grid.count
 	elev = elevation.duplicate()
 	vent.resize(n)
 	vertex_plate.resize(n)
+	convergence.resize(n)
 	_head.resize(n)
+	for v in n:
+		_head[v] = v   # One particle per vertex to begin with
 
 	# Plates: Voronoi cells around random seeds, with noisy (irregular) edges.
 	plate_count = maxi(bio.plate_count, 1)
@@ -95,6 +103,7 @@ func _init(planet_cfg, bio_cfg, elevation: PackedFloat32Array) -> void:
 	_p_elev = elev.duplicate()
 	_p_cont.resize(n)
 	_p_cell.resize(n)
+	_p_scar.resize(n)
 	_p_next.resize(n)
 	for v in n:
 		_p_cont[v] = 1 if elev[v] > -_depth * 0.3 else 0
@@ -176,6 +185,7 @@ func step(dt: float) -> void:
 	uplift.resize(n)
 	last_collisions = 0
 	last_ridges = 0
+	convergence.fill(0.0)
 	var pe := _p_elev
 	var pc := _p_cont
 	for v in n:
@@ -207,6 +217,8 @@ func step(dt: float) -> void:
 				if plate[j] != wp:
 					if pc[j] == 1 and pc[win] == 1:
 						both_cont = true
+					var closing := (_velocity(wp, dirs[v]) - _velocity(plate[j], dirs[v])).length() * _radius_m
+					convergence[v] = maxf(convergence[v], closing)
 					_kill(j)
 				j = jn
 			uplift[v] = coll_up if both_cont else arc_up * (1.0 if any_cont else 0.5)
@@ -273,6 +285,7 @@ func step(dt: float) -> void:
 	var base := CONTINENT_BASE_KM
 	var sink := 1.0 - exp(-bio.subsidence_per_myr * myr)
 	var erode := 1.0 - exp(-bio.erosion_per_myr * myr)
+	var infill := 1.0 - exp(-IMPACT_INFILL_PER_MYR * myr)
 	for k in pe.size():
 		if plate[k] < 0:
 			continue
@@ -280,6 +293,11 @@ func step(dt: float) -> void:
 			pe[k] += (abyss - pe[k]) * sink
 		elif pe[k] > base:
 			pe[k] -= (pe[k] - base) * erode
+		if _p_scar[k] > 0.0:
+			# Impact craters fill with sediment and collapse debris.
+			var fill := _p_scar[k] * infill
+			pe[k] += fill
+			_p_scar[k] -= fill
 	# Slopes: land standing above its neighbours slumps toward their average,
 	# which spreads collision uplift into mountain ranges instead of spikes.
 	var slump := 1.0 - exp(-bio.slope_smoothing_per_myr * myr)
@@ -342,6 +360,32 @@ func tile_plates(tile_count: int) -> PackedInt32Array:
 	return vertex_plate.slice(0, tile_count)
 
 
+## Raises (or, if negative, lowers) the crust at vertex v by dkm kilometres:
+## a volcano's cone, an impact crater, an ejecta blanket. Edits the particle
+## too, so the change is carried along with the plate. Sea level is not
+## re-solved here (the next step does it). scar: the part of a lowering that
+## sediment fills in again over time (craters).
+func add_relief(v: int, dkm: float, scar := 0.0) -> void:
+	var k := _head[v]
+	if k < 0 or _p_plate[k] < 0 or dkm == 0.0:
+		return
+	var e := clampf(_p_elev[k] + dkm, -_depth * 1.1, _peak * 1.3)
+	var applied := e - _p_elev[k]
+	_p_elev[k] = e
+	elev[v] += applied
+	if _p_elev[k] > 0.0:
+		_p_cont[k] = 1
+	if scar > 0.0 and applied < 0.0:
+		_p_scar[k] += minf(scar, -applied)
+	version += 1
+
+
+## Lights up the vent energy at vertex v (impact melt, a new volcano).
+func heat(v: int, energy: float) -> void:
+	vent[v] = maxf(vent[v], clampf(energy, 0.0, 1.0))
+	version += 1
+
+
 func _raise(k: int, up: float) -> void:
 	if k < 0 or _p_plate[k] < 0:
 		return
@@ -372,6 +416,7 @@ func _spawn(d: Vector3, plate: int, e: float, v: int) -> int:
 		_p_elev.append(e)
 		_p_cont.append(0)
 		_p_cell.append(v)
+		_p_scar.append(0.0)
 		_p_next.append(-1)
 	else:
 		k = _free[_free.size() - 1]
@@ -381,5 +426,6 @@ func _spawn(d: Vector3, plate: int, e: float, v: int) -> int:
 		_p_elev[k] = e
 		_p_cont[k] = 0
 		_p_cell[k] = v
+		_p_scar[k] = 0.0
 		_p_next[k] = -1
 	return k

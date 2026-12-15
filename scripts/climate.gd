@@ -236,6 +236,9 @@ static func _state(cfg, table: Dictionary, t: float) -> Dictionary:
 	# Methane above ~0.1% makes an orange organic haze that reflects sunlight
 	# (Titan; maybe the early Earth): an anti-greenhouse.
 	albedo = lerpf(albedo, ALBEDO_THICK, 0.35 * methane_haze(cfg))
+	# Volcanic sulphate and impact dust: tau 0.15 (Pinatubo) cools ~0.5 K,
+	# a few tau (a supervolcano) years of deep cold.
+	albedo = lerpf(albedo, ALBEDO_THICK, 1.0 - exp(-0.12 * maxf(cfg.aerosol_tau, 0.0)))
 	# A steam-thick atmosphere is cloudy and bright too.
 	albedo = lerpf(albedo, ALBEDO_THICK, 0.7 * clampf(float(tau["h2o"]) / 50.0, 0.0, 1.0))
 

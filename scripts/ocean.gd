@@ -8,6 +8,7 @@ extends MeshInstance3D
 
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 const SUBDIV := 4  ## 5,120 triangles
+const WAVE_TINT_FULL := 0.02  ## Wave height (display units) drawn fully tinted
 
 const OCEAN_SHADER := """
 shader_type spatial;
@@ -23,6 +24,9 @@ void vertex() {
 void fragment() {
 	float ice = frozen(temp_at(UV.x));
 	ALBEDO = mix(water.rgb, ice_color, ice);
+	// A tsunami passing: crests (COLOR.r) glow pale, troughs (COLOR.g) darken.
+	ALBEDO = mix(ALBEDO, vec3(0.75, 0.92, 1.0), clamp(COLOR.r, 0.0, 1.0) * 0.85);
+	ALBEDO *= 1.0 - clamp(COLOR.g, 0.0, 1.0) * 0.6;
 	ALPHA = mix(water.a, 1.0, ice);
 	ROUGHNESS = mix(0.15, 0.75, ice);
 	SPECULAR = mix(0.7, 0.3, ice);
@@ -40,6 +44,7 @@ var _face_lat: PackedVector2Array
 var shader_material: ShaderMaterial
 var _base_radius := 1.0
 var _mesh := ArrayMesh.new()
+var _wave := PackedFloat32Array()   ## Extra height per vertex (display units): a tsunami passing
 
 
 func _init() -> void:
@@ -62,6 +67,16 @@ func set_base_radius(radius: float) -> void:
 	update_tides([])
 
 
+## A tsunami's water height per ocean vertex (display units), or an empty array for none.
+func set_waves(heights: PackedFloat32Array) -> void:
+	_wave = heights
+
+
+## Number of vertices of the sea shell (the size set_waves wants).
+func vertex_count() -> int:
+	return _unit.size()
+
+
 ## bulges: Array of {"dir": Vector3 (unit, toward the moon), "amp": float (display units)}.
 ## Each moon raises the equilibrium tide h = amp * (3cos^2(theta) - 1) / 2:
 ## high water under the moon and on the far side, low water in between.
@@ -74,6 +89,7 @@ func update_tides(bulges: Array) -> void:
 	var nb := dirs.size()
 
 	var n := _unit.size()
+	var has_wave := _wave.size() == n
 	var pos := PackedVector3Array()
 	pos.resize(n)
 	for i in n:
@@ -82,8 +98,19 @@ func update_tides(bulges: Array) -> void:
 		for k in nb:
 			var c := u.dot(dirs[k])
 			h += amps[k] * (1.5 * c * c - 0.5)
+		if has_wave:
+			h += _wave[i]
 		pos[i] = u * (_base_radius + h)
 
+	# Per-face colour carries the wave tint (zero when the sea is calm).
+	var tint := PackedColorArray()
+	tint.resize(_tris.size() / 3)
+	tint.fill(Color(0, 0, 0, 1))
+	if has_wave:
+		for f in tint.size():
+			var w := (_wave[_tris[f * 3]] + _wave[_tris[f * 3 + 1]] + _wave[_tris[f * 3 + 2]]) / 3.0
+			var a := absf(w) / WAVE_TINT_FULL
+			tint[f] = Color(a if w > 0.0 else 0.0, a if w < 0.0 else 0.0, 0.0, 1.0)
 	_mesh.clear_surfaces()
 	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,
-			PlanetGenerator.flat_arrays(pos, _tris, PackedColorArray(), _face_lat))
+			PlanetGenerator.flat_arrays(pos, _tris, tint, _face_lat))

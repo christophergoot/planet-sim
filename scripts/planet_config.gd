@@ -87,6 +87,11 @@ func reset_earth_like() -> void:
 	moons.append(default_moon(0))
 
 
+## Sunlight-blocking haze (optical depth) from volcanoes and impacts. Runtime
+## state set by the life simulation; not a setting and not copied by clone().
+var aerosol_tau := 0.0
+
+
 ## Independent copy (moons included), used to remember the planet as it was locked in.
 func clone() -> Resource:
 	var c: Resource = get_script().new()
