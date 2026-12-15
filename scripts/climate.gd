@@ -32,6 +32,9 @@ const ALBEDO_LAND := 0.22
 const ALBEDO_ICE := 0.60
 const ALBEDO_CLOUD := 0.45
 const ALBEDO_THICK := 0.75     ## Very thick atmospheres (Venus) reflect most light
+## Share of the planet's albedo that moves to ice's when the continental ice sheets
+## are at their fullest (cfg.glacial_ice = 1); the Last Glacial Maximum was ~5 K colder.
+const GLACIAL_ALBEDO_SHARE := 0.10
 
 
 ## Latitude (degrees) of band i's centre.
@@ -102,7 +105,7 @@ static func orbit_position(cfg, m: float) -> Dictionary:
 		ecc_anom -= (ecc_anom - e * sin(ecc_anom) - m) / (1.0 - e * cos(ecc_anom))
 	var nu := 2.0 * atan2(sqrt(1.0 + e) * sin(ecc_anom * 0.5), sqrt(1.0 - e) * cos(ecc_anom * 0.5))
 	var r := 1.0 - e * cos(ecc_anom)  # In units of a
-	var perihelion := deg_to_rad(cfg.PERIHELION_LONGITUDE_DEG)
+	var perihelion := deg_to_rad(cfg.perihelion_deg)
 	return {"longitude": fposmod(nu + perihelion, TAU), "flux_factor": 1.0 / (r * r)}
 
 
@@ -241,6 +244,9 @@ static func _state(cfg, table: Dictionary, t: float) -> Dictionary:
 	albedo = lerpf(albedo, ALBEDO_THICK, 1.0 - exp(-0.12 * maxf(cfg.aerosol_tau, 0.0)))
 	# A steam-thick atmosphere is cloudy and bright too.
 	albedo = lerpf(albedo, ALBEDO_THICK, 0.7 * clampf(float(tau["h2o"]) / 50.0, 0.0, 1.0))
+	# Continental ice sheets of a glacial period (scripts/glacial.gd): bright, and
+	# stand-in for the CO2 and dust changes that came with them.
+	albedo = lerpf(albedo, ALBEDO_ICE, GLACIAL_ALBEDO_SHARE * clampf(cfg.glacial_ice, 0.0, 1.0) * can_freeze)
 
 	var t_eq := pow(cfg.mean_flux() * (1.0 - albedo) / (4.0 * SIGMA), 0.25)
 	var t_model := t_eq * pow(1.0 + 0.75 * float(tau["total"]), 0.25)

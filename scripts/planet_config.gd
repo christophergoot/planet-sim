@@ -91,6 +91,12 @@ func reset_earth_like() -> void:
 ## state set by the life simulation; not a setting and not copied by clone().
 var aerosol_tau := 0.0
 
+## Ice-age state, set by scripts/glacial.gd while the planet runs (runtime, not a
+## setting). glacial_ice: continental ice-sheet volume, 0 (none) .. 1 (full glacial
+## maximum). perihelion_deg: where the orbit's closest point lies; it precesses.
+var glacial_ice := 0.0
+var perihelion_deg := PERIHELION_LONGITUDE_DEG
+
 
 ## Independent copy (moons included), used to remember the planet as it was locked in.
 func clone() -> Resource:

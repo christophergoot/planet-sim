@@ -36,6 +36,7 @@ const PlanetConfig = preload("res://scripts/planet_config.gd")
 const Plates = preload("res://scripts/geology/plates.gd")
 const Hazards = preload("res://scripts/geology/hazards.gd")
 const Chemistry = preload("res://scripts/chemistry.gd")
+const Glacial = preload("res://scripts/glacial.gd")
 
 const G := Genome.SIZE
 ## Limbs gene / body size gene from which a population counts as a limbed creature
@@ -45,6 +46,7 @@ const LIMB_MIN_SIZE := 0.5
 const SALT_WIDTH := 0.25
 const MAX_MUTATIONS_PER_TICK := 4   ## Mutation events one population can have in a tick
 const HISTORY_MAX := 1200
+const SEA_LEVEL_STEP_M := 10.0   ## Sea level moves the tiles' coastlines in steps this big
 const CHUNK := 32             ## Tiles between budget checks
 
 enum Phase { IDLE, GROW, MIGRATE, MEANS, SPECIATE, CENSUS }
@@ -54,6 +56,7 @@ var grid: TileGrid
 var env: TileEnvironment
 var reg: SpeciesRegistry
 var rng := RandomNumberGenerator.new()
+var glacial                   ## Glacial (ice ages), or null when bio.ice_ages_enabled is off
 
 var slots := 8
 var slot_species := PackedInt32Array()
@@ -139,6 +142,8 @@ var _endosymbioses := 0
 var _sea_l := 0.0             ## Litres of ocean (water is conserved: sea level follows the water share)
 var _air_mol := 0.0           ## Moles of gas in the whole atmosphere
 var _alk := 0.0               ## Ocean alkalinity (eq/L)
+var _terrain_raw := PackedFloat32Array()   ## Terrain elevation as given (km), before the sea level is applied
+var _sea_applied_m := 0.0     ## Sea level (m, <= 0) the tiles' land and sea were built with
 var _ocean_k := 288.0         ## Sea temperature the carbon bookkeeping was last at
 var _ch4_src0 := 0.0          ## Background methane source (ppm/yr) that keeps the starting air in balance
 var _meth := PackedFloat32Array()    ## 1 for anaerobic, non-oxygenic populations (methanogens), per slot
@@ -152,6 +157,8 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	_dt = bio.years_per_tick
 	_cfg = planet_cfg.clone()
 	_initial_age = _cfg.star_age_fraction
+	if bio.ice_ages_enabled:
+		glacial = Glacial.new(_cfg)
 	rng.seed = hash([bio.rng_seed, planet_cfg.terrain_seed])
 	grid = TileGrid.new()
 	env = TileEnvironment.new(grid.count)
@@ -185,6 +192,8 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 			hazards.disturbance = disturb
 	set_terrain(terrain_elev)
 	_insol = Climate.insolation_table(_cfg)
+	if glacial != null:
+		glacial.start(float(Climate.solve(_cfg, _insol)["t_global"]), _cfg)
 	o2_percent = _cfg.o2_percent
 	co2_percent = _cfg.co2_percent
 	_co2_ref = maxf(co2_percent, 1.0e-4)
@@ -198,14 +207,26 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 
 ## New terrain (elevation per terrain vertex, km): rebuilds tile habitats.
 func set_terrain(terrain_elev: PackedFloat32Array) -> void:
-	var elev := terrain_elev.slice(0, grid.count)
+	_terrain_raw = terrain_elev
+	_apply_terrain(true)
+
+
+## Builds the tiles from the stored terrain, with the sea as low as the ice sheets
+## leave it. new_terrain: the land itself changed (not just the sea level).
+func _apply_terrain(new_terrain: bool) -> void:
+	var elev := _terrain_raw.slice(0, grid.count)
+	if _sea_applied_m != 0.0:
+		var lift := -_sea_applied_m / 1000.0   # A lower sea leaves the land higher (km)
+		for i in elev.size():
+			elev[i] += lift
 	var vents: PackedFloat32Array
 	if plates != null:
 		vents = plates.tile_vents(grid.count)
 	else:
 		vents = TileEnvironment.procedural_vents(grid, elev, _cfg.terrain_seed)
 	env.set_terrain(grid, elev, vents)
-	terrain_version += 1
+	if new_terrain:
+		terrain_version += 1
 
 
 func _plate_interval() -> float:
@@ -294,6 +315,9 @@ func _begin_tick() -> void:
 	var due_env := _boundary(0, bio.environment_interval_ticks * ref)
 	_due_spec = _boundary(1, bio.speciation_interval_ticks * ref)
 	_due_hist = _boundary(2, bio.history_interval_ticks * ref)
+	var refreshed := false
+	if glacial != null:
+		refreshed = _step_glacial()
 	if plates != null and year >= _next_plate_year:
 		# A long tick can span more than the crust may move in one step (half a
 		# vertex): take it in equal sub-steps. One step when the span is short enough.
@@ -307,7 +331,7 @@ func _begin_tick() -> void:
 		_next_plate_year = year + _plate_interval()
 		set_terrain(plates.elev)
 		_refresh_environment()
-	elif due_env:
+	elif due_env and not refreshed:
 		_refresh_environment()
 	if hazards != null:
 		_run_hazards()
@@ -488,9 +512,45 @@ func _refresh_environment() -> void:
 	if hazards != null:
 		_tau_applied = hazards.haze_tau_life(year, maxf(_dt, 1.0))
 		_cfg.aerosol_tau = _tau_applied
+	if glacial != null:
+		glacial.apply(_cfg)   # The orbit cycles, so the sunlight table is rebuilt too
+		_insol = Climate.insolation_table(_cfg)
+		# Sea level follows the ice sheets (in steps, as rebuilding the tiles isn't free).
+		if absf(glacial.sea_level_m() - _sea_applied_m) >= SEA_LEVEL_STEP_M:
+			_sea_applied_m = glacial.sea_level_m()
+			_apply_terrain(false)
 	var climate := Climate.solve(_cfg, _insol, _prev_t)
 	_prev_t = climate["t_global"]
 	env.set_climate(grid, _cfg, climate, _insol, bio)
+
+
+## Moves the ice sheets on to the present (the orbit cycles faster than the
+## environment is refreshed). Returns true if it refreshed the environment.
+func _step_glacial() -> bool:
+	_events.append_array(glacial.advance(year, _prev_t, _cfg))
+	if glacial.last_onsets > 0 and bio.glacial_mortality > 0.0:
+		_glacial_stress(mini(glacial.last_onsets, 3))
+	if absf(glacial.ice - _cfg.glacial_ice) >= 0.03:
+		_refresh_environment()
+		return true
+	return false
+
+
+## Life lost when a glacial period begins: the cold and the ice take most at the
+## poles and little in the tropics; the sea buffers it.
+func _glacial_stress(onsets: int) -> void:
+	for t in grid.count:
+		var w := clampf((absf(grid.lat_deg[t]) - 25.0) / 55.0, 0.0, 1.0)
+		if w <= 0.0:
+			continue
+		var loss := 1.0 - pow(1.0 - bio.glacial_mortality * w * w, float(onsets))
+		if env.is_ocean[t] == 1:
+			loss *= 0.4
+		var keep := 1.0 - loss
+		var base := t * slots
+		for k in slots:
+			if slot_species[base + k] >= 0:
+				slot_biomass[base + k] *= keep
 
 
 ## Life changes the air. O2 comes from oxygenic photosynthesis (land plants

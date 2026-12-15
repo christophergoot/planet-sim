@@ -245,6 +245,14 @@ extends Resource
 @export var hazards_enabled: bool = true
 @export var hazard_rate_scale: float = 1.0
 
+@export_group("Ice ages")
+## Orbital cycles grow and melt ice sheets (scripts/glacial.gd): the climate follows,
+## and the sea falls by up to 120 m at a glacial maximum.
+@export var ice_ages_enabled: bool = true
+## Share of the life at the poles lost each time a glacial period begins (it fades
+## to nothing by 25° latitude; the sea loses 40% of this).
+@export var glacial_mortality: float = 0.15
+
 @export_group("Plates")
 ## Drift the continents (scripts/geology/plates.gd). Off = static terrain.
 @export var plates_enabled: bool = true

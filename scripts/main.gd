@@ -457,7 +457,11 @@ func _reset_year() -> void:
 ## current tilt and orbit); otherwise continue from the current climate, so a
 ## frozen or overheated planet stays that way until it is pushed far enough.
 func _update_climate(fresh: bool) -> void:
-	if fresh or _insolation.is_empty():
+	# While life runs, the ice-age cycles (orbit and ice sheets) set the sunlight.
+	var glacial = _biosphere.glacial if (_biosphere != null and _phase == Phase.RUNNING) else null
+	if glacial != null:
+		glacial.apply(cfg)
+	if fresh or _insolation.is_empty() or glacial != null:
 		_insolation = Climate.insolation_table(cfg)
 	var prev := -1.0 if (fresh or _climate.is_empty()) else float(_climate["t_global"])
 	cfg.aerosol_tau = _haze_now()
@@ -528,6 +532,7 @@ func _stop_life() -> void:
 	_end_tsunami()
 	_biosphere = null
 	cfg.aerosol_tau = 0.0
+	cfg.glacial_ice = 0.0
 	_disarm_hazard()
 	_life_throttled = false
 	_life_panel.set_tree_visible(false)
@@ -919,6 +924,12 @@ func _climate_readout(lines: PackedStringArray, running: bool) -> void:
 		lines.append("Seasons at %s: %s to %s" % [pair[1], _fmt_c(lo), _fmt_c(hi)])
 	if cfg.water_percent > 0.0:
 		lines.append("Ice cover: %d%% of the surface" % roundi(float(c["ice_fraction"]) * 100.0))
+		if running and _biosphere != null and _biosphere.glacial != null:
+			var ice_age: String = _biosphere.glacial.status_text()
+			if ice_age != "":
+				lines.append(ice_age)
+			lines.append("Orbit now: tilt %.1f°, eccentricity %.3f (both cycle slowly, and the tilt, the orbit and its closest point set when ice ages come)" % [
+					cfg.axial_tilt_deg, cfg.eccentricity])
 		if cfg.pressure_atm < 0.00604:
 			lines.append("Air pressure is below water's triple point: ice turns straight to vapour, no liquid water.")
 		else:

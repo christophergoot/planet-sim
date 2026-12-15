@@ -348,6 +348,41 @@ winds, currents and water loss are not simulated.
 With the default Earth-like settings this gives g ≈ 9.8 m/s², a 27.3-day month
 and a ±0.36 m lunar tide, matching the real values.
 
+### Ice ages
+
+`scripts/glacial.gd` adds slow orbital cycles and the ice sheets they grow (it
+runs inside the life simulation, so it starts at lock-in and follows evolution time).
+
+- **Orbital cycles (Milankovitch).** The axial tilt wobbles (41,000-year period,
+  ±1.2° with a moon to steady it, ±4° without one), the eccentricity beats with
+  95,000-, 124,000- and 400,000-year periods, and the closest point of the orbit
+  circles it every 21,000 years (precession). At lock-in the orbit is exactly the
+  one the planet was given. The climate's sunlight table is rebuilt as they change.
+- **Ice sheets.** Ice volume grows when northern summers at 65° are weak and the
+  planet is cool, and melts when they are strong or it is warm. It grows slowly and
+  melts fast, giving the sawtooth of real glacial cycles, and ice cools the planet
+  by up to ~5 K (albedo), which amplifies the cycles. A warm planet never grows
+  ice sheets and a cold one stays glaciated; planets without water have none.
+- **Ice age eras** (like the last 2.6 million years on Earth) are when the average
+  ice stays high, so glacial periods keep coming back. The log notes when one
+  begins and ends. At a slow clock the first few glacial periods are logged one
+  by one; after that, and at speed, short summaries are logged instead.
+- **Sea level** falls by up to 120 m at a glacial maximum, which moves the coasts
+  of the life tiles (shelf seas become land) in 10 m steps.
+- **Life** loses up to `glacial_mortality` (15%) of its biomass at the poles each
+  time a glacial period begins, fading to nothing by 25° latitude. The cold itself
+  already shifts the temperature life feels.
+- **Readout.** The Physics readout shows the glacial state, the ice sheets, the sea
+  level and the current tilt and eccentricity. Turn the whole thing off with
+  `ice_ages_enabled` in `config/biosphere.tres`.
+
+Not modelled: where the land is (ice sheets are assumed to find high-latitude
+land), the CO2 that ice ages pump in and out of the sea, and the ocean in the 3D
+view dropping with the sea level (only the life tiles' coastlines move).
+
+`godot --headless -s tools/glacial_headless.gd` checks the cycles (periods, ice
+range, temperature swing, warm/cold/dry planets, call cost).
+
 ### Chemistry
 
 `scripts/chemistry.gd` holds the chemistry; `scripts/life/biosphere.gd` runs it
@@ -409,6 +444,7 @@ scripts/moon_body.gd        # Kepler orbit, tidally locked moon
 scripts/sun_body.gd         # Sunlight and the star's disc in the sky
 scripts/atmosphere_shell.gd # Atmosphere glow and haze
 scripts/climate.gd          # Energy-balance climate: temperature, seasons, ice
+scripts/glacial.gd          # Ice ages: orbital cycles, ice sheets, sea level
 scripts/chemistry.gd        # Ocean carbonate system (pH, CO2 buffering) and methane lifetime
 scripts/tidal_evolution.gd  # Long-term spin and orbit evolution, events
 scripts/time_format.gd      # Clock, speed and duration formatting
@@ -452,6 +488,12 @@ values. Same arguments give the same checksum.
 ```bash
 godot --headless -s tools/plates_headless.gd
 ```
+
+```bash
+godot --headless -s tools/glacial_headless.gd
+```
+
+checks the ice-age cycles (add `-- --verbose` to watch the orbit and ice).
 
 prints relief, collisions and ridges every 100 million years.
 
