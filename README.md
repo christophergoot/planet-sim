@@ -489,13 +489,13 @@ values. Same arguments give the same checksum.
 godot --headless -s tools/plates_headless.gd
 ```
 
+prints relief, collisions and ridges every 100 million years.
+
 ```bash
 godot --headless -s tools/glacial_headless.gd
 ```
 
 checks the ice-age cycles (add `-- --verbose` to watch the orbit and ice).
-
-prints relief, collisions and ridges every 100 million years.
 
 ```bash
 godot --headless -s tools/hazards_headless.gd
