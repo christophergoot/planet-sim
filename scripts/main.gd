@@ -15,6 +15,8 @@ const ControlPanel = preload("res://scripts/control_panel.gd")
 const TidalEvolution = preload("res://scripts/tidal_evolution.gd")
 const TimeFormat = preload("res://scripts/time_format.gd")
 const Climate = preload("res://scripts/climate.gd")
+const Weather = preload("res://scripts/weather.gd")
+const CloudShell = preload("res://scripts/cloud_shell.gd")
 const SunBody = preload("res://scripts/sun_body.gd")
 const AtmosphereShell = preload("res://scripts/atmosphere_shell.gd")
 const Biosphere = preload("res://scripts/life/biosphere.gd")
@@ -80,6 +82,8 @@ var _events := PackedStringArray()
 var _orbit_m := 0.0               ## Planet's mean anomaly: where it is in its year
 var _insolation: Dictionary       ## Climate.insolation_table() for this planet
 var _climate: Dictionary          ## Climate.solve() result
+var _weather: Dictionary          ## Weather.solve() result: rain and zones for this climate
+var _clouds: CloudShell           ## Clouds and storms, turning with the planet
 var _regime := ""
 var _initial_climate: Dictionary  ## The climate when the planet was locked in
 
@@ -130,6 +134,8 @@ func _ready() -> void:
 	_planet_mat = PlanetGenerator.planet_material()
 	_planet_mesh.material_override = _planet_mat
 	_planet_pivot.add_child(_planet_mesh)
+	_clouds = CloudShell.new()
+	_planet_pivot.add_child(_clouds)
 
 	_ocean = Ocean.new()
 	_ocean.name = "Ocean"
@@ -216,6 +222,7 @@ func _process(delta: float) -> void:
 
 	if dt_sim > 0.0:
 		_animate(dt_sim, MAX_VISUAL_RATE * delta)
+	_clouds.advance(delta)
 	_update_sky()
 	_update_camera()
 	_update_planet_hover()
@@ -420,6 +427,7 @@ func _regenerate_planet() -> void:
 	# Just above the highest possible peak (terrain is drawn exaggerated).
 	var peak := cfg.terrain_height_km * 0.45 * cfg.vertical_exaggeration / KM_PER_UNIT
 	_atmosphere.set_radius(r, r * 1.035 + peak)
+	_clouds.set_radius(r * 1.012 + peak)
 	_update_climate(true)
 	_sync_moons()
 
@@ -466,6 +474,7 @@ func _update_climate(fresh: bool) -> void:
 	var prev := -1.0 if (fresh or _climate.is_empty()) else float(_climate["t_global"])
 	cfg.aerosol_tau = _haze_now()
 	_climate = Climate.solve(cfg, _insolation, prev)
+	_weather = Weather.solve(cfg, _climate, _insolation)
 	var regime: String = _climate["regime"]
 	if _phase == Phase.RUNNING and not fresh and regime != _regime:
 		_log_event("Climate changed to %s (average %s)." % [regime.to_lower(), _fmt_c(_climate["t_global"])])
@@ -487,6 +496,8 @@ func _update_sky() -> void:
 	var dir := Basis(Vector3.RIGHT, tilt) * Vector3(cos(lon), 0.0, -sin(lon))
 	_sun.set_direction(dir)
 	_atmosphere.set_sun_direction(dir)
+	_clouds.set_sun_direction(dir)
+	_clouds.configure(cfg, Weather.sky_at(cfg, _climate, _weather, _orbit_m / TAU))
 
 	var temps: PackedFloat32Array
 	if cfg.water_percent <= 0.0:
@@ -899,6 +910,25 @@ func _star_readout(lines: PackedStringArray, running: bool) -> void:
 	lines.append("Habitable zone: %s–%s AU (%s)" % [_fmt_au(hz.x), _fmt_au(hz.y), where])
 
 
+## Rain, storms and the climate zones from pole to pole.
+func _weather_readout(lines: PackedStringArray) -> void:
+	if _weather.is_empty():
+		return
+	if not _weather["active"]:
+		lines.append("Weather: none (no liquid water to rain)")
+	else:
+		var storms := 0
+		var sky := Weather.sky_at(cfg, _climate, _weather, _orbit_m / TAU)
+		for v in sky["storm"]:
+			if v > 0.15:
+				storms += 1
+		lines.append("Weather: %d rain belts per hemisphere, %s now" % [int(_weather["cells"]),
+				"storms in %d of 18 latitude bands" % storms if storms > 0 else "no big storms"])
+	lines.append("Climate zones:")
+	for l in Weather.zone_lines(_weather):
+		lines.append("  " + l)
+
+
 func _climate_readout(lines: PackedStringArray, running: bool) -> void:
 	var c := _climate
 	var t: float = c["t_global"]
@@ -922,6 +952,7 @@ func _climate_readout(lines: PackedStringArray, running: bool) -> void:
 			lo = minf(lo, v)
 			hi = maxf(hi, v)
 		lines.append("Seasons at %s: %s to %s" % [pair[1], _fmt_c(lo), _fmt_c(hi)])
+	_weather_readout(lines)
 	if cfg.water_percent > 0.0:
 		lines.append("Ice cover: %d%% of the surface" % roundi(float(c["ice_fraction"]) * 100.0))
 		if running and _biosphere != null and _biosphere.glacial != null:

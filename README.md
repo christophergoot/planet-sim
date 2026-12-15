@@ -348,6 +348,26 @@ winds, currents and water loss are not simulated.
 With the default Earth-like settings this gives g ≈ 9.8 m/s², a 27.3-day month
 and a ±0.36 m lunar tide, matching the real values.
 
+### Weather and climate zones
+
+`scripts/weather.gd` turns the temperatures into rain, and `scripts/cloud_shell.gd`
+draws it: a cloud layer that turns with the planet, with storms you can watch.
+
+- **Rain belts.** Rain falls where air rises: a tropical belt that follows the sun
+  through the seasons (more tilt, wider swing), dry belts about one cell out (the
+  subtropical deserts) and wet mid-latitudes. Fast spin makes narrower cells and
+  more belts (a 6 h day gives five per hemisphere); slow spin makes one wide cell.
+- **Moisture.** Warm air holds about 6% more water per K, so hot planets are wetter
+  and cold ones drier. No liquid water (below 0.006 atm, or boiling) means no rain.
+- **Zones.** Each latitude band is named from its yearly temperature and rain: ice
+  cap, tundra, cold desert, boreal forest, temperate, steppe, desert, savanna,
+  rainforest. The Physics readout lists them from pole to pole.
+- **Storms.** Heavy rain over warm bands, and fronts near 50°, make dark storm
+  cells with falling rain (snow when below freezing) and lightning in the warm
+  ones. Steam worlds are overcast; airless and dry worlds have no clouds.
+
+`godot --headless -s tools/weather_headless.gd` prints the zones for several planets.
+
 ### Ice ages
 
 `scripts/glacial.gd` adds slow orbital cycles and the ice sheets they grow (it
@@ -445,6 +465,8 @@ scripts/sun_body.gd         # Sunlight and the star's disc in the sky
 scripts/atmosphere_shell.gd # Atmosphere glow and haze
 scripts/climate.gd          # Energy-balance climate: temperature, seasons, ice
 scripts/glacial.gd          # Ice ages: orbital cycles, ice sheets, sea level
+scripts/weather.gd          # Rain belts, storms and climate zones
+scripts/cloud_shell.gd      # Clouds, rain and snow storms drawn over the planet
 scripts/chemistry.gd        # Ocean carbonate system (pH, CO2 buffering) and methane lifetime
 scripts/tidal_evolution.gd  # Long-term spin and orbit evolution, events
 scripts/time_format.gd      # Clock, speed and duration formatting
