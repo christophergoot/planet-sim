@@ -30,9 +30,10 @@ func setup(dir: Vector3, planet_radius: float, kind: String, size: float) -> voi
 	_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_mat.cull_mode = BaseMaterial3D.CULL_BACK
+	_mat.render_priority = 10
 	material_override = _mat
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	position = dir * planet_radius
+	position = dir * planet_radius * 1.01
 	_max_radius = planet_radius * (0.012 + 0.11 * size)
 	_life = 1.8 + 1.8 * size
 	scale = Vector3.ONE * 0.01
