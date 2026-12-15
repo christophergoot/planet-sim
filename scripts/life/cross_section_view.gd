@@ -66,6 +66,7 @@ var _cell := -1                       ## Cell shown in the cell scene
 var _scene_tex: ImageTexture          ## Static backdrop of the cell scene
 var _scene_cell := -1
 var _vent_tops: Array[Vector2] = []   ## Where bubbles rise from (scene pixels)
+var _vent_shape: Array[Vector3] = []   ## Per chimney: height, top half width, wobble phase
 var _vent_feet: Array[Vector3] = []   ## Foot of each chimney: x, floor y, half width (scene pixels)
 var _floor_y := PackedFloat32Array()  ## Ground height per scene column
 var _orgs: Array = []                 ## [species id, index, colour] per creature drawn
@@ -475,6 +476,7 @@ func _build_scene() -> void:
 	_scene_cell = t
 	_vent_tops.clear()
 	_vent_feet.clear()
+	_vent_shape.clear()
 	_scene_ocean = env.is_ocean[t] == 1
 	var depth: float = env.depth_km[t]
 	var vent: float = env.vent[t]
@@ -540,6 +542,7 @@ func _build_scene() -> void:
 		var top_y := base_y - h
 		_vent_tops.append(Vector2(cx, top_y))
 		_vent_feet.append(Vector3(cx, base_y - 6.0, w_base))
+		_vent_shape.append(Vector3(h, w_top, phase))
 		for y in range(int(top_y), mini(int(base_y), SH)):
 			if y < 0:
 				continue
@@ -652,6 +655,27 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 		return
 	for vi in _vent_feet.size():
 		var foot := _vent_feet[vi]
+		# The mat also climbs the chimney itself, thickest at the foot and
+		# patchier higher up, hugging the flanks where the vent water seeps out.
+		var sh := _vent_shape[vi]
+		var ch_base := foot.y + 6.0
+		var reach := sh.x * (0.2 + 0.75 * mat)
+		for y in range(int(ch_base - reach), int(ch_base)):
+			if y < 0 or y >= SH:
+				continue
+			var up := (ch_base - float(y)) / reach   # 0 at the foot, 1 at the mat's upper limit
+			var rel := (float(y) - (ch_base - sh.x)) / sh.x
+			var hw := sh.y + (foot.z - sh.y) * pow(rel, 0.8) + 2.6 * sin(rel * sh.x / 7.0 + sh.z)
+			for side: float in [-1.0, 1.0]:
+				for k in 3:
+					var hh := _hash(y * 3 + k, vi * 2 + int(side > 0.0), _cell + 77)
+					if float(hh % 100) / 100.0 > (1.0 - up * 0.8) * (0.75 + 0.25 * mat):
+						continue
+					var px := foot.x + side * (hw - float(k) * 1.5 + float((hh / 100) % 3))
+					var cc: Color = [Color("#6fb54a"), Color("#d77aa5"), Color("#8a3f7a")][(hh / 1000) % 3]
+					if (hh / 17) % 5 == 0:
+						cc = Color("#f2d230")   # Yellow sulphur growth
+					_canvas.draw_rect(Rect2(at.call(Vector2(px, float(y))), Vector2(sc * 2.0, sc)), cc)
 		var span := 16.0 + mat * 56.0
 		for x in range(int(foot.x - span), int(foot.x + span) + 1):
 			if x < 0 or x >= SW:
@@ -746,7 +770,7 @@ func _draw_dividing_org(r: Rect2, sc: float, c: Vector2, rad: float, tex: ImageT
 		for i in range(top.size() - 1, -1, -1):
 			pts.append(Vector2(top[i].x, top[i].y))
 		_org_blob(r, sc, c, axis, pts, col)
-		for side in [-1.0, 1.0]:
+		for side: float in [-1.0, 1.0]:
 			_org_nucleus(r, sc, c + dir * a * side * 0.9, lr * 0.3, col)
 		return
 	var s := smoothstep(0.0, 1.0, (p - 0.8) / 0.2)
