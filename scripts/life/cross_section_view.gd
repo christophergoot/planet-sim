@@ -661,14 +661,25 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 			# Thickest at the vent's foot, thinning out to the edge of the patch.
 			if float(h % 100) / 100.0 > (1.0 - d * d) * (0.35 + 0.65 * mat):
 				continue
-			var blade := (2.0 + 9.0 * mat * (1.0 - d * 0.7)) * (0.5 + float((h / 100) % 100) / 100.0)
-			var sway := sin(_time * 1.6 + float(x) * 0.35) * 1.2
 			var base_y := _floor_y[x] + 1.0
-			var col := Color("#3fa24a").lerp(Color("#c9e87a"), float((h / 10000) % 100) / 100.0 * 0.6)
+			# A layered microbial mat: a lumpy, stromatolite-like mound built of
+			# stacked coloured bands (green phototroph skin over purple and pink
+			# bacteria on a dark anoxic base), highest at the vent's foot.
+			var lump := 0.75 + 0.25 * sin(float(x) * 0.45 + float(vi) * 2.0)
+			var thick := (2.5 + 8.0 * mat * (1.0 - d * d)) * lump
+			var bands := [Color("#2b1d2e"), Color("#8a3f7a"), Color("#d77aa5"), Color("#6fb54a"), Color("#c9e87a")]
+			var nb := bands.size()
+			for b in nb:
+				var y0 := base_y - thick * float(b) / nb
+				var y1 := base_y - thick * float(b + 1) / nb
+				var bc: Color = bands[b]
+				bc = bc.lerp(Color.WHITE, float((h / 100 + b) % 7) / 7.0 * 0.12)   # Grainy texture
+				_canvas.draw_rect(Rect2(at.call(Vector2(x, y1)), Vector2(sc, maxf(y0 - y1, 1.0) * sc)), bc)
+			# Pale sulphur-bacteria filaments streaming off the mat in the vent's flow.
 			if (h / 7) % 9 == 0:
-				col = Color("#f3efc2")   # Pale sulphur-bacteria strands
-			_canvas.draw_line(at.call(Vector2(x + 0.5, base_y)), at.call(Vector2(x + 0.5 + sway, base_y - blade)), col, sc)
-			_canvas.draw_rect(Rect2(at.call(Vector2(x + sway, base_y - blade - 1.0)), Vector2(sc, sc)), col.lightened(0.35))
+				var sway := sin(_time * 1.6 + float(x) * 0.35) * 2.0
+				var fil := 3.0 + 6.0 * mat
+				_canvas.draw_line(at.call(Vector2(x + 0.5, base_y - thick)), at.call(Vector2(x + 0.5 + sway, base_y - thick - fil)), Color("#f3efc2"), sc)
 	# Grazers crop the mat; predators shadow them. More mat feeds more of each.
 	var grazers := clampi(int(mat * 14.0) + 1, 1, 14)
 	var hunters := clampi(int(mat * grazers / 4.0), 0, 4)
