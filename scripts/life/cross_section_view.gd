@@ -690,6 +690,85 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 		_canvas.draw_texture_rect(ptex, Rect2(at.call(pos) - psz * 0.5, psz), false)
 
 
+const DIV_LOBE := 0.78   ## Radius of each daughter relative to the mother
+const DIV_SEP := 1.5     ## Daughter centre distance from the middle once apart, in radii
+
+
+## One creature through its division cycle (phase 0..1):
+## 0-0.2 the daughter drifts off and fades while the mother regrows, 0.2-0.6 rest,
+## 0.6-0.8 the body stretches and pinches in the middle, 0.8-1 the two cells part.
+func _draw_dividing_org(r: Rect2, sc: float, c: Vector2, rad: float, tex: ImageTexture,
+		col: Color, p: float, axis: float) -> void:
+	var dir := Vector2.from_angle(axis)
+	var sep := DIV_SEP * rad
+	if p < 0.6:
+		var q := smoothstep(0.0, 1.0, p / 0.2)
+		if p < 0.2:
+			_org_sprite(r, sc, tex, c - dir * sep * (1.0 - q), lerpf(DIV_LOBE, 1.0, q), 1.0)
+			_org_sprite(r, sc, tex, c + dir * (sep + q * 2.5 * rad), lerpf(DIV_LOBE, 0.9, q), 1.0 - q)
+		else:
+			_org_sprite(r, sc, tex, c, 1.0, 1.0)
+		return
+	var lobe := rad * DIV_LOBE
+	if p < 0.8:
+		var t := smoothstep(0.0, 1.0, (p - 0.6) / 0.2)
+		var lr := lerpf(rad, lobe, t)
+		var a := t * lr           # Lobe centres draw apart until the two just touch
+		var k := 0.5 * lr * (1.0 - t)   # Smoothing of the waist, gone once it has pinched through
+		var top := PackedVector2Array()
+		var reach := a + lr
+		var n := 18
+		for i in n + 1:
+			var x := -reach + 2.0 * reach * i / n
+			var h1 := sqrt(maxf(lr * lr - pow(x - a, 2.0), 0.0))
+			var h2 := sqrt(maxf(lr * lr - pow(x + a, 2.0), 0.0))
+			var h := 0.5 * (h1 + h2 + sqrt(pow(h1 - h2, 2.0) + k * k))
+			top.append(Vector2(x, maxf(h, 0.3)))
+		var pts := PackedVector2Array()
+		for v in top:
+			pts.append(Vector2(v.x, -v.y))
+		for i in range(top.size() - 1, -1, -1):
+			pts.append(Vector2(top[i].x, top[i].y))
+		_org_blob(r, sc, c, axis, pts, col)
+		for side in [-1.0, 1.0]:
+			_org_nucleus(r, sc, c + dir * a * side * 0.9, lr * 0.3, col)
+		return
+	var s := smoothstep(0.0, 1.0, (p - 0.8) / 0.2)
+	var off := lerpf(lobe, sep, s)
+	for sgn in [-1.0, 1.0]:
+		var cc: Vector2 = c + dir * off * sgn
+		var pts := PackedVector2Array()
+		for i in 20:
+			pts.append(cc - c + Vector2.from_angle(TAU * i / 20.0) * lobe)
+		_org_blob(r, sc, c, axis * 0.0, pts, col)
+		_org_nucleus(r, sc, cc, lobe * 0.3, col)
+
+
+func _org_sprite(r: Rect2, sc: float, tex: ImageTexture, c: Vector2, scale: float, alpha: float) -> void:
+	if alpha <= 0.01:
+		return
+	var sz := Vector2(tex.get_width(), tex.get_height()) * sc * scale
+	var pos := r.position + Vector2(floorf(c.x), floorf(c.y)) * sc
+	_canvas.draw_texture_rect(tex, Rect2(pos - sz * 0.5, sz), false, Color(1, 1, 1, alpha))
+
+
+## A filled outline given in cell-local points, rotated by `axis` about `c`.
+func _org_blob(r: Rect2, sc: float, c: Vector2, axis: float, pts: PackedVector2Array, col: Color) -> void:
+	var out := PackedVector2Array()
+	for v in pts:
+		out.append(r.position + (c + v.rotated(axis)) * sc)
+	_canvas.draw_colored_polygon(out, col.lightened(0.08))
+	var loop := out.duplicate()
+	loop.append(out[0])
+	_canvas.draw_polyline(loop, col.darkened(0.3), maxf(sc, 1.0))
+
+
+func _org_nucleus(r: Rect2, sc: float, c: Vector2, rad: float, col: Color) -> void:
+	var m := r.position + c * sc
+	_canvas.draw_circle(m, rad * sc, col.darkened(0.55).lerp(Color("#5a3a1a"), 0.5))
+	_canvas.draw_circle(m + Vector2(-rad, -rad) * 0.9 * sc, rad * 0.35 * sc, col.lightened(0.55))
+
+
 func _draw_cell_scene() -> void:
 	var env = _biosphere.env
 	var font := ThemeDB.fallback_font
@@ -748,7 +827,13 @@ func _draw_cell_scene() -> void:
 		else:
 			px += sin(_time * spd * 0.5 + ph) * 12.0
 			py = _floor_y[clampi(int(px), 0, SW - 1)] - rad + 1.0 - absf(sin(_time * spd * 2.0 + ph)) * 2.0
-		_canvas.draw_texture_rect(tex, Rect2(at.call(Vector2(px, py)) - sz * 0.5, sz), false)
+		# Each creature divides on its own cycle: pinches in the middle, then two cells.
+		var period := 16.0 + float((h / 29) % 160) / 10.0
+		var phase := fposmod(_time / period + float((h / 31) % 1000) / 1000.0, 1.0)
+		var axis := float((h / 17) % 628) / 100.0
+		if not _scene_ocean:
+			axis = sin(axis) * 0.3   # On the ground the pair stays roughly side by side
+		_draw_dividing_org(r, sc, Vector2(px, py), float(rad), tex, o[2], phase, axis)
 	_canvas.draw_rect(r, Color(1, 1, 1, 0.3), false, 1.0)
 
 	# Text: where, what the environment is like, who lives here
