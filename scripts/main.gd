@@ -411,11 +411,6 @@ func _cycle_flat_view() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _flat_view != null and _flat_view.visible:
-		if event is InputEventMouseButton and event.pressed and _flat_view.mode == CrossSectionView.Mode.SIDE:
-			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-				_flat_view.move_slice(CrossSectionView.LAT_STEP)
-			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-				_flat_view.move_slice(-CrossSectionView.LAT_STEP)
 		return
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:

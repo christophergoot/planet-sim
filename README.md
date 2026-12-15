@@ -74,8 +74,8 @@ evolution*).
   1 min/s, 1 h/s, 1 day/s, 1 yr/s and 1 kyr/s up to **20 million years per
   second**, plus a log slider for anything in between, and pause.
   **F** (once the planet is running) cycles the globe, a 2D side view (a slice
-  through the planet at one latitude, moved with the mouse wheel or Up/Down, showing
-  sea floor, land, sea level and the life on each cell) and a flat 2D world map.
+  through the planet at one latitude, moved with Up/Down, showing
+  sea floor, land, sea level and the life on each cell) and a flat 2D world map. In both 2D views the mouse wheel zooms and dragging pans, down to individual cells (outlined once zoomed in).
   Keyboard: **Space** pauses, **[** / **]** (or **−** / **+**) step to the next
   slower or faster preset. The living-planet simulation (plate tectonics,
   climate and, once it exists, evolution) sets the top speed: 20 Myr/s is about
