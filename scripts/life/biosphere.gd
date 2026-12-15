@@ -618,8 +618,8 @@ func _share_carbon(total_mol: float, t_sea: float) -> void:
 ## plant_share: 0..1 land plant cover for wetlands.
 func _update_methane(years: float, methanogens: float, plant_share: float) -> void:
 	var tau := Chemistry.ch4_lifetime_years(o2_percent, bio.ch4_anoxic_lifetime_years, bio.ch4_o2_half)
-	var source := _ch4_src0 + bio.ch4_per_biomass * methanogens + bio.ch4_wetland_ppm_per_yr * plant_share
-	var target := minf(source * tau, bio.ch4_max_ppm)
+	var source: float = _ch4_src0 + bio.ch4_per_biomass * methanogens + bio.ch4_wetland_ppm_per_yr * plant_share
+	var target: float = minf(source * tau, bio.ch4_max_ppm)
 	ch4_ppm += (target - ch4_ppm) * (1.0 - exp(-years / tau))
 	ch4_ppm = clampf(ch4_ppm, 0.0, bio.ch4_max_ppm)
 	# Milestones in the log.

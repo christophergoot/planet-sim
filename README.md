@@ -195,8 +195,8 @@ planet, config and `rng_seed` give the same history.
   capacity, UV tolerance costs energy, and photosynthesis competes with
   chemosynthesis for the same energy budget.
 
-Not modelled yet (planned): consumers and food webs, life changing the
-atmosphere (O2, CO2), multicellularity, individual creatures, and biome
+Life changes the air (O2, CO2, CH4: see *Chemistry* below). Not modelled yet
+(planned): consumers and food webs, multicellularity, individual creatures, and biome
 colours from pigments.
 
 ### Plate tectonics
@@ -348,6 +348,43 @@ winds, currents and water loss are not simulated.
 With the default Earth-like settings this gives g ≈ 9.8 m/s², a 27.3-day month
 and a ±0.36 m lunar tide, matching the real values.
 
+### Chemistry
+
+`scripts/chemistry.gd` holds the chemistry; `scripts/life/biosphere.gd` runs it
+as time passes. Both the planet's starting air and what life and volcanoes
+add go through it.
+
+- **Ocean carbonate system.** CO2 dissolves in the sea by Henry's law
+  (colder water holds more), and `CO2 + H2O ⇌ HCO3⁻ ⇌ CO3²⁻` is solved from
+  the seawater constants K1 and K2 and the alkalinity to give the **ocean pH**
+  and the dissolved carbon. Earth comes out at pH 8.1, with about 40 times
+  more carbon in the sea than in the air.
+- **The sea buffers the air.** A CO2 pulse (flood basalts) is shared between
+  air and sea: only about a quarter stays in the air. A warming sea
+  outgasses CO2 (+3 K raises the air's CO2 by ~9%), a feedback on top of the
+  weathering thermostat. Alkalinity follows calcite saturation over
+  `carbonate_compensation_myr`, so on geological timescales pH falls about 0.5
+  per tenfold rise in CO2. A planet's starting alkalinity is set from its
+  starting CO2, so every planet starts in balance.
+- **Acid seas.** Below pH 7 (`ph_comfort`) marine life loses capacity, up to
+  90% at pH 5. The log notes when the sea turns acid and when it recovers.
+- **Methane cycle.** Sources: vents and volcanoes (the planet's starting
+  methane counts as balanced by a source of that size), methanogens (life
+  that neither breathes nor makes oxygen) and, later, land plants'
+  wetlands. Sink: oxidation, with a lifetime of 10,000 years without oxygen
+  and about 9 years in Earth's air. The amount follows source × lifetime, so
+  methane climbs in an anoxic living world (a greenhouse that helps against
+  the faint young star) and **collapses when oxygen builds up**, which can
+  tip the planet into an ice age. The log notes both.
+
+Not modelled: ocean layers and currents, borate and other buffers, calcium
+supply, carbonate burial as a separate carbon sink (the weathering thermostat
+stands in for it), clathrates, the O2 and CO2 that methane oxidation uses
+and releases, and water loss and hydrogen escape.
+
+`godot --headless -s tools/chemistry_headless.gd` checks the formulas against
+known Earth values.
+
 ### Display compression
 
 True scale would make everything invisible, so the display bends a few things.
@@ -372,6 +409,7 @@ scripts/moon_body.gd        # Kepler orbit, tidally locked moon
 scripts/sun_body.gd         # Sunlight and the star's disc in the sky
 scripts/atmosphere_shell.gd # Atmosphere glow and haze
 scripts/climate.gd          # Energy-balance climate: temperature, seasons, ice
+scripts/chemistry.gd        # Ocean carbonate system (pH, CO2 buffering) and methane lifetime
 scripts/tidal_evolution.gd  # Long-term spin and orbit evolution, events
 scripts/time_format.gd      # Clock, speed and duration formatting
 scripts/control_panel.gd    # Setup sliders and running-mode timeline UI

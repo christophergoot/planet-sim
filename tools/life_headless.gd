@@ -128,6 +128,7 @@ func _line(b) -> String:
 		var share: float = b.reg.biomass[id] / maxf(b.total_biomass, 1.0e-9)
 		top = maxf(top, share)
 		simpson += share * share
+	geo += "  [CO2 %.3f%%, O2 %.2f%%, CH4 %.1f ppm, sea pH %.2f]" % [b.co2_percent, b.o2_percent, b.ch4_ppm, b.ocean_ph]
 	return "%7.1f Myr  species %3d (ever %4d, eff %5.1f, top %3d%%, photo %3d)  biomass %7.1f (land %5.1f)  tiles %4d%s" % [
 			b.year / 1.0e6, b.living_species(), b.reg.count, 1.0 / maxf(simpson, 1.0e-9), roundi(top * 100.0),
 			photo, b.total_biomass, land, occupied, geo]
