@@ -94,6 +94,10 @@ extends Resource
 @export var prokaryote_size_cap: float = 0.4
 ## Chloroplast (plastid) bearers: energy lost at the highest gene.
 @export var plastid_cost: float = 0.05
+## Seasonal stress: the yearly swing in temperature (half the range, K) widens
+## the temperature a population must tolerate. Width added = swing * this, in
+## quadrature with the genome's own tolerance. 0 = seasons do not matter.
+@export var season_stress: float = 0.5
 ## Vascular plants (needs a chloroplast): moisture tolerance added to the
 ## width of the moisture niche (gene units), light competition weight added,
 ## and energy cost.

@@ -132,7 +132,11 @@ extinctions.
   *Plates*, *Climate zones* (Earth-style Köppen map of rainforest, savanna,
   deserts, steppe, Mediterranean, temperate, continental, taiga, tundra and ice
   cap, from each tile's temperature, seasons and rainfall, with a colour key),
-  or *Off*.
+  or *Off*. The climate zones are not just a picture: the yearly temperature
+  swing behind them (continental interiors, polar winters) widens the range
+  of temperatures a population must tolerate, so life does best in mild,
+  maritime climates and needs broad tolerance in extreme ones (tuning:
+  `season_stress`).
 - **Graphs** of living species and total biomass over time (hover for values).
 - **Most abundant species**, with a plain description of each genome.
 - **Family tree…**: every species that ever lived, drawn as a tree: the first

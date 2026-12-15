@@ -853,6 +853,8 @@ func _grow(t0: int, t1: int) -> void:
 	var e_light := env.light
 	var e_nut := env.nutrients
 	var e_uv := env.uv
+	var e_swing := env.swing_k
+	var s_stress: float = bio.season_stress
 	var cap := _cap
 	var rate := _rate
 	var wgt := _weight
@@ -956,7 +958,9 @@ func _grow(t0: int, t1: int) -> void:
 			var g_ttol := gn[o + Genome.TEMP_TOL]
 			var g_mtol := gn[o + Genome.MOIST_TOL]
 			var g_htol := gn[o + Genome.HABITAT_TOL]
-			var dT := (T - (Genome.TEMP_MIN_K + Genome.TEMP_RANGE_K * gn[o + Genome.TEMP_OPT])) / (2.0 + 28.0 * g_ttol)
+			var t_w := 2.0 + 28.0 * g_ttol
+			var t_sw := s_stress * e_swing[t]   # Hard seasons narrow the livable range
+			var dT := (T - (Genome.TEMP_MIN_K + Genome.TEMP_RANGE_K * gn[o + Genome.TEMP_OPT])) / sqrt(t_w * t_w + t_sw * t_sw)
 			var g_plast := gn[o + Genome.PLASTID]
 			var g_vasc := gn[o + Genome.VASCULAR] * g_plast   # Roots and stems need a chloroplast
 			var dM := (M - gn[o + Genome.MOIST_OPT]) / (0.05 + 0.6 * g_mtol + vas_m * g_vasc)

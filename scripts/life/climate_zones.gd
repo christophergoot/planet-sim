@@ -60,12 +60,15 @@ static func zone_color(z: int) -> Color:
 
 
 ## Classifies every tile of env (a TileEnvironment) on grid, using the Climate.solve()
-## result. Returns one Zone per tile (NONE for sea).
-static func classify(grid, env, climate: Dictionary) -> PackedInt32Array:
+## result. Returns {"zone": one Zone per tile (NONE for sea),
+## "swing": half the yearly temperature range per tile, in K (small at sea)}.
+static func analyze(grid, env, climate: Dictionary) -> Dictionary:
 	var out := PackedInt32Array()
 	out.resize(env.count)
+	var swing_k := PackedFloat32Array()
+	swing_k.resize(env.count)
 	if climate.is_empty() or not climate.has("season"):
-		return out
+		return {"zone": out, "swing": swing_k}
 	# Warmest / coldest month per latitude band.
 	var warm := PackedFloat32Array()
 	var cold := PackedFloat32Array()
@@ -83,8 +86,6 @@ static func classify(grid, env, climate: Dictionary) -> PackedInt32Array:
 		cold[i] = lo
 	var band_t: PackedFloat32Array = climate["band_annual"]
 	for t in env.count:
-		if env.is_ocean[t] == 1:
-			continue
 		var lat: float = grid.lat_deg[t]
 		var x := clampf((lat + 85.0) / 10.0, 0.0, 17.0)
 		var i := int(x)
@@ -96,13 +97,17 @@ static func classify(grid, env, climate: Dictionary) -> PackedInt32Array:
 		var tc := lerpf(cold[i], cold[j], f) + shift
 		var tm: float = env.temp_k[t]
 		# Continents are more extreme than the band mean away from the coast.
+		if env.is_ocean[t] == 1:
+			swing_k[t] = 0.1 * (tw - tc)   # The sea evens out the seasons
+			continue
 		var inland := clampf(float(env.coast_hops[t]) / 12.0, 0.0, 1.0)
 		var swing := 0.5 * (tw - tc) * 0.35 * inland
 		tw += swing
 		tc -= swing
+		swing_k[t] = 0.5 * (tw - tc)
 		out[t] = _zone(lat, tm - FREEZE, tw - FREEZE, tc - FREEZE,
 				env.moisture[t] * MM_PER_MOISTURE, inland, env.ice[t])
-	return out
+	return {"zone": out, "swing": swing_k}
 
 
 ## One tile's zone from temperatures in °C (mean, warmest and coldest month),

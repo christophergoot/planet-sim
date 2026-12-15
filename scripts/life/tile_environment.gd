@@ -12,6 +12,7 @@ extends RefCounted
 ## equatorial and mid-latitude rain belts, dry in the subtropics and the cold.
 
 const Climate = preload("res://scripts/climate.gd")
+const ClimateZones = preload("res://scripts/life/climate_zones.gd")
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 
 const LAPSE_K_PER_KM := 6.5
@@ -36,6 +37,8 @@ var moisture := PackedFloat32Array()   ## 0..1
 var nutrients := PackedFloat32Array()  ## 0..1
 var uv := PackedFloat32Array()         ## UV dose reaching life
 var ice := PackedFloat32Array()        ## 0..1 permanent ice
+var zone := PackedInt32Array()         ## ClimateZones.Zone per tile (0 = sea)
+var swing_k := PackedFloat32Array()    ## Half the yearly temperature range (K)
 var o2_percent := 0.0
 var uv_surface := 1.0
 var boiling_k := 373.15
@@ -56,6 +59,8 @@ func _init(n: int) -> void:
 	nutrients.resize(n)
 	uv.resize(n)
 	ice.resize(n)
+	zone.resize(n)
+	swing_k.resize(n)
 	is_ocean.resize(n)
 	coast_hops.resize(n)
 
@@ -157,6 +162,9 @@ func set_climate(grid, cfg, climate: Dictionary, insol: Dictionary, bio) -> void
 			moisture[t] = m
 			nutrients[t] = clampf(0.1 + 0.5 * m + 0.25 * vent[t], 0.0, 1.0) * (1.0 - 0.8 * frozen)
 			uv[t] = uv_surface
+	var za := ClimateZones.analyze(grid, self, climate)
+	zone = za["zone"]
+	swing_k = za["swing"]
 
 
 ## Stand-in for geology when plates are off: narrow "mid-ocean ridges" from

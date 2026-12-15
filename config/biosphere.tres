@@ -32,6 +32,7 @@ eukaryote_cost = 0.15
 eukaryote_aerobic_boost = 1.5
 prokaryote_size_cap = 0.4
 plastid_cost = 0.05
+season_stress = 0.5
 vascular_moisture = 0.5
 vascular_height = 1.5
 vascular_cost = 0.15
