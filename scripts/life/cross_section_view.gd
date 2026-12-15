@@ -472,8 +472,8 @@ func _build_scene() -> void:
 		bot = top.lerp(Color("#03060f"), 0.75)
 	else:
 		var lit := clampf(float(env.light[t]), 0.2, 1.2)
-		top = Color("#35527f").lerp(Color("#79b0e0"), clampf(lit, 0.0, 1.0))
-		bot = Color("#b9d6ee").lerp(top, 0.35)
+		top = Color("#101c3e").lerp(Color("#2d5690"), clampf(lit, 0.0, 1.0))
+		bot = Color("#86aed6").lerp(top, 0.3)
 	var far := _noise(t * 7 + 1, 0.012)
 	var near := _noise(t * 7 + 2, 0.03)
 	var grain := _noise(t * 7 + 3, 0.5)
@@ -489,15 +489,23 @@ func _build_scene() -> void:
 		for x in SW:
 			var c := bg
 			var hill := SH * 0.58 + far.get_noise_1d(x) * 28.0
+			if not _scene_ocean and y < SH * 0.4 and _hash(x, y, t + 9) % 400 == 0:
+				c = Color(1, 1, 1, 1)  # A few stars high in the sky
 			if y > hill:
 				c = bg.lerp(Color("#27406d") if _scene_ocean else Color("#4c6a86"), 0.28)
 			if y > _floor_y[x]:
 				var g := grain.get_noise_2d(x, y)
 				var shade := 0.92 + g * 0.12
-				c = (Color("#3a3446") if _scene_ocean else ground).lerp(Color.WHITE, 0.8 * ice if not _scene_ocean else 0.0)
+				if _scene_ocean:
+					c = Color("#3a3446")
+				else:
+					# Land: dark soil under the cell's colour, a lighter fringe on top, ice frosting
+					c = ground.darkened(0.3).lerp(Color("#cfdceb"), ice * 0.7)
+					if y < _floor_y[x] + 2.0:
+						c = ground.lightened(0.2).lerp(Color("#e8f0f8"), ice * 0.8)
 				c = Color(c.r * shade, c.g * shade, c.b * shade)
-				if _hash(x, y, t) % 100 < 6:
-					c = c.darkened(0.35)
+				if _hash(x, y, t) % 100 < 7:
+					c = c.darkened(0.4)
 			img.set_pixel(x, y, c)
 	# Vent chimneys
 	var count := 0
@@ -636,6 +644,13 @@ func _draw_cell_scene() -> void:
 				var tex := _sprite("bubble", rad, Color.WHITE)
 				var sz := Vector2(tex.get_width(), tex.get_height()) * sc
 				_canvas.draw_texture_rect(tex, Rect2(at.call(pos) - sz * 0.5, sz), false, Color(1, 1, 1, clampf(1.5 - ph / life, 0.0, 1.0)))
+	else:
+		# Drifting pollen / dust over the land
+		for i in 50:
+			var h := _hash(_cell, i, 13)
+			var x := fposmod(float(h % SW) + _time * (3.0 + float(h % 30) / 10.0), float(SW))
+			var y := float((h / 5) % int(SH * 0.7)) + sin(_time * 0.7 + float(h % 60)) * 4.0
+			_canvas.draw_rect(Rect2(at.call(Vector2(x, y)), Vector2(sc, sc)), Color(1, 1, 0.85, 0.35 + float(h % 40) / 100.0))
 	# Creatures
 	for o in _orgs:
 		var h := _hash(_cell, o[0] * 131 + o[1], 21)
