@@ -147,7 +147,8 @@ extinctions.
   drag pans, hover for a description of the species and what is new compared
   with its parent.
 - **Species personality**: every species has a trait sheet (size, form, body
-  covering, colour, movement, feeding, senses, habitat) that it inherits from its parent. A
+  covering (scales, feathers or fur), colour, movement, feeding, senses, habitat, and
+  38 body features such as spikes, wings, fangs, a long neck, a shell, horns, a tail, claws, gills, a trunk or a water-storing hump) that it inherits from its parent. A
   daughter keeps most of her mother's traits and changes one or two, and the
   change is explained by the planet's state where and when she appeared (ice,
   UV, oxygen, a mass extinction, a vent). The sheet also gives structured

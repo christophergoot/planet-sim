@@ -17,6 +17,13 @@ extends RefCounted
 ##                density (pale 0 .. dark 1). These act on fitness once a body is
 ##                big enough (see BiosphereConfig "Body plan") and set how the
 ##                species is described (species_traits.gd).
+##   Features:    SPIKES, WINGS, FANGS, NECK, SHELL, HORNS, TAIL, COVERING
+##                (scales -> feathers -> fur). Like the body plan genes they
+##                only act on fitness for big bodies, each with a benefit and a
+##                cost (see BiosphereConfig "Body features"), and set how the
+##                species is described and drawn. All start at 0.
+##   More features: 30 data-driven genes (claws, tusks, gills, trunk ...), one per
+##                row of BodyFeatures.LIST, after COVERING.
 ##   Cell type:   OXYGENIC (photosynthesis that splits water and releases O2),
 ##                EUKARYOTE (complex cell: bigger, gets more from oxygen),
 ##                PLASTID (chloroplast; only gained by endosymbiosis, never by
@@ -28,8 +35,12 @@ enum {
 	BODY_SIZE, REPRO, DISPERSAL, DIET,
 	SYMMETRY, SEGMENTS, LIMBS, PIGMENT,
 	OXYGENIC, EUKARYOTE, PLASTID, VASCULAR,
+	SPIKES, WINGS, FANGS, NECK, SHELL, HORNS, TAIL, COVERING,
 }
-const SIZE := 24
+const BodyFeatures = preload("res://scripts/life/body_features.gd")
+## Genes FEATURE_FIRST .. SIZE-1 are the data-driven body features (BodyFeatures.LIST).
+const FEATURE_FIRST := 32
+const SIZE := FEATURE_FIRST + BodyFeatures.COUNT
 
 const NAMES := [
 	"Optimal temperature", "Temperature tolerance", "Moisture preference", "Moisture tolerance",
@@ -38,7 +49,12 @@ const NAMES := [
 	"Body size", "Reproduction rate", "Dispersal", "Diet",
 	"Symmetry", "Segments", "Limbs", "Pigment density",
 	"Oxygenic photosynthesis", "Eukaryote", "Chloroplast", "Vascular",
+	"Spikes", "Wings", "Fangs", "Neck length", "Shell", "Horns", "Tail", "Insulation (scales → feathers → fur)",
 ]
+
+## Display name of gene i (the table-driven features take theirs from BodyFeatures).
+static func gene_name(i: int) -> String:
+	return NAMES[i] if i < FEATURE_FIRST else String(BodyFeatures.LIST[i - FEATURE_FIRST][BodyFeatures.NAME])
 
 ## Weight of each gene in the genetic distance. Ecological genes count fully;
 ## body-plan genes count a little less.
@@ -48,6 +64,10 @@ const DISTANCE_WEIGHTS := [
 	0.8, 0.6, 0.4, 0.2,
 	0.5, 0.5, 0.5, 0.5,
 	0.8, 0.8, 1.0, 0.8,
+	0.4, 0.5, 0.4, 0.4, 0.5, 0.4, 0.4, 0.4,
+	0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
+	0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
+	0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
 ]
 
 ## Relative mutation step per gene (x BiosphereConfig.mutation_size).
@@ -57,7 +77,14 @@ const MUTATION_SCALE := [
 	1.0, 1.0, 1.0, 1.0,
 	1.0, 1.0, 1.0, 1.0,
 	1.0, 1.0, 0.0, 1.0,
+	1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+	1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+	1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+	1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
 ]
+
+## Share of mutations that hit a body-feature gene (SPIKES .. SIZE-1).
+const FEATURE_MUTATION_SHARE := 0.15
 
 const TEMP_MIN_K := 240.0
 const TEMP_RANGE_K := 140.0
@@ -136,7 +163,11 @@ static func blend(dst: PackedFloat32Array, do: int, wd: float,
 static func mutate(g: PackedFloat32Array, o: int, rng: RandomNumberGenerator, size: float) -> void:
 	var n := 1 + rng.randi() % 3
 	for _k in n:
-		var i := rng.randi() % SIZE
+		# The 38 body-feature genes together take a fixed share of mutations, so
+		# adding more of them doesn't dilute evolution of the ecological genes.
+		var i := rng.randi() % SPIKES
+		if rng.randf() < FEATURE_MUTATION_SHARE:
+			i = SPIKES + rng.randi() % (SIZE - SPIKES)
 		var v: float = g[o + i] + rng.randfn(0.0, size * float(MUTATION_SCALE[i]))
 		if v < 0.0:
 			v = -v
@@ -172,6 +203,8 @@ static func founder(g: PackedFloat32Array, o: int, rng: RandomNumberGenerator,
 	g[o + EUKARYOTE] = 0.0
 	g[o + PLASTID] = 0.0
 	g[o + VASCULAR] = 0.0
+	for k in range(SPIKES, SIZE):
+		g[o + k] = 0.0
 
 
 ## One-line plain description of a genome, for tooltips and the tree.

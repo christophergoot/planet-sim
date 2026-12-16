@@ -21,6 +21,7 @@ extends RefCounted
 ##   changed  Array[String]     slots whose tier differs from the parent's
 
 const Genome = preload("res://scripts/life/genome.gd")
+const BodyFeatures = preload("res://scripts/life/body_features.gd")
 const HistoryGraph = preload("res://scripts/life/history_graph.gd")
 
 ## Gene steps further than this past a tier boundary are needed to change tier.
@@ -47,6 +48,15 @@ const THR := {
 	"dispersal": [0.35, 0.7],
 	"uv": [0.33, 0.66],
 	"aerobic": [0.5],
+	# Body features: 0 none, 1 modest, 2 pronounced (tail and coat: see their wording).
+	"spikes": [0.33, 0.66],
+	"wings": [0.33, 0.66],
+	"fangs": [0.33, 0.66],
+	"neck": [0.33, 0.66],
+	"shell": [0.33, 0.66],
+	"horns": [0.33, 0.66],
+	"tail": [0.33, 0.66],
+	"coat": [0.33, 0.66],
 }
 ## Scales from which body-plan features (symmetry, segments, limbs) are described.
 const MULTICELLULAR := 2
@@ -74,8 +84,8 @@ static func derive(reg, id: int) -> void:
 
 	# Tiers, with hysteresis against the parent's.
 	var vals := _slot_values(g, o)
-	for slot in THR:
-		tiers[slot] = _tier(float(vals[slot]), THR[slot], int(ptiers.get(slot, -1)))
+	for slot in vals:
+		tiers[slot] = _tier(float(vals[slot]), THR.get(slot, BodyFeatures.THR), int(ptiers.get(slot, -1)))
 	var sh := Genome.metabolism_shares(g, o)
 	var shv := [sh.x, sh.y, sh.z]
 	var best := 0
@@ -146,6 +156,13 @@ static func derive(reg, id: int) -> void:
 
 ## Gene -> slot value (a single number compared with the slot's thresholds).
 static func _slot_values(g: PackedFloat32Array, o: int) -> Dictionary:
+	var vals := _core_slot_values(g, o)
+	for k in BodyFeatures.COUNT:
+		vals[BodyFeatures.slot(k)] = g[o + Genome.FEATURE_FIRST + k]
+	return vals
+
+
+static func _core_slot_values(g: PackedFloat32Array, o: int) -> Dictionary:
 	return {
 		"scale": g[o + Genome.BODY_SIZE],
 		"symmetry": g[o + Genome.SYMMETRY],
@@ -159,6 +176,14 @@ static func _slot_values(g: PackedFloat32Array, o: int) -> Dictionary:
 		"dispersal": g[o + Genome.DISPERSAL],
 		"uv": g[o + Genome.UV_TOL],
 		"aerobic": g[o + Genome.AEROBIC],
+		"spikes": g[o + Genome.SPIKES],
+		"wings": g[o + Genome.WINGS],
+		"fangs": g[o + Genome.FANGS],
+		"neck": g[o + Genome.NECK],
+		"shell": g[o + Genome.SHELL],
+		"horns": g[o + Genome.HORNS],
+		"tail": g[o + Genome.TAIL],
+		"coat": g[o + Genome.COVERING],
 	}
 
 
@@ -183,9 +208,9 @@ static func _hue_name(h: float) -> String:
 
 # --- Composite slots ---------------------------------------------------------------
 
-const COMPOSITE := ["body", "covering", "pattern", "movement", "feeding", "senses"]
+const COMPOSITE := ["body", "covering", "pattern", "movement", "feeding", "senses", "tail"]
 ## Composite slots whose wording may drift cosmetically, and how often (percent).
-const DRIFT := ["body", "covering", "pattern"]
+const DRIFT := ["body", "covering", "pattern", "tail"]
 const DRIFT_PERCENT := 25
 
 
@@ -200,7 +225,7 @@ static func _composite_key(slot: String, t: Dictionary, sheet: Dictionary) -> St
 		"body":
 			return "%d|%d|%d" % [t["scale"], t["trophic"], land]
 		"covering":
-			return "%d|%d|%d" % [big, land, t["climate"]]
+			return "%d|%d|%d|%d" % [big, land, t["climate"], t["coat"]]
 		"pattern":
 			return "%d|%s" % [big, sheet["accent"]] if big == 1 else "0"
 		"movement":
@@ -209,6 +234,8 @@ static func _composite_key(slot: String, t: Dictionary, sheet: Dictionary) -> St
 			return "%d|%d|%d|%d" % [t["trophic"], t["medium"], t["aerobic"], t["scale"]]
 		"senses":
 			return "%d|%d|%d" % [mini(int(t["scale"]), 4), t["trophic"], t["symmetry"]]
+		"tail":
+			return "%d|%d|%d" % [t["tail"] if big == 1 else 0, land, t["trophic"]]
 	return ""
 
 
@@ -218,7 +245,7 @@ static func _composite_options(slot: String, key: String) -> Array:
 		"body":
 			return _body_options(int(p[0]), int(p[1]), p[2] == "1")
 		"covering":
-			return _covering_options(p[0] == "1", p[1] == "1", int(p[2]))
+			return _covering_options(p[0] == "1", p[1] == "1", int(p[2]), int(p[3]))
 		"pattern":
 			if p[0] == "0":
 				return [""]
@@ -231,6 +258,8 @@ static func _composite_options(slot: String, key: String) -> Array:
 			return _feeding_options(int(p[0]), int(p[1]), p[2] == "1", int(p[3]))
 		"senses":
 			return _senses_options(int(p[0]), int(p[1]), int(p[2]))
+		"tail":
+			return _tail_options(int(p[0]), p[1] == "1", int(p[2]))
 	return [""]
 
 
@@ -279,7 +308,13 @@ static func _body_options(scale: int, trophic: int, land: bool) -> Array:
 					["a big, heavy-bodied swimmer", "a large armoured grazer"]][trophic]
 
 
-static func _covering_options(big: bool, land: bool, climate: int) -> Array:
+## coat 0 bare, 1 scales or feathers, 2 fur (microbes have none of these).
+static func _covering_options(big: bool, land: bool, climate: int, coat := 0) -> Array:
+	if big and coat == 1:
+		return ["a coat of overlapping scales", "a coat of hard, glossy scales"] if not land \
+				else ["a coat of fine feathers", "a coat of overlapping scales", "a downy layer of feathers"]
+	if big and coat == 2:
+		return ["a dense, oily pelt"] if not land else ["a thick coat of fur", "a shaggy, insulating pelt"]
 	if not big:
 		if land:
 			return [["a membrane that stays fluid in the cold"], ["a thin, gel-like coat that resists drying"],
@@ -333,6 +368,19 @@ static func _feeding_options(trophic: int, medium: int, aerobic: bool, scale: in
 					"forages for living and dead food." + breath]
 
 
+## tail tier 0 none, 1 short, 2 long. The shape (fan, whip, club) is cosmetic.
+static func _tail_options(tier: int, land: bool, trophic: int) -> Array:
+	if tier == 0:
+		return [""]
+	if not land:
+		return ["a paddle-like fan tail", "a short, tapering tail"] if tier == 1 \
+				else ["a long, beating tail fin", "a long, whip-like tail"]
+	if tier == 1:
+		return ["a short, stumpy tail", "a short, fan-shaped tail"]
+	return ["a long, balancing whip tail", "a heavy, bone-tipped club tail", "a long, tapering tail"] if trophic == 2 \
+			else ["a long, balancing whip tail", "a heavy club tail"]
+
+
 static func _senses_options(scale: int, trophic: int, symmetry: int) -> Array:
 	if scale <= 1:
 		return ["senses chemical gradients"]
@@ -384,7 +432,9 @@ static func _slot_shift(slot: String, g: PackedFloat32Array, o: int, po: int) ->
 static func _minor_change(g: PackedFloat32Array, o: int, po: int, reg, id: int) -> String:
 	var best := -1
 	var best_s := 0.0
-	for k in Genome.SIZE:
+	# Body-feature genes only count for bodies big enough to carry them.
+	var kmax := Genome.SIZE if int(reg.traits[id]["tiers"]["scale"]) >= MULTICELLULAR else Genome.SPIKES
+	for k in kmax:
 		var d := g[o + k] - g[po + k]
 		var s: float = Genome.DISTANCE_WEIGHTS[k] * d * d
 		if s > best_s:
@@ -393,6 +443,9 @@ static func _minor_change(g: PackedFloat32Array, o: int, po: int, reg, id: int) 
 	if best < 0:
 		return ""
 	var up := g[o + best] > g[po + best]
+	if best >= Genome.FEATURE_FIRST:
+		var nm := BodyFeatures.lower_name(best - Genome.FEATURE_FIRST)
+		return "develops its %s further" % nm if up else "reduces its %s" % nm
 	var b: PackedFloat32Array = reg.birth_env
 	var bo: int = id * BIRTH_SIZE
 	match best:
@@ -422,10 +475,33 @@ static func _minor_change(g: PackedFloat32Array, o: int, po: int, reg, id: int) 
 			return "spreads further afield" if up else "stays closer to home"
 		Genome.PIGMENT:
 			return "darkens" if up else "pales"
+		Genome.SPIKES:
+			return "grows its spines longer" if up else "blunts its spines"
+		Genome.WINGS:
+			return "stretches its wings wider" if up else "lets its wings shrink"
+		Genome.FANGS:
+			return "sharpens its teeth" if up else "wears its teeth down"
+		Genome.NECK:
+			return "lengthens its neck" if up else "shortens its neck"
+		Genome.SHELL:
+			return "thickens its armour" if up else "thins its armour"
+		Genome.HORNS:
+			return "grows its horns longer" if up else "trims its horns"
+		Genome.TAIL:
+			return "lengthens its tail" if up else "shortens its tail"
+		Genome.COVERING:
+			return "thickens its coat" if up else "thins its coat"
 	return ""
 
 
 static func _tier_phrase(slot: String, from: int, to: int, reg, id: int) -> String:
+	if slot.begins_with("f_"):
+		if int(reg.traits[id]["tiers"]["scale"]) < MULTICELLULAR:
+			return ""   # Microbes have no such body parts
+		for k in BodyFeatures.COUNT:
+			if BodyFeatures.slot(k) == slot:
+				return BodyFeatures.phrase(k, to)
+		return ""
 	var b: PackedFloat32Array = reg.birth_env
 	var bo: int = id * BIRTH_SIZE
 	var up := to > from
@@ -475,6 +551,35 @@ static func _tier_phrase(slot: String, from: int, to: int, reg, id: int) -> Stri
 			return ["gives up its UV defences", "builds moderate UV defences", "hardens itself against UV"][to]
 		"aerobic":
 			return ["gives up breathing oxygen", "learns to breathe oxygen"][to]
+		"spikes", "wings", "fangs", "neck", "shell", "horns", "tail", "coat":
+			if int(reg.traits[id]["tiers"]["scale"]) < MULTICELLULAR:
+				return ""   # Microbes have no such body parts
+			return _feature_phrase(slot, to, _tier_is_land(reg, id))
+	return ""
+
+
+## Innovation text for a body feature that moved to tier `to`.
+static func _feature_phrase(slot: String, to: int, land: bool) -> String:
+	match slot:
+		"spikes":
+			return ["loses its spikes", "sprouts a row of sharp spines", "bristles with long, defensive spikes"][to]
+		"wings":
+			return ["loses its wings",
+					"grows gliding flaps" if land else "grows broad, wing-like fins",
+					"grows true wings and takes to the air" if land else "grows great wing-like fins that skim the water"][to]
+		"fangs":
+			return ["loses its fangs", "grows sharp little teeth", "grows long, piercing fangs"][to]
+		"neck":
+			return ["shortens its neck", "stretches out a longer neck", "grows a very long neck to reach what others can't"][to]
+		"shell":
+			return ["sheds its shell", "grows protective plates", "encases itself in a heavy shell"][to]
+		"horns":
+			return ["loses its horns", "grows small horns", "grows large, branching horns"][to]
+		"tail":
+			return ["loses its tail", "grows a short tail", "grows a long tail"][to]
+		"coat":
+			return ["goes bare-skinned", "grows a coat of scales or feathers" if land else "grows a coat of scales",
+					"grows a thick, insulating coat of fur" if land else "grows a dense, oily pelt"][to]
 	return ""
 
 
@@ -516,6 +621,9 @@ static func profile(reg, id: int) -> Dictionary:
 		if int(t["limbs"]) > 0:
 			plan.append(["", "stubby limbs" if land else "stubby paddles", "paired legs" if land else "paired fins"][int(t["limbs"])])
 		app += " It has " + _join(plan) + "."
+		var feats := _features(sh, t, land)
+		if not feats.is_empty():
+			app += " It also has " + _join(feats) + "."
 
 	# Way of life
 	var life := _cap(String(w["feeding"]))
@@ -528,6 +636,33 @@ static func profile(reg, id: int) -> Dictionary:
 	# Origin
 	var origin := _origin(reg, id)
 	return {"appearance": app, "life": life, "habitat": hab, "origin": origin}
+
+
+## Noun phrases for the body features this species has (none for microbes).
+static func _features(sh: Dictionary, t: Dictionary, land: bool) -> PackedStringArray:
+	var out := PackedStringArray()
+	if int(t["scale"]) < MULTICELLULAR:
+		return out
+	var tier_words := {
+		"neck": ["", "a long neck", "a very long neck"],
+		"shell": ["", "protective plates", "a heavy shell"],
+		"spikes": ["", "a row of spines", "long defensive spikes"],
+		"horns": ["", "small horns", "large, branching horns"],
+		"fangs": ["", "sharp little teeth", "long piercing fangs"],
+		"wings": ["", "gliding flaps" if land else "broad wing-like fins", "true wings" if land else "great wing-like fins"],
+	}
+	for slot in ["neck", "shell", "spikes", "horns", "fangs", "wings"]:
+		var w: String = tier_words[slot][int(t[slot])]
+		if w != "":
+			out.append(w)
+	var tail: String = sh.get("words", {}).get("tail", "")
+	if tail != "":
+		out.append(tail)
+	for k in BodyFeatures.COUNT:
+		var tt := int(t.get(BodyFeatures.slot(k), 0))
+		if tt > 0:
+			out.append(BodyFeatures.noun(k, tt))
+	return out
 
 
 ## One or two lines for tooltips.
@@ -703,6 +838,7 @@ static func visual_fields(reg, id: int) -> Dictionary:
 		"colours": _colour(sh, t),
 		"accent": String(sh["accent"]),
 		"pattern": String(w["pattern"]),
+		"features": Array(_features(sh, t, land)),
 		"movement": String(w["movement"]),
 		"setting": setting,
 		"lighting": light,

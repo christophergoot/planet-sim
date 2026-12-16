@@ -148,7 +148,7 @@ func _genes(b) -> void:
 			sum[k] += b.slot_genome[i * Genome.SIZE + k] * m
 	var parts := PackedStringArray()
 	for k in Genome.SIZE:
-		parts.append("%s %.2f" % [Genome.NAMES[k], sum[k] / maxf(w, 1e-9)])
+		parts.append("%s %.2f" % [Genome.gene_name(k), sum[k] / maxf(w, 1e-9)])
 	print("genes: " + ", ".join(parts))
 	var tb: PackedFloat32Array = b.tile_biomass()
 	var mx := 0.0
