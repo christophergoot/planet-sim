@@ -111,9 +111,9 @@ func set_events(lines: PackedStringArray) -> void:
 	if not is_instance_valid(_events_label):
 		return
 	var shown := PackedStringArray()
-	for i in range(lines.size() - 1, maxi(lines.size() - 12, 0) - 1, -1):
+	for i in range(lines.size() - 1, maxi(lines.size() - 5, 0) - 1, -1):
 		shown.append(lines[i])
-	_events_label.text = "\n\n".join(shown)
+	_events_label.text = "\n".join(shown)
 
 
 func _make_panel() -> VBoxContainer:
@@ -350,7 +350,7 @@ func _build_running() -> void:
 	_header(box, "Events")
 	_events_label = Label.new()
 	_events_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_events_label.add_theme_font_size_override("font_size", 13)
+	_events_label.add_theme_font_size_override("font_size", 11)
 	box.add_child(_events_label)
 
 	# --- Readouts ---
