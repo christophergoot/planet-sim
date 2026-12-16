@@ -65,6 +65,7 @@ var _swallow := false                   ## The release after a double click is n
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	clip_contents = true
 
 
@@ -525,7 +526,7 @@ func _tooltip(font: Font, id: int) -> void:
 	draw_rect(Rect2(bx, by, w, h), Color(0.12, 0.14, 0.2, 0.96))
 	draw_rect(Rect2(bx, by, 4, h), reg.color(id))
 	draw_circle(Vector2(bx + w * 0.5, by + 8.0 + PORTRAIT_R), PORTRAIT_R, Color(0.07, 0.09, 0.14, 1.0))
-	CreatureArt.draw(self, reg, id, Vector2(bx + w * 0.5, by + 8.0 + PORTRAIT_R), PORTRAIT_R * 0.85,
+	CreatureArt.draw_cell(self, reg, id, Vector2(bx + w * 0.5, by + 8.0 + PORTRAIT_R), PORTRAIT_R * 0.85,
 			1.0 if reg.is_alive(id) else 0.6)
 	by += PORTRAIT_R * 2.0 + 10.0
 	for k in lines.size():

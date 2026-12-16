@@ -18,6 +18,7 @@ extends CanvasLayer
 ##
 ## Both zoom with the mouse wheel and pan by dragging, down to single cells.
 
+const CreatureArt = preload("res://scripts/life/creature_art.gd")
 const ControlPanel = preload("res://scripts/control_panel.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
@@ -608,6 +609,8 @@ func _sprite(kind: String, r: int, col: Color) -> ImageTexture:
 	var key := "%s%d%s" % [kind, r, col.to_html()]
 	if _sprites.has(key):
 		return _sprites[key]
+	if kind == "org":
+		return CreatureArt.cell_sprite(r, col)
 	var d := 2 * r + 3
 	var img := Image.create(d, d, false, Image.FORMAT_RGBA8)
 	var mid := Vector2(d - 1, d - 1) * 0.5

@@ -15,6 +15,43 @@ const BodyFeatures = preload("res://scripts/life/body_features.gd")
 const OUTLINE := Color(0.03, 0.04, 0.07)
 
 
+static var _cell_sprites := {}
+
+
+## The pixel-art cell sprite the 2D cell view draws for a species (shaded ball with
+## a nucleus), shared so the family tree shows exactly the same pictures.
+static func cell_sprite(r: int, col: Color) -> ImageTexture:
+	var key := "%d%s" % [r, col.to_html()]
+	if _cell_sprites.has(key):
+		return _cell_sprites[key]
+	var d := 2 * r + 3
+	var img := Image.create(d, d, false, Image.FORMAT_RGBA8)
+	var mid := Vector2(d - 1, d - 1) * 0.5
+	for y in d:
+		for x in d:
+			var off := Vector2(x, y) - mid
+			var dist := off.length()
+			if dist > r + 0.5:
+				continue
+			var c := col.lightened(clampf(-(off.x + off.y) / (2.0 * r), -0.2, 0.3))
+			if dist > r - 1.0:
+				c = col.darkened(0.3)
+			if dist < r * 0.3 + 0.5:
+				c = col.darkened(0.55).lerp(Color("#5a3a1a"), 0.5)
+			if off.x < -r * 0.45 and off.y < -r * 0.45 and dist < r * 0.85 and dist > r * 0.5:
+				c = col.lightened(0.55)
+			img.set_pixel(x, y, c)
+	var tex := ImageTexture.create_from_image(img)
+	_cell_sprites[key] = tex
+	return tex
+
+
+## Draws that sprite centred at c, filling radius r, in the species' colour.
+static func draw_cell(ci: CanvasItem, reg, id: int, c: Vector2, r: float, alpha := 1.0) -> void:
+	var tex := cell_sprite(6, reg.color(id))
+	ci.draw_texture_rect(tex, Rect2(c - Vector2(r, r) * 1.0, Vector2(r, r) * 2.0), false, Color(1, 1, 1, alpha))
+
+
 static func draw(ci: CanvasItem, reg, id: int, c: Vector2, r: float, alpha := 1.0) -> void:
 	var sh: Dictionary = reg.traits[id] if id < reg.traits.size() else {}
 	var base: Color = reg.color(id, alpha)
