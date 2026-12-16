@@ -10,6 +10,7 @@ extends RefCounted
 
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
 const Genome = preload("res://scripts/life/genome.gd")
+const BodyFeatures = preload("res://scripts/life/body_features.gd")
 
 const OUTLINE := Color(0.03, 0.04, 0.07)
 
@@ -70,6 +71,12 @@ static func gene_view(reg, id: int) -> Dictionary:
 				"fangs": fg[o + Genome.FANGS], "neck": fg[o + Genome.NECK],
 				"shell": fg[o + Genome.SHELL], "horns": fg[o + Genome.HORNS],
 				"tail": fg[o + Genome.TAIL], "coat": fg[o + Genome.COVERING]}
+	var fx := PackedFloat32Array()
+	fx.resize(BodyFeatures.COUNT)
+	if id * Genome.SIZE + Genome.SIZE <= reg.founder_genome.size():
+		for k in BodyFeatures.COUNT:
+			fx[k] = reg.founder_genome[id * Genome.SIZE + Genome.FEATURE_FIRST + k]
+	gv["fx"] = fx
 	var sh: Dictionary = reg.traits[id] if id < reg.traits.size() else {}
 	gv["tiers"] = sh.get("tiers", {})
 	gv["words"] = sh.get("words", {})
@@ -168,11 +175,13 @@ static func _bilateral(ci: CanvasItem, c: Vector2, r: float, base: Color, dark: 
 	var tx := c.x - len_x
 	var tail_t := feat(gv, "tail")
 	var tail_w := String(words.get("tail", ""))
+	var tail_end := Vector2(tx - r * 0.3, c.y)
 	if tail_t == 0 or tail_w == "":
 		ci.draw_colored_polygon(PackedVector2Array([
 				Vector2(tx + 3, c.y), Vector2(tx - r * 0.3, c.y - hgt * 0.8), Vector2(tx - r * 0.2, c.y), Vector2(tx - r * 0.3, c.y + hgt * 0.8)]), dark)
 	else:
 		var tl := r * (0.3 + 0.7 * clampf(float(gv["tail"]), 0.0, 1.0)) * (1.0 if tail_t == 2 else 0.7)
+		tail_end = Vector2(tx - tl, c.y)
 		if tail_w.contains("fan") or tail_w.contains("fin") or tail_w.contains("paddle"):
 			ci.draw_colored_polygon(PackedVector2Array([
 					Vector2(tx + 3, c.y), Vector2(tx - tl, c.y - hgt * 1.1), Vector2(tx - tl * 0.8, c.y), Vector2(tx - tl, c.y + hgt * 1.1)]), dark)
@@ -272,6 +281,7 @@ static func _bilateral(ci: CanvasItem, c: Vector2, r: float, base: Color, dark: 
 		if horn_t == 2:
 			ci.draw_line(hb + Vector2(hl * 0.15, -hl * 0.55), hb + Vector2(-hl * 0.3, -hl * 0.85), bone, 1.6, true)
 			ci.draw_line(hb + Vector2(hl * 0.3, -hl * 0.8), hb + Vector2(hl * 0.15, -hl * 1.15), bone, 1.6, true)
+	_table_features(ci, gv, c, r, len_x, hgt, head_c, tail_end, base, dark, light, alpha)
 	# Eye.
 	var eye := head_c + Vector2(len_x * 0.15, -hgt * 0.15)
 	ci.draw_circle(eye, maxf(r * 0.1, 1.5), Color(1, 1, 1, alpha))
@@ -288,6 +298,156 @@ static func _bilateral(ci: CanvasItem, c: Vector2, r: float, base: Color, dark: 
 					Vector2(x - r * 0.04, y - fl * 0.3), Vector2(x + r * 0.04, y - fl * 0.3), Vector2(x + 0.5, y + fl)]), Color(1, 1, 1, alpha))
 	elif trophic == 2 and scale_t >= 4:
 		ci.draw_line(m, m + Vector2(-r * 0.2, r * 0.06), OUTLINE, 1.2)
+
+
+# --- Table-driven body features (BodyFeatures.LIST) ------------------------------------
+
+static func _fcolour(name: String, dark: Color, light: Color, alpha: float) -> Color:
+	match name:
+		"bone": return Color(0.93, 0.9, 0.8, alpha)
+		"dark": return dark
+		"light": return light
+		"red": return Color(0.85, 0.25, 0.2, alpha)
+		"orange": return Color(0.95, 0.55, 0.15, alpha)
+		"green": return Color(0.45, 0.85, 0.3, alpha)
+		"cyan": return Color(0.4, 0.9, 0.95, alpha)
+		"yellow": return Color(0.95, 0.85, 0.25, alpha)
+		"pink": return Color(0.95, 0.65, 0.7, alpha)
+	return Color(1, 1, 1, alpha)
+
+
+## Places n copies of a feature at its anchor: [position, outward direction] pairs.
+static func _spots(anchor: String, n: int, c: Vector2, len_x: float, hgt: float, head_c: Vector2,
+		tail_end: Vector2, sz: float, frng: RandomNumberGenerator) -> Array:
+	var out: Array = []
+	var pos := c
+	var dir := Vector2(0, -1)
+	match anchor:
+		"head_top":
+			pos = head_c + Vector2(0, -hgt * 0.7)
+			dir = Vector2(0.3, -1.0).normalized()
+		"head_front":
+			pos = head_c + Vector2(len_x * 0.35, 0)
+			dir = Vector2(1, 0)
+		"jaw":
+			pos = head_c + Vector2(len_x * 0.25, hgt * 0.5)
+			dir = Vector2(0.2, 1.0).normalized()
+		"head_back":
+			pos = head_c + Vector2(-len_x * 0.2, -hgt * 0.1)
+			dir = Vector2(-1, 0)
+		"eye":
+			pos = head_c + Vector2(len_x * 0.15, -hgt * 0.15)
+			dir = Vector2(1, 0)
+		"front":
+			pos = c + Vector2(len_x * 0.25, hgt * 0.8)
+			dir = Vector2(0.2, 1.0).normalized()
+		"tail_end":
+			pos = tail_end
+			dir = Vector2(-1, 0)
+		"back", "belly", "flank":
+			var up := -1.0 if anchor == "back" else 1.0
+			for i in n:
+				var x := c.x + len_x * (-0.5 + (i + 0.5) / n) * 1.1
+				var u := (x - c.x) / len_x
+				var edge := hgt * sqrt(maxf(1.0 - u * u, 0.0))
+				var y := c.y + up * edge if anchor != "flank" else c.y + hgt * 0.15
+				out.append([Vector2(x, y), Vector2(0, up if anchor != "flank" else 1.0)])
+			return out
+		"body":
+			for i in n:
+				var a := frng.randf() * TAU
+				var rr := sqrt(frng.randf()) * 0.85
+				out.append([c + Vector2(cos(a) * len_x * rr, sin(a) * hgt * rr), Vector2(0, -1)])
+			return out
+	for i in n:
+		out.append([pos + dir.orthogonal() * sz * 0.5 * (i - (n - 1) * 0.5), dir])
+	return out
+
+
+static func _table_features(ci: CanvasItem, gv: Dictionary, c: Vector2, r: float, len_x: float, hgt: float,
+		head_c: Vector2, tail_end: Vector2, base: Color, dark: Color, light: Color, alpha: float) -> void:
+	var tiers: Dictionary = gv.get("tiers", {})
+	var fx: PackedFloat32Array = gv.get("fx", PackedFloat32Array())
+	if fx.is_empty():
+		return
+	for k in BodyFeatures.COUNT:
+		var tt := int(tiers.get(BodyFeatures.slot(k), 0))
+		if tt == 0:
+			continue
+		var row: Array = BodyFeatures.LIST[k]
+		var gene := clampf(fx[k], 0.0, 1.0)
+		var sz := r * (0.1 + 0.2 * gene) * float(row[BodyFeatures.SIZE_K]) * (1.0 if tt == 2 else 0.75)
+		var col := _fcolour(String(row[BodyFeatures.COLOUR]), dark, light, alpha)
+		var shape := String(row[BodyFeatures.SHAPE])
+		var anchor := String(row[BodyFeatures.ANCHOR])
+		var frng := RandomNumberGenerator.new()
+		frng.seed = hash([k, snappedf(len_x, 0.01)])
+		var n := 1
+		match shape:
+			"spike": n = 2 if tt == 1 else 3
+			"dots": n = 6 if tt == 1 else 12
+			"whisker": n = 2 if tt == 1 else 3
+		if anchor in ["back", "belly"] and shape == "spike":
+			n = 3 if tt == 1 else 6
+		for sp in _spots(anchor, n, c, len_x, hgt, head_c, tail_end, sz, frng):
+			_draw_feature_shape(ci, shape, sp[0], sp[1], sz, col, dark, tt, anchor, len_x, c, hgt, frng, alpha)
+
+
+static func _draw_feature_shape(ci: CanvasItem, shape: String, p: Vector2, d: Vector2, sz: float, col: Color,
+		dark: Color, tt: int, anchor: String, len_x: float, c: Vector2, hgt: float,
+		frng: RandomNumberGenerator, alpha: float) -> void:
+	var nrm := d.orthogonal()
+	match shape:
+		"spike":
+			ci.draw_colored_polygon(PackedVector2Array([p - nrm * sz * 0.25, p + d * sz, p + nrm * sz * 0.25]), col)
+		"blob":
+			_poly(ci, _ellipse(p + d * sz * 0.3, sz * 0.6, sz * 0.5, 0.0, 12), col, dark)
+		"fin":
+			var w := maxf(sz * 1.6, len_x * 0.9) if anchor == "back" else sz * 0.8
+			_poly(ci, PackedVector2Array([p - nrm * w * 0.5, p + d * sz * 1.4 + nrm * w * 0.15, p + nrm * w * 0.5]),
+					Color(col.r, col.g, col.b, col.a * 0.9), dark)
+		"whisker":
+			var a := (frng.randf() - 0.5) * 1.2
+			var tip := p + d.rotated(a) * sz * 1.6
+			ci.draw_polyline(PackedVector2Array([p, p + d.rotated(a * 0.4) * sz * 0.8 + nrm * sz * 0.2, tip]), col, 1.4, true)
+		"dots":
+			ci.draw_circle(p, maxf(sz * 0.3, 1.3), col)
+		"ring":
+			if anchor == "body":
+				ci.draw_polyline(_ellipse(c, len_x * 0.93, hgt * 0.9, 0.0, 24) + PackedVector2Array([c + Vector2(len_x * 0.93, 0)]), col, 1.2, true)
+			else:
+				for i in (2 if tt == 1 else 3):
+					ci.draw_arc(p, sz * (0.6 + 0.5 * i), -0.7, 0.7, 8, col, 1.2, true)
+		"comb":
+			for i in 5:
+				var q := p + Vector2(-sz * 0.25 * i, 0)
+				ci.draw_line(q, q + Vector2(0, sz * 0.6), col, 1.2)
+		"zig":
+			var pts := PackedVector2Array()
+			for i in 6:
+				pts.append(p + Vector2((i - 2.5) * sz * 0.4, (sz * 0.25) * (1.0 if i % 2 == 0 else -1.0)))
+			ci.draw_polyline(pts, col, 1.6, true)
+		"curl":
+			var pts := PackedVector2Array()
+			for i in 10:
+				var u := i / 9.0
+				var a := PI + u * 3.6
+				pts.append(p + Vector2(-sz * 0.4, 0) + Vector2(cos(a), sin(a)) * sz * (0.9 - 0.7 * u))
+			ci.draw_polyline(pts, col, 2.0, true)
+		"trunk":
+			var pts := PackedVector2Array()
+			for i in 6:
+				var u := i / 5.0
+				pts.append(p + Vector2(sz * 0.5 * u, sz * 1.6 * u * u + sz * 0.3 * u))
+			ci.draw_polyline(pts, col, maxf(sz * 0.45, 2.0), true)
+		"pincer":
+			for side in [-1.0, 1.0]:
+				var b := p + Vector2(0, side * sz * 0.3)
+				ci.draw_polyline(PackedVector2Array([b, b + Vector2(sz * 0.7, side * sz * 0.2), b + Vector2(sz * 1.1, side * sz * 0.05)]), col, 2.0, true)
+		"slits":
+			for i in 3:
+				var q := p + Vector2(-sz * 0.2 * i, 0)
+				ci.draw_line(q + Vector2(0, -sz * 0.4), q + Vector2(-sz * 0.15, sz * 0.4), col, 1.4)
 
 
 static func _plant(ci: CanvasItem, c: Vector2, r: float, base: Color, dark: Color, light: Color,

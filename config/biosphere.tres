@@ -94,6 +94,7 @@ tail_sea_bonus = 0.25
 tail_land_cost = 0.05
 coat_swing_relief = 0.6
 coat_heat_cost = 0.3
+trait_strength = 1.0
 dispersal_rate = 0.12
 min_migrant_factor = 1.0
 mutation_rate_per_myr = 2.0

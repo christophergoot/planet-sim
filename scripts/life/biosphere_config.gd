@@ -237,6 +237,10 @@ extends Resource
 ## absorbed at full insulation, and capacity lost to overheating in warm places.
 @export var coat_swing_relief: float = 0.6
 @export var coat_heat_cost: float = 0.3
+## The 30 table-driven features (claws, tusks, gills, trunk, hump ...; see
+## BodyFeatures.LIST for what each one does). One strength for all of them:
+## 1 = as listed, 0 = they do nothing.
+@export var trait_strength: float = 1.0
 
 # --- Dispersal -----------------------------------------------------------------
 @export_group("Dispersal")

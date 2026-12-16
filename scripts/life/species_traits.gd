@@ -21,6 +21,7 @@ extends RefCounted
 ##   changed  Array[String]     slots whose tier differs from the parent's
 
 const Genome = preload("res://scripts/life/genome.gd")
+const BodyFeatures = preload("res://scripts/life/body_features.gd")
 const HistoryGraph = preload("res://scripts/life/history_graph.gd")
 
 ## Gene steps further than this past a tier boundary are needed to change tier.
@@ -83,8 +84,8 @@ static func derive(reg, id: int) -> void:
 
 	# Tiers, with hysteresis against the parent's.
 	var vals := _slot_values(g, o)
-	for slot in THR:
-		tiers[slot] = _tier(float(vals[slot]), THR[slot], int(ptiers.get(slot, -1)))
+	for slot in vals:
+		tiers[slot] = _tier(float(vals[slot]), THR.get(slot, BodyFeatures.THR), int(ptiers.get(slot, -1)))
 	var sh := Genome.metabolism_shares(g, o)
 	var shv := [sh.x, sh.y, sh.z]
 	var best := 0
@@ -155,6 +156,13 @@ static func derive(reg, id: int) -> void:
 
 ## Gene -> slot value (a single number compared with the slot's thresholds).
 static func _slot_values(g: PackedFloat32Array, o: int) -> Dictionary:
+	var vals := _core_slot_values(g, o)
+	for k in BodyFeatures.COUNT:
+		vals[BodyFeatures.slot(k)] = g[o + Genome.FEATURE_FIRST + k]
+	return vals
+
+
+static func _core_slot_values(g: PackedFloat32Array, o: int) -> Dictionary:
 	return {
 		"scale": g[o + Genome.BODY_SIZE],
 		"symmetry": g[o + Genome.SYMMETRY],
@@ -424,7 +432,9 @@ static func _slot_shift(slot: String, g: PackedFloat32Array, o: int, po: int) ->
 static func _minor_change(g: PackedFloat32Array, o: int, po: int, reg, id: int) -> String:
 	var best := -1
 	var best_s := 0.0
-	for k in Genome.SIZE:
+	# Body-feature genes only count for bodies big enough to carry them.
+	var kmax := Genome.SIZE if int(reg.traits[id]["tiers"]["scale"]) >= MULTICELLULAR else Genome.SPIKES
+	for k in kmax:
 		var d := g[o + k] - g[po + k]
 		var s: float = Genome.DISTANCE_WEIGHTS[k] * d * d
 		if s > best_s:
@@ -433,6 +443,9 @@ static func _minor_change(g: PackedFloat32Array, o: int, po: int, reg, id: int) 
 	if best < 0:
 		return ""
 	var up := g[o + best] > g[po + best]
+	if best >= Genome.FEATURE_FIRST:
+		var nm := BodyFeatures.lower_name(best - Genome.FEATURE_FIRST)
+		return "develops its %s further" % nm if up else "reduces its %s" % nm
 	var b: PackedFloat32Array = reg.birth_env
 	var bo: int = id * BIRTH_SIZE
 	match best:
@@ -482,6 +495,13 @@ static func _minor_change(g: PackedFloat32Array, o: int, po: int, reg, id: int) 
 
 
 static func _tier_phrase(slot: String, from: int, to: int, reg, id: int) -> String:
+	if slot.begins_with("f_"):
+		if int(reg.traits[id]["tiers"]["scale"]) < MULTICELLULAR:
+			return ""   # Microbes have no such body parts
+		for k in BodyFeatures.COUNT:
+			if BodyFeatures.slot(k) == slot:
+				return BodyFeatures.phrase(k, to)
+		return ""
 	var b: PackedFloat32Array = reg.birth_env
 	var bo: int = id * BIRTH_SIZE
 	var up := to > from
@@ -638,6 +658,10 @@ static func _features(sh: Dictionary, t: Dictionary, land: bool) -> PackedString
 	var tail: String = sh.get("words", {}).get("tail", "")
 	if tail != "":
 		out.append(tail)
+	for k in BodyFeatures.COUNT:
+		var tt := int(t.get(BodyFeatures.slot(k), 0))
+		if tt > 0:
+			out.append(BodyFeatures.noun(k, tt))
 	return out
 
 

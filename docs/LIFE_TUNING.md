@@ -153,6 +153,25 @@ benefit to 0 to switch that feature's effect off. Like the body plan, these gene
 start at 0 and stay near it until bodies get big, so use the lowered gate above
 to see them evolve.
 
+#### Thirty more features
+
+A second batch of 30 genes is table-driven: each is one row of `LIST` in
+`scripts/life/body_features.gd`, which holds its wording, where and how it is
+drawn, and what it does. Edit a row to retune or rename a feature.
+
+- **Defence and attack:** claws, tusks, stinger, venom glands, crest, pincers, barbs, digging claws
+- **Water and air:** webbed feet, flippers, gills, lungs, filter mouth, tentacles
+- **Senses:** antennae, compound eyes, echolocation, electric organ, bioluminescence
+- **Climate and survival:** dorsal sail, blubber, big ears, thick hide, water-storing hump, hibernation, sealed skin, symbiotic algae
+- **Body:** camouflage, trunk, prehensile tail
+
+Each gene adds to shared channels (competitive weight, energy, capacity on land
+or in the sea, cold, heat, dryness, UV, growth, seasonal swing). Costs are
+negative energy entries. **`trait_strength`** scales all 30 at once (0 switches
+them off). These genes take a fixed 15% share of mutations
+(`Genome.FEATURE_MUTATION_SHARE`), so adding more of them doesn't slow down the
+ecological genes.
+
 With the defaults, life stays single-celled or colonial for 1.5 Gyr and never
 leaves the sea, so these genes stay near zero and descriptions stay
 microbial. To see body plans, lower the gate (e.g.

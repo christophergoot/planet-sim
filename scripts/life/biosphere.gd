@@ -27,6 +27,7 @@ extends RefCounted
 ## the migrant queue, so it could run tiles in parallel.
 
 const Genome = preload("res://scripts/life/genome.gd")
+const BodyFeatures = preload("res://scripts/life/body_features.gd")
 const TileGrid = preload("res://scripts/life/tile_grid.gd")
 const TileEnvironment = preload("res://scripts/life/tile_environment.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
@@ -900,6 +901,14 @@ func _grow(t0: int, t1: int) -> void:
 	var f_tail_l: float = bio.tail_land_cost
 	var f_coat_sw: float = bio.coat_swing_relief
 	var f_coat_h: float = bio.coat_heat_cost
+	# Table-driven features: gene k (Genome.FEATURE_FIRST + k) feeds the channels in fx_ch / fx_coef.
+	var fx_tab := BodyFeatures.tables()
+	var fx_start: PackedInt32Array = fx_tab["start"]
+	var fx_ch: PackedInt32Array = fx_tab["ch"]
+	var fx_coef: PackedFloat32Array = fx_tab["coef"]
+	var fx_strength: float = bio.trait_strength
+	var fx := PackedFloat32Array()
+	fx.resize(BodyFeatures.CHANNELS)
 	var shore_bonus: float = bio.shore_bonus
 	var tidal_slack: float = bio.tidal_habitat_slack
 	var land_pull: float = bio.land_pioneer_pull
@@ -987,8 +996,18 @@ func _grow(t0: int, t1: int) -> void:
 			var f_hrn := gn[o + Genome.HORNS]
 			var f_tal := gn[o + Genome.TAIL]
 			var f_coat := gn[o + Genome.COVERING]
-			# Insulation softens the seasonal swing that narrows the livable range.
-			var t_sw := s_stress * e_swing[t] * (1.0 - f_coat_sw * f_coat * gate)
+			# Table-driven features: sum their effects per channel (only for real bodies).
+			fx.fill(0.0)
+			if gate > 0.001 and fx_strength > 0.0:
+				var fgs := gate * fx_strength
+				for k in BodyFeatures.COUNT:
+					var fv := gn[o + Genome.FEATURE_FIRST + k]
+					if fv < 0.01:
+						continue
+					for e in range(fx_start[k], fx_start[k + 1]):
+						fx[fx_ch[e]] += fv * fx_coef[e] * fgs
+			# Insulation and hibernation soften the seasonal swing that narrows the livable range.
+			var t_sw := s_stress * e_swing[t] * (1.0 - f_coat_sw * f_coat * gate) * maxf(1.0 - fx[BodyFeatures.SEAS], 0.2)
 			var dT := (T - (Genome.TEMP_MIN_K + Genome.TEMP_RANGE_K * gn[o + Genome.TEMP_OPT])) / sqrt(t_w * t_w + t_sw * t_sw)
 			var g_plast := gn[o + Genome.PLASTID]
 			var g_vasc := gn[o + Genome.VASCULAR] * g_plast   # Roots and stems need a chloroplast
@@ -997,7 +1016,7 @@ func _grow(t0: int, t1: int) -> void:
 			var dH := maxf(absf(H - gn[o + Genome.HABITAT_OPT]) - h_slack, 0.0) / (0.03 + 0.35 * g_htol)
 			var g_uv := gn[o + Genome.UV_TOL]
 			var g_pig := gn[o + Genome.PIGMENT]
-			var uv_dmg := maxf(U - 1.5 * g_uv - pig_uv * g_pig - f_shell_uv * f_shl * gate, 0.0)
+			var uv_dmg := maxf(U - 1.5 * g_uv - pig_uv * g_pig - f_shell_uv * f_shl * gate - fx[BodyFeatures.UV], 0.0)
 			# Body plan: nothing for microbes, fading in as bodies get big.
 			var g_seg := gn[o + Genome.SEGMENTS]
 			var g_sym := gn[o + Genome.SYMMETRY]
@@ -1014,6 +1033,7 @@ func _grow(t0: int, t1: int) -> void:
 			var energy := (gc * V + photo_e) / gsum
 			var hetero_share := gn[o + Genome.HETERO] / gsum
 			var warm := clampf((T - 295.0) / 25.0, 0.0, 1.0)
+			energy *= maxf(1.0 + fx[BodyFeatures.E] + fx[BodyFeatures.H] * hetero_share + fx[BodyFeatures.P] * gp / gsum, 0.05)
 			var ga := gn[o + Genome.AEROBIC]
 			var g_euk := gn[o + Genome.EUKARYOTE]
 			var g_rep := gn[o + Genome.REPRO]
@@ -1038,18 +1058,22 @@ func _grow(t0: int, t1: int) -> void:
 				limbs *= 1.0 + f_wng * gate * (f_wing_l * shore - f_wing_s * (1.0 - shore))
 				limbs *= 1.0 + f_nck * gate * f_neck * shore
 				limbs *= 1.0 + f_tal * gate * (f_tail_s * (1.0 - shore) - f_tail_l * shore)
+				limbs *= maxf(1.0 + fx[BodyFeatures.LAND] * shore + fx[BodyFeatures.SEA] * (1.0 - shore) \
+						+ fx[BodyFeatures.COLD] * clampf((285.0 - T) / 25.0, 0.0, 1.0) + fx[BodyFeatures.WARM] * warm \
+						+ fx[BodyFeatures.DRY] * clampf(1.0 - M, 0.0, 1.0), 0.05)
 				cap[s] = ph_k * limbs * (1.0 + shore_bonus * shore_zone) * capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
 						/ ((1.0 + tol_c * g_ttol) * (1.0 + tol_c * g_mtol) * (1.0 + tol_c * g_htol))
 			else:
 				cap[s] = 0.0
-			var r0 := gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size * (1.0 - seg_rel * g_seg * gate)) * (1.0 - f_shell_gc * f_shl * gate)
+			var r0 := gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size * (1.0 - seg_rel * g_seg * gate)) * (1.0 - f_shell_gc * f_shl * gate) * maxf(1.0 + fx[BodyFeatures.G], 0.1)
 			if scaled:
 				# Rates are per reference tick: convert to this tick's length.
 				decay[s] = pow(0.5 * (1.0 - r0), f)
 				r0 = pow(1.0 + r0, f) - 1.0
 			rate[s] = r0
 			wgt[s] = 1.0 + size_adv * g_size + vas_h * g_vasc \
-					+ gate * (f_spike_def * f_spk + f_shell_def * f_shl + f_horn_def * f_hrn + f_fang_bite * f_fng * hetero_share)
+					+ gate * (f_spike_def * f_spk + f_shell_def * f_shl + f_horn_def * f_hrn + f_fang_bite * f_fng * hetero_share) \
+						+ fx[BodyFeatures.W]
 			# Niche = what it consumes and where in the tile it lives: the energy
 			# source shares and the habitat zone. Populations that eat the same
 			# thing compete fully, whatever their temperature preferences.
