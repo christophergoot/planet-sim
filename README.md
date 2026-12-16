@@ -224,11 +224,13 @@ the planet's water share. The terrain mesh is redrawn every couple of
 seconds. The climate still only knows latitude bands, so moving continents
 change life's habitats but not the temperature.
 
-### Volcanoes, asteroids and tsunamis
+### Natural disasters
 
-Natural disasters (`scripts/geology/hazards.gd`, on by default with the plates)
-happen on the planet clock at Earth's rates, scaled to the planet's size and
-to how much volcanic and plate activity it has. The **Disasters** section of
+Natural disasters (`scripts/geology/hazards.gd` and `climate_hazards.gd`, on by
+default with the plates) happen on the planet clock at Earth's rates, scaled to
+the planet's size and to how prone it is to each: how much volcanic and plate
+activity it has, and, for the weather ones, the climate (warm seas, dry or wet
+land, cold winters, plants to burn) the life simulation has worked out. The **Disasters** section of
 the running panel also lets you cause one: pick a size, press the button, then
 click the planet. A slider sets how often natural ones happen (off to extreme).
 Everything that happens is logged in **Events**, with a flash on the globe.
@@ -259,11 +261,39 @@ Everything that happens is logged in **Events**, with a flash on the globe.
   reached are flooded (run-up about twice the wave at the coast), which kills
   life there. Natural tsunamis are only started when the clock is slower than
   10 days per second; at faster speeds you can still cause one by hand.
+- **Wildfires.** Wildfires (20,000 km²), megafires (150,000 km²) and rare
+  conflagrations (400,000 km²) start on land that has plants to burn (the
+  simulated plant biomass), is dry enough but not desert, and has a warm
+  season. No plants, no fires; no fires below 13% oxygen, and more of them in
+  richer air. They kill life in the burned area, the biggest throw smoke into
+  the stratosphere (a short cooling), and a drought in force makes them likelier
+  nearby.
+- **Hurricanes.** Form over sea that is warm enough in its warm season and far
+  enough from the equator for the spin to organise them (slowly turning planets
+  get fewer). The storm is followed on a track: the trade winds carry it west,
+  then it curves poleward and back east; it weakens over cool water and fast
+  over land, and flattens life along the coast it hits, more for a higher
+  category. (The climate model starts the tropics cooler than Earth's, so the
+  warm-sea threshold is set lower than Earth's 26.5 °C to match; the storm belt
+  widens as the planet warms.)
+- **Floods.** River floods, great floods and rare megafloods over wet
+  lowlands, most often where the rains are seasonal (monsoon regions).
+- **Droughts.** Droughts (about 2 years) and megadroughts (decades) over
+  semi-arid land: they wither life and, while in force, draw wildfires.
+- **Blizzards.** Blizzards, great blizzards and rare polar outbreaks over land
+  and sea ice that has a cold winter; the biggest freeze a whole region.
+- **Landslides.** Slopes fail where the plates have built relief and shake it:
+  from small slides to rock avalanches, volcano flank collapses and submarine
+  megaslides like Storegga. Great quakes and big eruptions set them off. The
+  rock moves downhill, kills life in its run-out and, if it falls into the sea,
+  starts a tsunami.
 
 Limits: map cells are ~220 km across on an Earth-sized planet, so craters
 smaller than a cell lower the cell's average height rather than showing as
 bowls, waves shorter than a few cells are not resolved (impact waves get extra
-damping instead), and at high clock speeds a step spans thousands of eruptions
+damping instead), hurricanes, floods, droughts, blizzards and fires are not
+drawn as weather: they show as a flash and a log line, and act on life as a
+share killed over their area, and at high clock speeds a step spans thousands of eruptions
 and impacts, which are then sampled as weighted groups (terrain and haze
 statistics stay right; only the large single events are logged). Haze is
 averaged over each evolution tick for life, so a one-year volcanic winter only
@@ -484,7 +514,9 @@ scripts/tidal_evolution.gd  # Long-term spin and orbit evolution, events
 scripts/time_format.gd      # Clock, speed and duration formatting
 scripts/control_panel.gd    # Setup sliders and running-mode timeline UI
 scripts/geology/plates.gd   # Plate tectonics: drifting crust, ridges, arcs, mountains
-scripts/geology/hazards.gd  # Volcanoes, asteroid impacts, earthquakes (and their haze, craters, life kills)
+scripts/geology/hazards.gd  # Volcanoes, asteroid impacts, earthquakes, landslides (and their haze, craters, life kills)
+scripts/geology/climate_hazards.gd # Wildfires, hurricanes, floods, droughts, blizzards (from the climate)
+scripts/geology/hazard_util.gd     # Shared event sampling (Poisson counts, weighted picks, swarms)
 scripts/geology/tsunami.gd  # Shallow-water tsunami waves on the terrain grid, coastal flooding
 scripts/hazard_flash.gd     # The glow where a disaster just happened
 scripts/life/               # Life and evolution:
@@ -539,6 +571,16 @@ godot --headless -s tools/hazards_headless.gd
 causes impacts of 100 m to 50 km, every eruption size and a Mw 9 tsunami on an
 Earth-like planet and prints craters, energies, wave speeds and timing, then
 counts natural events at several tick lengths.
+
+```bash
+godot --headless -s tools/weather_hazards_headless.gd -- --ticks 40
+```
+
+does the same for the wildfires, hurricanes, floods, droughts, blizzards and
+landslides: how much of the planet is prone to each, one manual event of every
+kind and size, hurricane track statistics, and natural event counts against
+the Earth rates they are built on (use it to recalibrate `EARTH_FRACTIONS` in
+`climate_hazards.gd` if the climate model changes).
 
 ```bash
 godot --headless -s tools/scene_smoke.gd

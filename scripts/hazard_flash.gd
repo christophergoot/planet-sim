@@ -1,12 +1,18 @@
 extends MeshInstance3D
 ## A short-lived glowing ball where something just happened (an impact, an
-## eruption, a great earthquake). It grows and fades over a couple of real
+## eruption, a great earthquake, a hurricane, a wildfire). It grows and fades over a couple of real
 ## seconds, so events are easy to find even at high clock speeds.
 
 const COLORS := {
 	"impact": Color(1.0, 0.82, 0.45),
 	"volcano": Color(1.0, 0.32, 0.08),
 	"quake": Color(0.45, 0.85, 1.0),
+	"wildfire": Color(1.0, 0.5, 0.1),
+	"storm": Color(0.75, 0.9, 1.0),
+	"flood": Color(0.2, 0.45, 1.0),
+	"drought": Color(0.85, 0.65, 0.25),
+	"blizzard": Color(0.9, 0.95, 1.0),
+	"landslide": Color(0.7, 0.5, 0.3),
 }
 
 var _age := 0.0

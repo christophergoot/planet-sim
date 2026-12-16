@@ -84,7 +84,7 @@ var ch4_ppm := 0.0            ## Methane in the air (ppm): methanogens and vents
 var ocean_ph := 0.0           ## Surface sea pH from the carbonate system (0 = no liquid ocean)
 var plates: Plates            ## Plate tectonics (null when disabled)
 var terrain_version := 0      ## Bumped whenever the terrain changes
-var hazards: Hazards          ## Volcanoes, impacts, quakes (null when disabled)
+var hazards: Hazards          ## Volcanoes, impacts, quakes, landslides and weather disasters (null when disabled)
 
 # History (for graphs), sampled every history_interval_ticks; halved when full.
 var hist_year := PackedFloat64Array()
@@ -197,6 +197,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 			hazards = Hazards.new(_cfg, plates, bio.rng_seed)
 			hazards.rate_mult = bio.hazard_rate_scale
 			hazards.disturbance = disturb
+			hazards.attach_climate(env, grid, tile_plant_biomass)
 	set_terrain(terrain_elev)
 	_insol = Climate.insolation_table(_cfg)
 	if glacial != null:

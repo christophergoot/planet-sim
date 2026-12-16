@@ -13,7 +13,7 @@ signal pause_toggled(paused: bool)
 signal speed_stepped(direction: int)  ## -1 slower preset, +1 faster preset
 signal view_reset
 signal follow_toggled(on: bool)
-signal hazard_requested(kind: String, level: int)  ## "impact", "volcano" or "tsunami": then click the planet
+signal hazard_requested(kind: String, level: int)  ## "impact", "volcano", "tsunami", "wildfire", "hurricane", "flood", "drought", "blizzard" or "landslide": then click the planet
 signal hazard_rate_changed(multiplier: float)      ## How often natural disasters happen (1 = Earth's rate)
 
 const PlanetConfig = preload("res://scripts/planet_config.gd")
@@ -50,6 +50,13 @@ const IMPACT_SIZES := ["Small, 100 m", "City-killer, 500 m", "Large, 2 km", "Din
 const VOLCANO_SIZES := ["VEI 4 (Eyjafjallajökull)", "VEI 5 (Mount St Helens)", "VEI 6 (Pinatubo)",
 		"VEI 7 (Tambora)", "VEI 8 (Toba supervolcano)", "Flood basalt (Siberian Traps)"]
 const TSUNAMI_SIZES := ["Mw 7.5", "Mw 8.0", "Mw 8.5 (Chile 1960 was 9.5)", "Mw 9.0 (Tohoku)", "Mw 9.5"]
+const WILDFIRE_SIZES := ["Wildfire, 20,000 km²", "Megafire, 150,000 km²", "Conflagration, 400,000 km²"]
+const HURRICANE_SIZES := ["Category 1", "Category 2", "Category 3", "Category 4", "Category 5"]
+const FLOOD_SIZES := ["River flood, 150 km", "Great flood, 500 km", "Megaflood, 1,500 km"]
+const DROUGHT_SIZES := ["Drought, 2 years", "Megadrought, 30 years"]
+const BLIZZARD_SIZES := ["Blizzard, 400 km", "Great blizzard, 1,000 km", "Polar outbreak, 2,500 km"]
+const LANDSLIDE_SIZES := ["Landslide, 0.05 km³", "Rock avalanche, 1 km³", "Sector collapse, 30 km³",
+		"Submarine megaslide, 1,500 km³"]
 const HAZARD_RATES := [0.0, 0.3, 1.0, 3.0, 10.0]
 const HAZARD_RATE_NAMES := ["Off", "Rare", "Earth's rate", "Frequent", "Extreme"]
 
@@ -406,13 +413,19 @@ func _disaster_controls(box: VBoxContainer) -> void:
 	_hazard_row(box, "Asteroid", "impact", IMPACT_SIZES, 2)
 	_hazard_row(box, "Volcano", "volcano", VOLCANO_SIZES, 2)
 	_hazard_row(box, "Tsunami", "tsunami", TSUNAMI_SIZES, 3)
+	_hazard_row(box, "Wildfire", "wildfire", WILDFIRE_SIZES, 1)
+	_hazard_row(box, "Hurricane", "hurricane", HURRICANE_SIZES, 3)
+	_hazard_row(box, "Flood", "flood", FLOOD_SIZES, 1)
+	_hazard_row(box, "Drought", "drought", DROUGHT_SIZES, 0)
+	_hazard_row(box, "Blizzard", "blizzard", BLIZZARD_SIZES, 1)
+	_hazard_row(box, "Landslide", "landslide", LANDSLIDE_SIZES, 1)
 	_hazard_note = Label.new()
 	_hazard_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hazard_note.add_theme_font_size_override("font_size", 12)
 	_hazard_note.add_theme_color_override("font_color", NOTE_COLOR)
 	_hazard_note.visible = false
 	box.add_child(_hazard_note)
-	_hint(box, "Press a button, then click the planet. Tsunamis start at the spot (click the sea).")
+	_hint(box, "Press a button, then click the planet. Tsunamis start at the spot (click the sea). Hurricanes form over the sea and run their course.")
 
 	var rate_row := HBoxContainer.new()
 	var rate_name := Label.new()
@@ -432,7 +445,7 @@ func _disaster_controls(box: VBoxContainer) -> void:
 	rate.step = 1
 	rate.value = 2
 	rate.focus_mode = Control.FOCUS_NONE
-	rate.tooltip_text = "How often volcanoes erupt, asteroids hit and great earthquakes happen by themselves."
+	rate.tooltip_text = "How often volcanoes erupt, asteroids hit, great earthquakes strike and fires, storms, floods, droughts, blizzards and landslides happen by themselves."
 	rate.value_changed.connect(func(v: float) -> void:
 		rate_val.text = HAZARD_RATE_NAMES[int(v)]
 		hazard_rate_changed.emit(HAZARD_RATES[int(v)])

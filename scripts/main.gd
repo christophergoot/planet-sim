@@ -58,6 +58,8 @@ const WAVE_SHOW_REF_M := 2.0           ## Wave height that is drawn at 76% of th
 const IMPACT_SIZES_KM := [0.1, 0.5, 2.0, 10.0, 50.0]
 const VOLCANO_VEIS := [4, 5, 6, 7, 8, 9]
 const QUAKE_MAGNITUDES := [7.5, 8.0, 8.5, 9.0, 9.5]
+## Disasters that Hazards.trigger_at() handles: the click fires the size class `level`.
+const WEATHER_HAZARDS := ["wildfire", "hurricane", "flood", "drought", "blizzard", "landslide"]
 
 var cfg: PlanetConfig
 
@@ -752,8 +754,10 @@ func _arm_hazard(kind: String, level: int) -> void:
 	if _phase != Phase.RUNNING or _biosphere == null or _biosphere.hazards == null:
 		return
 	_hazard_armed = {"kind": kind, "level": level}
-	var what := {"impact": "an asteroid to hit", "volcano": "a volcano to erupt", "tsunami": "an earthquake to start a tsunami"}
-	_panel.set_hazard_note("Click the planet where you want %s. Esc cancels." % what[kind])
+	var what := {"impact": "an asteroid to hit", "volcano": "a volcano to erupt", "tsunami": "an earthquake to start a tsunami",
+			"wildfire": "a wildfire to start", "hurricane": "a hurricane to form (on the sea) or strike (on land)",
+			"flood": "a flood", "drought": "a drought", "blizzard": "a blizzard", "landslide": "a slope to give way"}
+	_panel.set_hazard_note("Click the planet where you want %s. Esc cancels." % what.get(kind, "it"))
 
 
 func _disarm_hazard() -> void:
@@ -775,6 +779,9 @@ func _fire_hazard(screen: Vector2) -> void:
 			hz.erupt_at(dir, VOLCANO_VEIS[level])
 		"tsunami":
 			hz.quake(dir, QUAKE_MAGNITUDES[level], -1, true)
+		_:
+			if _hazard_armed["kind"] in WEATHER_HAZARDS:
+				hz.trigger_at(_hazard_armed["kind"], dir, level)
 	_disarm_hazard()
 	_biosphere.terrain_edited()
 	_drain_biosphere_events()

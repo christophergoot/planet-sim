@@ -27,17 +27,29 @@ extends RefCounted
 ## sea lift the sea floor and start a tsunami (the wave itself is simulated by
 ## tsunami.gd, but only when the clock is slow enough to watch it).
 ##
+## Landslides. Slopes fail in proportion to the relief the plates build and the
+## shaking along convergent boundaries (and great quakes and big eruptions set
+## them off): from small slides up to sector collapses and submarine megaslides
+## like Storegga. The rock moves downhill, kills life in its run-out and, if it
+## lands in the sea, starts a tsunami.
+##
+## Wildfires, hurricanes, floods, droughts and blizzards live in
+## climate_hazards.gd (they need the climate): see there.
+##
 ## At high clock speeds a tick spans many events. Small classes are then
 ## sampled as a few weighted "swarms" (the terrain and haze statistics stay
 ## right) and only the individual large events are logged.
 
 const TileGrid = preload("res://scripts/life/tile_grid.gd")
 const Plates = preload("res://scripts/geology/plates.gd")
+const Util = preload("res://scripts/geology/hazard_util.gd")
+const ClimateHazards = preload("res://scripts/geology/climate_hazards.gd")
 
 const EARTH_RADIUS_M := 6.371e6
 const HOTSPOTS := 5
 const HOTSPOT_SHARE := 0.2           ## Share of eruptions that happen over hot spots
 const HOTSPOT_KM3_PER_YR := 0.06     ## Lava a hot spot adds (km3/yr)
+const SLIDE_REFRESH_STEPS := 8         ## Redo the landslide weights every this many plate steps
 const MAX_SAMPLES := 24              ## Largest number of sampled events per class per tick
 const LOG_LAMBDA := 0.15             ## Log single events of a kind only if fewer than this many happen per second of viewing
 const DUST_DECAY_YR := 2.0
@@ -55,6 +67,13 @@ const VOLCANO_CLASSES := [
 	{"vei": 8, "rate": 2.5e-5, "vol": 3000.0, "tau": 5.0, "ash": 1500.0, "decay": 3.0},
 	{"vei": 9, "rate": 2.5e-8, "vol": 1.5e6, "tau": 0.4, "ash": 1500.0, "decay": 3.0e5},
 ]
+## Landslides: volume (km3), events/yr on Earth (those that matter), run-out (km).
+const SLIDE_CLASSES := [
+	{"name": "Landslide", "vol": 0.05, "rate": 60.0, "run": 8.0},
+	{"name": "Rock avalanche", "vol": 1.0, "rate": 1.0, "run": 30.0},
+	{"name": "Sector collapse", "vol": 30.0, "rate": 0.004, "run": 120.0},
+	{"name": "Submarine megaslide", "vol": 1500.0, "rate": 3.0e-5, "run": 300.0, "sea": true},
+]
 const CO2_PERCENT_PER_KM3 := 8.0e-8  ## Flood basalts: ~0.12% of the air per 1.5 million km3
 
 var plates: Plates                    ## Plates (terrain, vents, convergence)
@@ -68,7 +87,9 @@ var flashes: Array = []               ## {"dir","kind","size"}: where to draw a 
 var major_change := false             ## A large change to the terrain: the biosphere should rebuild its tiles
 var co2_pulse := 0.0                  ## % of the air to add (drained by the biosphere)
 var disturbance := Callable()         ## (dir, radius_km, mortality, land, sea): kills life
-var counts := {"volcano": 0, "impact": 0, "quake": 0}   ## Events so far (sampled "swarms" count once)
+var counts := {"volcano": 0, "impact": 0, "quake": 0, "landslide": 0, "wildfire": 0, "hurricane": 0,
+		"flood": 0, "drought": 0, "blizzard": 0}   ## Events so far (sampled "swarms" count once)
+var climate: ClimateHazards           ## Fires, storms, floods, droughts, blizzards (need attach_climate)
 
 var _cfg                              ## PlanetConfig (a copy)
 var _grid: TileGrid
@@ -83,6 +104,10 @@ var _haze_life: Array = []            ## The same events, for the life simulatio
 var _w_steps := -1
 var _cum_vent := PackedFloat32Array()
 var _cum_conv := PackedFloat32Array()
+var _cum_slide := PackedFloat32Array()
+var _slide_steps := -1000000           ## plates.steps when the slide weights were last made
+var _ref_slide := 1.0
+var _act_slide := 1.0
 var _ref_vent := 1.0
 var _ref_conv := 1.0
 var _act_vent := 1.0
@@ -105,11 +130,13 @@ func _init(planet_cfg, plates_model: Plates, seed_value: int) -> void:
 	_cell_km2 = 4.0 * PI * pow(_radius_m / 1000.0, 2.0) / _grid.count
 	_spacing_km = sqrt(_cell_km2) * 1.07
 	_stamp.resize(_grid.count)
+	climate = ClimateHazards.new(self, planet_cfg, seed_value)
 	for i in HOTSPOTS:
 		_hot_dirs.append(Vector3(_rng.randfn(), _rng.randfn(), _rng.randfn()).normalized())
 	_rebuild_weights()
 	_ref_vent = maxf(_cum_vent[_cum_vent.size() - 1], 1.0e-6)   # Earth-like activity = the start
 	_ref_conv = maxf(_cum_conv[_cum_conv.size() - 1], 1.0e-6)
+	_ref_slide = maxf(_cum_slide[_cum_slide.size() - 1], 1.0e-6)
 	_ref_ready = true
 
 
@@ -136,34 +163,21 @@ func step(dt_years: float, now: float) -> void:
 		_sample_class(lam, func(w: float, single: bool) -> void:
 			_erupt_random(c, w, single, loggable))
 	_asteroids(dt_years, scale, horizon)
+	for c in SLIDE_CLASSES:
+		var rate: float = float(c["rate"]) * _act_slide * scale
+		_sample_class(rate * dt_years, func(w: float, single: bool) -> void:
+			_slide_random(c, w, single, rate * horizon <= LOG_LAMBDA))
+	climate.step(dt_years, now, scale, horizon)
 	if visual_ok and tsunami_requests.is_empty():
 		_natural_quakes(dt_years, scale)
 
 
 func _sample_class(lam: float, call: Callable) -> void:
-	if lam <= 0.0:
-		return
-	if lam <= float(MAX_SAMPLES):
-		var n := _poisson(lam)
-		for _i in n:
-			call.call(1.0, true)
-	else:
-		for _i in MAX_SAMPLES:
-			call.call(lam / float(MAX_SAMPLES), false)
+	Util.sample_class(_rng, lam, MAX_SAMPLES, call)
 
 
 func _poisson(lam: float) -> int:
-	if lam > 30.0:
-		return maxi(roundi(lam + sqrt(lam) * _rng.randfn()), 0)
-	var l := exp(-lam)
-	var k := 0
-	var p := 1.0
-	while true:
-		p *= _rng.randf()
-		if p <= l:
-			return k
-		k += 1
-	return k
+	return Util.poisson(_rng, lam)
 
 
 func _hotspots(dt_years: float) -> void:
@@ -218,6 +232,8 @@ func _eruption(v: int, c: Dictionary, w: float, log_it: bool, single: bool, manu
 			var amp := minf(10.0 * pow(3.5, float(vei - 6)), 150.0)
 			_request_tsunami(dir, amp, 25.0 * float(vei - 5), "uplift",
 					"A %s eruption sends a tsunami across the sea." % _vei_name(vei))
+	if single and vei >= 5 and depth_km < 2.5 and _rng.randf() < 0.1 * float(vei - 4):
+		_slide(v, SLIDE_CLASSES[2], 1.0, true, log_it, manual)   # A flank of the cone collapses (St Helens)
 	if log_it:
 		var big: float = float(c["vol"]) * w
 		var line := "%s eruption %s: %s of ash and lava" % [_vei_name(vei), _where(dir), _fmt_km3(big)]
@@ -464,10 +480,18 @@ func quake(dir: Vector3, mw: float, v := -1, exact := false) -> void:
 				"Earthquake Mw %.1f %s: the sea floor lifts %.1f m and a tsunami spreads." % [
 						mw, _where(epicentre), uplift], 3.0e-6)
 		_flash(epicentre, "quake", clampf((mw - 7.0) / 3.0, 0.2, 1.0))
+		_quake_slides(best, mw, exact)
 	elif disturbance.is_valid():
 		events.append("Earthquake Mw %.1f %s on land." % [mw, _where(epicentre)])
 		disturbance.call(epicentre, length_km * 0.7, 0.15 * clampf(mw - 7.0, 0.0, 2.5), 1.0, 0.0)
 		_flash(epicentre, "quake", clampf((mw - 7.0) / 3.0, 0.2, 1.0))
+		_quake_slides(best, mw, exact)
+
+
+## Great quakes shake slopes loose: a rock avalanche, or for the greatest a sector collapse.
+func _quake_slides(v: int, mw: float, manual: bool) -> void:
+	if _rng.randf() < clampf((mw - 7.0) * 0.5, 0.0, 0.9):
+		_slide(v, SLIDE_CLASSES[2 if mw >= 8.7 else 1], 1.0, true, true, manual)
 
 
 func _request_tsunami(dir: Vector3, amp_m: float, radius_km: float, kind: String,
@@ -476,6 +500,87 @@ func _request_tsunami(dir: Vector3, amp_m: float, radius_km: float, kind: String
 			"damping": damping, "text": text})
 	if text != "":
 		events.append(text)
+
+
+# --- Landslides ------------------------------------------------------------------
+
+func _slide_random(c: Dictionary, w: float, single: bool, loggable: bool) -> void:
+	var v := _pick(_cum_slide)
+	if v < 0:
+		return
+	if c.has("sea") and plates.elev[v] > -0.05:
+		# A submarine slide starts below the water: slide down to the sea floor next door.
+		for k in range(_grid.nbr_start[v], _grid.nbr_start[v + 1]):
+			if plates.elev[_grid.nbr[k]] < plates.elev[v]:
+				v = _grid.nbr[k]
+	_slide(v, c, w, single, loggable, false)
+
+
+## A slope fails at vertex v: volume c["vol"] x w moves to the lowest neighbour.
+func _slide(v: int, c: Dictionary, w: float, single: bool, loggable: bool, manual := false) -> void:
+	counts["landslide"] += 1
+	if not single:
+		return
+	var vol: float = float(c["vol"]) * w
+	var dir := _grid.dirs[v]
+	if vol >= 1.0:
+		var low := v
+		for k in range(_grid.nbr_start[v], _grid.nbr_start[v + 1]):
+			if plates.elev[_grid.nbr[k]] < plates.elev[low]:
+				low = _grid.nbr[k]
+		var drop := vol / _cell_km2
+		plates.add_relief(v, -drop, drop)
+		if low != v:
+			plates.add_relief(low, drop)
+		major_change = major_change or vol >= 100.0
+	if disturbance.is_valid():
+		disturbance.call(dir, float(c["run"]), 0.9, 1.0, 0.5)
+	var tsunami := false
+	if vol >= 5.0 and (manual or visual_ok) and (plates.elev[v] < 0.0 or _near_sea(v)):
+		_request_tsunami(dir, minf(3.0 * pow(vol, 0.35), 60.0), 8.0 * pow(vol, 0.3), "uplift", "", 3.0e-6)
+		tsunami = true
+	if loggable:
+		var line := "%s %s: %s of rock lets go" % [c["name"], _where(dir),
+				"%.2f km³" % vol if vol < 1.0 else _fmt_km3(vol)]
+		line += " and falls into the sea, starting a tsunami." if tsunami else "."
+		_flash(dir, "landslide", clampf(0.15 + 0.12 * log(maxf(vol, 0.05) / 0.05) / log(10.0), 0.15, 0.9))
+		events.append(line)
+
+
+## Manual disaster of one of the weather or slope kinds ("landslide",
+## "wildfire", "hurricane", "flood", "drought", "blizzard") at direction dir;
+## level indexes its size classes.
+func trigger_at(kind: String, dir: Vector3, level: int) -> void:
+	_step_dt = 0.0
+	if kind == "landslide":
+		_slide(_grid.nearest(dir), SLIDE_CLASSES[clampi(level, 0, SLIDE_CLASSES.size() - 1)], 1.0, true, true, true)
+	else:
+		climate.trigger(kind, dir, level)
+
+
+## Gives the weather hazards the climate they need: tile_env (TileEnvironment),
+## its tile grid, and optionally a Callable returning plant biomass per tile.
+func attach_climate(tile_env, tile_grid, fuel_fn := Callable()) -> void:
+	climate.env = tile_env
+	climate.tiles = tile_grid
+	climate.fuel = fuel_fn
+
+
+## For climate_hazards.gd: a log sentence and a flash on the globe (kind "" = no flash).
+func report(line: String, dir: Vector3, kind: String, size: float) -> void:
+	if line != "":
+		events.append(line)
+	if kind != "":
+		_flash(dir, kind, size)
+
+
+## For climate_hazards.gd: haze of optical depth tau that clears in `decay` years.
+func scatter_haze(tau: float, decay: float, w := 1.0) -> void:
+	_add_haze(tau * decay * w, decay)
+
+
+func place_name(dir: Vector3) -> String:
+	return _where(dir)
 
 
 # --- Haze --------------------------------------------------------------------------
@@ -544,34 +649,41 @@ func _rebuild_weights() -> void:
 	var n := _grid.count
 	_cum_vent.resize(n)
 	_cum_conv.resize(n)
+	_cum_slide.resize(n)
 	var sv := 0.0
 	var sc := 0.0
+	var cmax := 1.0e-6
 	for v in n:
 		var e := plates.vent[v]
 		sv += e * sqrt(e)
 		_cum_vent[v] = sv
 		sc += plates.convergence[v]
 		_cum_conv[v] = sc
+		cmax = maxf(cmax, plates.convergence[v])
+	# Slopes fail where the ground drops steeply to a neighbour, most where plates shake it.
+	# Relief changes slowly: redo this (the costly part) only every few plate steps.
+	var ss := 0.0
+	if _cum_slide.size() == n and plates.steps - _slide_steps < SLIDE_REFRESH_STEPS:
+		ss = _cum_slide[n - 1]
+	else:
+		_slide_steps = plates.steps
+		for v in n:
+			var drop := 0.0
+			var ev: float = plates.elev[v]
+			for k in range(_grid.nbr_start[v], _grid.nbr_start[v + 1]):
+				drop = maxf(drop, ev - plates.elev[_grid.nbr[k]])
+			if drop > 0.0:
+				ss += drop * sqrt(drop) * (0.3 + plates.convergence[v] / cmax)
+			_cum_slide[v] = ss
 	if _ref_ready:
 		_act_vent = clampf(sv / _ref_vent, 0.2, 3.0)
 		_act_conv = clampf(sc / _ref_conv, 0.2, 3.0)
+		_act_slide = clampf(ss / _ref_slide, 0.2, 3.0)
 
 
 ## A vertex drawn in proportion to the weights behind a cumulative array, or -1.
 func _pick(cum: PackedFloat32Array) -> int:
-	var total := cum[cum.size() - 1]
-	if total <= 0.0:
-		return -1
-	var x := _rng.randf() * total
-	var lo := 0
-	var hi := cum.size() - 1
-	while lo < hi:
-		var mid := (lo + hi) >> 1
-		if cum[mid] < x:
-			lo = mid + 1
-		else:
-			hi = mid
-	return lo
+	return Util.pick(_rng, cum)
 
 
 ## Vertices within radius_km of vertex v (breadth-first over the grid).

@@ -79,7 +79,7 @@ func update(biosphere, mode: int, limbs_only := false) -> void:
 				c = c.lerp(Color.WHITE, 0.7)
 			_put(t, c, 0.7)
 	elif mode == Mode.CLIMATE:
-		var zones := biosphere.env.zone
+		var zones: PackedInt32Array = biosphere.env.zone
 		for t in zones.size():
 			if zones[t] > 0:
 				_put(t, ClimateZones.zone_color(zones[t]), 0.75)
