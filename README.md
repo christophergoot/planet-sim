@@ -233,7 +233,14 @@ activity it has, and, for the weather ones, the climate (warm seas, dry or wet
 land, cold winters, plants to burn) the life simulation has worked out. The **Disasters** section of
 the running panel also lets you cause one: pick a size, press the button, then
 click the planet. A slider sets how often natural ones happen (off to extreme).
-Everything that happens is logged in **Events**, with a flash on the globe.
+Everything that happens is logged in **Events**, and each kind is drawn on the
+globe in its own way (`scripts/hazard_flash.gd`): a lava fountain and ash plume
+for a volcano, a flash, shock rings and a dust cloud for an impact, rings of
+shaking for a quake, flames under a smoke column for a fire, a spiral hurricane
+with an eye that travels along its track, rain and ripples for a flood, cracked
+ground and dust for a drought, wind-blown snow for a blizzard, and tumbling
+debris for a landslide. Events too frequent to log are still drawn as long as
+there are no more than about two a second of viewing.
 
 - **Volcanoes.** Eruptions of VEI 4 to 8, and rare flood basalts, strike at
   random along ridges and arcs, plus over five fixed mantle hot spots that the

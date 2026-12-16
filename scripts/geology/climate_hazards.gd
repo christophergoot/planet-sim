@@ -34,6 +34,7 @@ const Util = preload("res://scripts/geology/hazard_util.gd")
 const EARTH_OMEGA := 7.2921e-5          ## Earth's spin (rad/s)
 const MAX_SAMPLES := 24
 const LOG_LAMBDA := 0.15                ## As in hazards.gd
+const SHOW_LAMBDA := 2.0                ## Events up to this many a second are drawn even when too many to log
 const REFRESH_YR := 100.0               ## Redo the where-to-strike weights at least this often (planet years)
 const REFRESH_TICKS := 20.0             ## ... and at long ticks, every this many ticks
 const STORM_STEP_KM := 300.0
@@ -88,6 +89,7 @@ var _cfg                                  ## PlanetConfig
 var _rng := RandomNumberGenerator.new()
 var _radius_m := 6.371e6
 var _year := 0.0
+var _show := false                        ## The class being sampled is rare enough to draw each event
 var _dt := 0.0                            ## Length of the last step (years)
 var _w_year := -1.0e30
 var _weights_ready := false
@@ -155,6 +157,7 @@ func _run(classes: Array, act: float, scale: float, dt: float, horizon: float, k
 	for c in classes:
 		var r: float = float(c["rate"]) * act * scale
 		var loggable := r * horizon <= LOG_LAMBDA
+		_show = r * horizon <= SHOW_LAMBDA
 		Util.sample_class(_rng, r * dt, MAX_SAMPLES, func(w: float, single: bool) -> void:
 			fn.call(c, w, single, loggable))
 
@@ -194,6 +197,7 @@ func _blizzard_random(c: Dictionary, _w: float, single: bool, loggable: bool) ->
 ## A disaster of the given kind at direction dir (level: index of its size
 ## class; hurricanes: category - 1). Returns false for an unknown kind.
 func trigger(kind: String, dir: Vector3, level: int) -> bool:
+	_show = true
 	match kind:
 		"wildfire":
 			_fire(FIRE_CLASSES[clampi(level, 0, FIRE_CLASSES.size() - 1)], dir, 1.0, true, true)
@@ -223,11 +227,11 @@ func _fire(c: Dictionary, dir: Vector3, w: float, single: bool, loggable: bool) 
 	if not single:
 		return
 	_kill(dir, sqrt(area / PI), float(c["mort"]), 1.0, 0.0)
-	if loggable:
+	if loggable or _show:
 		var line := "%s %s: about %s of forest and grass burn." % [c["name"], _hz.place_name(dir), _fmt_area(area)]
 		if tau >= 0.01:
 			line += " Smoke dims the sun for a year."
-		_hz.report(line, dir, "wildfire", clampf(0.15 + area / 400000.0 * 0.6, 0.15, 0.8))
+		_announce(loggable, line, dir, "wildfire", clampf(0.15 + area / 400000.0 * 0.6, 0.15, 0.8), _ang(sqrt(area / PI) * 1.5))
 
 
 ## Where a natural fire starts: often near a drought in force, else wherever
@@ -256,6 +260,7 @@ func _hurricane(dir: Vector3, cat: int, single: bool, loggable: bool) -> void:
 	var landfall := Vector3.ZERO
 	var landed := false
 	var steps := 0
+	var track: Array = [dir]
 	while power >= 1.0 and steps < STORM_MAX_STEPS:
 		t = tiles.nearest(cur, t)
 		if env.is_ocean[t] == 0:
@@ -270,8 +275,9 @@ func _hurricane(dir: Vector3, cat: int, single: bool, loggable: bool) -> void:
 			if sst < SST_STORM_K - 1.5 or lat > 40.0:
 				power -= 0.6
 		cur = _storm_step(cur)
+		track.append(cur)
 		steps += 1
-	if loggable:
+	if loggable or _show:
 		var title := "Category %d hurricane" % cat
 		var started_at_sea: bool = env.is_ocean[tiles.nearest(dir)] == 1
 		var line: String
@@ -283,7 +289,7 @@ func _hurricane(dir: Vector3, cat: int, single: bool, loggable: bool) -> void:
 			line = "%s %s: spins itself out over the open sea." % [title, _hz.place_name(dir)]
 		if landed and cat >= 4:
 			line += " Forests are flattened along its path."
-		_hz.report(line, landfall if landed else dir, "storm", clampf(0.1 + 0.14 * float(cat), 0.2, 0.8))
+		_announce(loggable, line, dir, "storm", clampf(0.1 + 0.14 * float(cat), 0.2, 0.9), _ang(250.0 + 80.0 * float(cat)), track)
 
 
 func _storm_damage(dir: Vector3, power: float) -> void:
@@ -314,9 +320,9 @@ func _flood(c: Dictionary, dir: Vector3, single: bool, loggable: bool) -> void:
 		return
 	var radius: float = c["radius"]
 	_kill(dir, radius, float(c["mort"]), 1.0, 0.0)
-	if loggable:
-		_hz.report("%s %s: rain swamps about %s of lowland." % [c["name"], _hz.place_name(dir),
-				_fmt_area(PI * radius * radius)], dir, "flood", clampf(radius / 2000.0 + 0.15, 0.15, 0.7))
+	if loggable or _show:
+		_announce(loggable, "%s %s: rain swamps about %s of lowland." % [c["name"], _hz.place_name(dir),
+				_fmt_area(PI * radius * radius)], dir, "flood", clampf(radius / 2000.0 + 0.15, 0.15, 0.7), _ang(radius))
 
 
 func _drought(c: Dictionary, dir: Vector3, single: bool, loggable: bool) -> void:
@@ -327,10 +333,10 @@ func _drought(c: Dictionary, dir: Vector3, single: bool, loggable: bool) -> void
 	var years: float = c["years"]
 	_kill(dir, radius, float(c["mort"]), 1.0, 0.0)
 	_droughts.append({"dir": dir, "r": radius, "end": _year + years, "name": c["name"], "log": loggable})
-	if loggable:
-		_hz.report("%s %s: no rain for about %d years over %s; plants wither and fires spread." % [
+	if loggable or _show:
+		_announce(loggable, "%s %s: no rain for about %d years over %s; plants wither and fires spread." % [
 				c["name"], _hz.place_name(dir), roundi(years), _fmt_area(PI * radius * radius)],
-				dir, "drought", clampf(radius / 2500.0 + 0.15, 0.15, 0.7))
+				dir, "drought", clampf(radius / 2500.0 + 0.15, 0.15, 0.7), _ang(radius))
 
 
 func _blizzard(c: Dictionary, dir: Vector3, single: bool, loggable: bool) -> void:
@@ -339,13 +345,13 @@ func _blizzard(c: Dictionary, dir: Vector3, single: bool, loggable: bool) -> voi
 		return
 	var radius: float = c["radius"]
 	_kill(dir, radius, float(c["mort"]), 1.0, 0.0)
-	if loggable:
+	if loggable or _show:
 		var line := "%s %s: snow and bitter cold over about %s." % [c["name"], _hz.place_name(dir),
 				_fmt_area(PI * radius * radius)]
 		if c["name"] == "Polar outbreak":
 			line = "A polar outbreak %s: a deep freeze over about %s kills much of the plant life." % [
 					_hz.place_name(dir), _fmt_area(PI * radius * radius)]
-		_hz.report(line, dir, "blizzard", clampf(radius / 3000.0 + 0.15, 0.15, 0.8))
+		_announce(loggable, line, dir, "blizzard", clampf(radius / 3000.0 + 0.15, 0.15, 0.8), _ang(radius))
 
 
 func _expire_droughts() -> void:
@@ -457,6 +463,15 @@ func _tangents(dir: Vector3) -> Array:
 	east = east.normalized()
 	var north := east.cross(dir).normalized()
 	return [east, north]
+
+
+## Draws an event, and logs it too if the clock is slow enough to read the log.
+func _announce(logged: bool, line: String, dir: Vector3, kind: String, size: float, angle: float, path: Array = []) -> void:
+	_hz.report(line if logged else "", dir, kind, size, angle, path)
+
+
+func _ang(km: float) -> float:
+	return km * 1000.0 / _radius_m
 
 
 func _kill(dir: Vector3, radius_km: float, mortality: float, land: float, sea: float) -> void:

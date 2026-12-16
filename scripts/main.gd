@@ -804,7 +804,7 @@ func _update_hazards(delta: float) -> void:
 	for f in hz.flashes:
 		var fx := HazardFlash.new()
 		_planet_pivot.add_child(fx)
-		fx.setup(f["dir"], _vis_radius(), f["kind"], f["size"])
+		fx.setup(f["dir"], _vis_radius(), f["kind"], f["size"], f)
 	hz.flashes.clear()
 	if not _tsunami_live and not hz.tsunami_requests.is_empty():
 		var best: Dictionary = hz.tsunami_requests[0]

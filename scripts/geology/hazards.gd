@@ -49,6 +49,7 @@ const EARTH_RADIUS_M := 6.371e6
 const HOTSPOTS := 5
 const HOTSPOT_SHARE := 0.2           ## Share of eruptions that happen over hot spots
 const HOTSPOT_KM3_PER_YR := 0.06     ## Lava a hot spot adds (km3/yr)
+const SHOW_LAMBDA := 2.0               ## Events up to this many a second of viewing are drawn even when too many to log
 const SLIDE_REFRESH_STEPS := 8         ## Redo the landslide weights every this many plate steps
 const MAX_SAMPLES := 24              ## Largest number of sampled events per class per tick
 const LOG_LAMBDA := 0.15             ## Log single events of a kind only if fewer than this many happen per second of viewing
@@ -117,6 +118,7 @@ var _stamp_id := 0
 var _year := 0.0
 var _ref_ready := false
 var _hot_years := 0.0
+var _show_events := false             ## The class being sampled is rare enough to draw each event
 var _step_dt := 0.0                   ## Length (years) of the step being drawn; 0 for manual events
 
 
@@ -160,11 +162,13 @@ func step(dt_years: float, now: float) -> void:
 	for c in VOLCANO_CLASSES:
 		var lam: float = float(c["rate"]) * _act_vent * scale * dt_years
 		var loggable: bool = float(c["rate"]) * _act_vent * scale * horizon <= LOG_LAMBDA
+		_show_events = float(c["rate"]) * _act_vent * scale * horizon <= SHOW_LAMBDA
 		_sample_class(lam, func(w: float, single: bool) -> void:
 			_erupt_random(c, w, single, loggable))
 	_asteroids(dt_years, scale, horizon)
 	for c in SLIDE_CLASSES:
 		var rate: float = float(c["rate"]) * _act_slide * scale
+		_show_events = rate * horizon <= SHOW_LAMBDA
 		_sample_class(rate * dt_years, func(w: float, single: bool) -> void:
 			_slide_random(c, w, single, rate * horizon <= LOG_LAMBDA))
 	climate.step(dt_years, now, scale, horizon)
@@ -245,7 +249,8 @@ func _eruption(v: int, c: Dictionary, w: float, log_it: bool, single: bool, manu
 		else:
 			line += "."
 		events.append(line)
-		_flash(dir, "volcano", clampf(float(vei) / 9.0, 0.1, 1.0))
+	if single and (log_it or (_show_events and vei >= 5)):
+		_flash(dir, "volcano", clampf(float(vei) / 9.0, 0.1, 1.0), _angle(minf(float(c["ash"]), 1200.0) * 0.8))
 
 
 ## A flood basalt covers a disc of cells about 2 km deep.
@@ -273,6 +278,7 @@ func set_year(y: float) -> void:
 ## Manual eruption of the given VEI (4..9) at direction dir.
 func erupt_at(dir: Vector3, vei: int) -> void:
 	_step_dt = 0.0
+	_show_events = true
 	var v := _grid.nearest(dir)
 	for c in VOLCANO_CLASSES:
 		if c["vei"] == vei:
@@ -306,12 +312,14 @@ func _asteroids(dt_years: float, scale: float, horizon: float) -> void:
 		return
 	var lam := impact_rate(d_min, 1.0) * scale * dt_years - impact_rate(d_max, 1.0) * scale * dt_years
 	var d_log := maxf(sqrt(2.0e-6 * scale * horizon / LOG_LAMBDA), 0.1)
+	var d_show := maxf(sqrt(2.0e-6 * scale * horizon / SHOW_LAMBDA), 0.05)
 	var n := _poisson(lam)
 	for _i in mini(n, MAX_SAMPLES * 2):
 		# Inverse transform of N(>D) ~ D^-2 between d_min and d_max.
 		var u := _rng.randf()
 		var d := d_min / sqrt(1.0 - u * (1.0 - pow(d_min / d_max, 2.0)))
 		var dir := Vector3(_rng.randfn(), _rng.randfn(), _rng.randfn()).normalized()
+		_show_events = d >= d_show
 		impact(dir, d, -1.0, -1.0, d >= d_log)
 
 
@@ -398,7 +406,9 @@ func impact(dir: Vector3, d_km: float, speed_kms := -1.0, angle_deg := -1.0, log
 		elif tau >= 0.3:
 			line += " Dust dims the sun for years."
 		events.append(line)
-		_flash(dir, "impact", clampf(0.25 + log(maxf(d_km, 0.01) / 0.1) / log(10.0) * 0.25, 0.2, 1.0))
+	if log_it or _show_events:
+		_flash(dir, "impact", clampf(0.25 + log(maxf(d_km, 0.01) / 0.1) / log(10.0) * 0.25, 0.2, 1.0),
+				_angle(clampf(d_f_km * 2.5, 150.0, 4000.0)))
 	return {"crater_km": d_f_km, "energy_mt": e_mt, "tau": tau, "speed_kms": speed / 1000.0,
 			"ocean": ocean}
 
@@ -439,6 +449,7 @@ func _dig(v: int, dir: Vector3, d_km: float, depth_km: float) -> void:
 ## Manual impact. Returns the result dictionary.
 func impact_at(dir: Vector3, d_km: float) -> Dictionary:
 	_step_dt = 0.0
+	_show_events = true
 	return impact(dir, d_km, -1.0, -1.0, true, true)
 
 
@@ -479,12 +490,12 @@ func quake(dir: Vector3, mw: float, v := -1, exact := false) -> void:
 		_request_tsunami(epicentre, uplift, length_km * 0.5, "uplift",
 				"Earthquake Mw %.1f %s: the sea floor lifts %.1f m and a tsunami spreads." % [
 						mw, _where(epicentre), uplift], 3.0e-6)
-		_flash(epicentre, "quake", clampf((mw - 7.0) / 3.0, 0.2, 1.0))
+		_flash(epicentre, "quake", clampf((mw - 7.0) / 3.0, 0.2, 1.0), _angle(length_km * 1.2))
 		_quake_slides(best, mw, exact)
 	elif disturbance.is_valid():
 		events.append("Earthquake Mw %.1f %s on land." % [mw, _where(epicentre)])
 		disturbance.call(epicentre, length_km * 0.7, 0.15 * clampf(mw - 7.0, 0.0, 2.5), 1.0, 0.0)
-		_flash(epicentre, "quake", clampf((mw - 7.0) / 3.0, 0.2, 1.0))
+		_flash(epicentre, "quake", clampf((mw - 7.0) / 3.0, 0.2, 1.0), _angle(length_km * 1.2))
 		_quake_slides(best, mw, exact)
 
 
@@ -543,8 +554,10 @@ func _slide(v: int, c: Dictionary, w: float, single: bool, loggable: bool, manua
 		var line := "%s %s: %s of rock lets go" % [c["name"], _where(dir),
 				"%.2f km³" % vol if vol < 1.0 else _fmt_km3(vol)]
 		line += " and falls into the sea, starting a tsunami." if tsunami else "."
-		_flash(dir, "landslide", clampf(0.15 + 0.12 * log(maxf(vol, 0.05) / 0.05) / log(10.0), 0.15, 0.9))
 		events.append(line)
+	if loggable or _show_events:
+		_flash(dir, "landslide", clampf(0.15 + 0.12 * log(maxf(vol, 0.05) / 0.05) / log(10.0), 0.15, 0.9),
+				_angle(maxf(float(c["run"]) * 2.0, 250.0)))
 
 
 ## Manual disaster of one of the weather or slope kinds ("landslide",
@@ -552,6 +565,7 @@ func _slide(v: int, c: Dictionary, w: float, single: bool, loggable: bool, manua
 ## level indexes its size classes.
 func trigger_at(kind: String, dir: Vector3, level: int) -> void:
 	_step_dt = 0.0
+	_show_events = true
 	if kind == "landslide":
 		_slide(_grid.nearest(dir), SLIDE_CLASSES[clampi(level, 0, SLIDE_CLASSES.size() - 1)], 1.0, true, true, true)
 	else:
@@ -567,11 +581,11 @@ func attach_climate(tile_env, tile_grid, fuel_fn := Callable()) -> void:
 
 
 ## For climate_hazards.gd: a log sentence and a flash on the globe (kind "" = no flash).
-func report(line: String, dir: Vector3, kind: String, size: float) -> void:
+func report(line: String, dir: Vector3, kind: String, size: float, angle := 0.0, path: Array = []) -> void:
 	if line != "":
 		events.append(line)
 	if kind != "":
-		_flash(dir, kind, size)
+		_flash(dir, kind, size, angle, path)
 
 
 ## For climate_hazards.gd: haze of optical depth tau that clears in `decay` years.
@@ -718,9 +732,15 @@ func _near_sea(v: int) -> bool:
 	return false
 
 
-func _flash(dir: Vector3, kind: String, size: float) -> void:
+## Queues a picture of an event: angle = how far it reaches over the surface (radians,
+## 0 = from size), path = directions a moving event (a storm) travels through.
+func _flash(dir: Vector3, kind: String, size: float, angle := 0.0, path: Array = []) -> void:
 	if flashes.size() < 8:
-		flashes.append({"dir": dir, "kind": kind, "size": size})
+		flashes.append({"dir": dir, "kind": kind, "size": size, "angle": angle, "path": path})
+
+
+func _angle(km: float) -> float:
+	return km * 1000.0 / _radius_m
 
 
 func _where(dir: Vector3) -> String:
