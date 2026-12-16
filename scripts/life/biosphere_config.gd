@@ -205,6 +205,39 @@ extends Resource
 ## Capacity lost at the most elaborate body plan (segments, symmetry and limbs all at 1).
 @export var body_upkeep: float = 0.1
 
+# --- Body features -------------------------------------------------------------
+@export_group("Body features")
+## Spikes, wings, fangs, long necks, shells, horns, tails and insulation. Like the
+## body plan they fade in with body size (the same gate). Each has a benefit and a
+## cost, so none of them takes over: set an effect to 0 to switch it off.
+## Capacity lost at the most heavily equipped body (every feature at 1).
+@export var feature_upkeep: float = 0.15
+## Competitive weight gained at full spikes, shell and horns (defence and
+## fighting), and at full fangs for a body that feeds on other life.
+@export var spike_defence: float = 0.4
+@export var shell_defence: float = 0.6
+@export var horn_defence: float = 0.3
+@export var fang_bite: float = 0.5
+## Shell: share of growth rate lost to the weight, and UV dose blocked.
+@export var shell_growth_cost: float = 0.3
+@export var shell_uv_shield: float = 0.5
+## Fangs: capacity gained at full fangs, in proportion to the heterotroph share.
+@export var fang_energy_bonus: float = 0.4
+## Wings: capacity bonus on land and shore, capacity lost to drag in open water,
+## and the share of the dispersal cost they remove.
+@export var wing_land_bonus: float = 0.25
+@export var wing_sea_cost: float = 0.25
+@export var wing_dispersal_relief: float = 0.5
+## Long neck: capacity bonus on land and shore (reaching food others can't).
+@export var neck_reach_bonus: float = 0.3
+## Tail: capacity bonus in open water (swimming), and a small cost on land.
+@export var tail_sea_bonus: float = 0.25
+@export var tail_land_cost: float = 0.05
+## Insulation (scales, feathers, fur): share of the seasonal temperature swing
+## absorbed at full insulation, and capacity lost to overheating in warm places.
+@export var coat_swing_relief: float = 0.6
+@export var coat_heat_cost: float = 0.3
+
 # --- Dispersal -----------------------------------------------------------------
 @export_group("Dispersal")
 ## Share of a population that moves to a neighbouring tile per tick, at the

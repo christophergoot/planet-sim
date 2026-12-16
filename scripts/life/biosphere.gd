@@ -884,6 +884,22 @@ func _grow(t0: int, t1: int) -> void:
 	var limb_land: float = bio.limb_land_bonus
 	var limb_sea: float = bio.limb_sea_cost
 	var upkeep: float = bio.body_upkeep
+	var f_upkeep: float = bio.feature_upkeep
+	var f_spike_def: float = bio.spike_defence
+	var f_horn_def: float = bio.horn_defence
+	var f_fang_bite: float = bio.fang_bite
+	var f_shell_def: float = bio.shell_defence
+	var f_shell_gc: float = bio.shell_growth_cost
+	var f_shell_uv: float = bio.shell_uv_shield
+	var f_fang_e: float = bio.fang_energy_bonus
+	var f_wing_l: float = bio.wing_land_bonus
+	var f_wing_s: float = bio.wing_sea_cost
+	var f_wing_d: float = bio.wing_dispersal_relief
+	var f_neck: float = bio.neck_reach_bonus
+	var f_tail_s: float = bio.tail_sea_bonus
+	var f_tail_l: float = bio.tail_land_cost
+	var f_coat_sw: float = bio.coat_swing_relief
+	var f_coat_h: float = bio.coat_heat_cost
 	var shore_bonus: float = bio.shore_bonus
 	var tidal_slack: float = bio.tidal_habitat_slack
 	var land_pull: float = bio.land_pioneer_pull
@@ -961,7 +977,18 @@ func _grow(t0: int, t1: int) -> void:
 			var g_mtol := gn[o + Genome.MOIST_TOL]
 			var g_htol := gn[o + Genome.HABITAT_TOL]
 			var t_w := 2.0 + 28.0 * g_ttol
-			var t_sw := s_stress * e_swing[t]   # Hard seasons narrow the livable range
+			# Body features: only for bodies big enough, like the body plan.
+			var gate := smoothstep(gate_lo, gate_hi, gn[o + Genome.BODY_SIZE])
+			var f_spk := gn[o + Genome.SPIKES]
+			var f_wng := gn[o + Genome.WINGS]
+			var f_fng := gn[o + Genome.FANGS]
+			var f_nck := gn[o + Genome.NECK]
+			var f_shl := gn[o + Genome.SHELL]
+			var f_hrn := gn[o + Genome.HORNS]
+			var f_tal := gn[o + Genome.TAIL]
+			var f_coat := gn[o + Genome.COVERING]
+			# Insulation softens the seasonal swing that narrows the livable range.
+			var t_sw := s_stress * e_swing[t] * (1.0 - f_coat_sw * f_coat * gate)
 			var dT := (T - (Genome.TEMP_MIN_K + Genome.TEMP_RANGE_K * gn[o + Genome.TEMP_OPT])) / sqrt(t_w * t_w + t_sw * t_sw)
 			var g_plast := gn[o + Genome.PLASTID]
 			var g_vasc := gn[o + Genome.VASCULAR] * g_plast   # Roots and stems need a chloroplast
@@ -970,9 +997,8 @@ func _grow(t0: int, t1: int) -> void:
 			var dH := maxf(absf(H - gn[o + Genome.HABITAT_OPT]) - h_slack, 0.0) / (0.03 + 0.35 * g_htol)
 			var g_uv := gn[o + Genome.UV_TOL]
 			var g_pig := gn[o + Genome.PIGMENT]
-			var uv_dmg := maxf(U - 1.5 * g_uv - pig_uv * g_pig, 0.0)
+			var uv_dmg := maxf(U - 1.5 * g_uv - pig_uv * g_pig - f_shell_uv * f_shl * gate, 0.0)
 			# Body plan: nothing for microbes, fading in as bodies get big.
-			var gate := smoothstep(gate_lo, gate_hi, gn[o + Genome.BODY_SIZE])
 			var g_seg := gn[o + Genome.SEGMENTS]
 			var g_sym := gn[o + Genome.SYMMETRY]
 			var g_limb := gn[o + Genome.LIMBS]
@@ -986,6 +1012,8 @@ func _grow(t0: int, t1: int) -> void:
 			var g_oxy := maxf(gn[o + Genome.OXYGENIC], g_plast)
 			var photo_e := gp * LN * p_eff * lerpf(anoxy, 1.0, g_oxy) * (1.0 - pig_lc * g_pig)
 			var energy := (gc * V + photo_e) / gsum
+			var hetero_share := gn[o + Genome.HETERO] / gsum
+			var warm := clampf((T - 295.0) / 25.0, 0.0, 1.0)
 			var ga := gn[o + Genome.AEROBIC]
 			var g_euk := gn[o + Genome.EUKARYOTE]
 			var g_rep := gn[o + Genome.REPRO]
@@ -994,8 +1022,11 @@ func _grow(t0: int, t1: int) -> void:
 					* (1.0 - o2t * (1.0 - ga)) \
 					* (1.0 - euk_cost * g_euk) * (1.0 - pl_cost * g_plast) * (1.0 - vas_c * g_vasc) \
 					* (1.0 - uv_c * g_uv) * (1.0 - rep_c * g_rep) \
-					* (1.0 - dis_c * gn[o + Genome.DISPERSAL] * (1.0 - sym_rel * g_sym * gate)) \
-					* (1.0 - upkeep * gate * (g_seg + g_sym + g_limb) / 3.0)
+					* (1.0 - dis_c * gn[o + Genome.DISPERSAL] * maxf(1.0 - sym_rel * g_sym * gate - f_wing_d * f_wng * gate, 0.0)) \
+					* (1.0 - upkeep * gate * (g_seg + g_sym + g_limb) / 3.0) \
+					* (1.0 - f_upkeep * gate * (f_spk + f_wng + f_fng + f_nck + f_shl + f_hrn + f_tal + f_coat) / 8.0) \
+					* (1.0 + f_fang_e * f_fng * gate * hetero_share) \
+					* (1.0 - f_coat_h * f_coat * gate * warm)
 			# Oxygen released per unit biomass: the oxygenic share of the light energy used.
 			oxy_s[s] = (gp * LN * p_eff * g_oxy / gsum) if g_oxy > 0.5 else 0.0
 			plant_s[s] = 1.0 if (g_plast > 0.5 and e_ocean[t] == 0) else 0.0
@@ -1003,17 +1034,22 @@ func _grow(t0: int, t1: int) -> void:
 			if liquid and energy > 0.0:
 				var shore := clampf((H - 0.42) / 0.16, 0.0, 1.0)   # 0 in the sea, 1 on land
 				var limbs := 1.0 + g_limb * gate * (limb_land * shore - limb_sea * (1.0 - shore))
+				# Wings and a long neck pay on land, wings drag in the sea; a tail drives a swimmer.
+				limbs *= 1.0 + f_wng * gate * (f_wing_l * shore - f_wing_s * (1.0 - shore))
+				limbs *= 1.0 + f_nck * gate * f_neck * shore
+				limbs *= 1.0 + f_tal * gate * (f_tail_s * (1.0 - shore) - f_tail_l * shore)
 				cap[s] = ph_k * limbs * (1.0 + shore_bonus * shore_zone) * capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
 						/ ((1.0 + tol_c * g_ttol) * (1.0 + tol_c * g_mtol) * (1.0 + tol_c * g_htol))
 			else:
 				cap[s] = 0.0
-			var r0 := gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size * (1.0 - seg_rel * g_seg * gate))
+			var r0 := gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size * (1.0 - seg_rel * g_seg * gate)) * (1.0 - f_shell_gc * f_shl * gate)
 			if scaled:
 				# Rates are per reference tick: convert to this tick's length.
 				decay[s] = pow(0.5 * (1.0 - r0), f)
 				r0 = pow(1.0 + r0, f) - 1.0
 			rate[s] = r0
-			wgt[s] = 1.0 + size_adv * g_size + vas_h * g_vasc
+			wgt[s] = 1.0 + size_adv * g_size + vas_h * g_vasc \
+					+ gate * (f_spike_def * f_spk + f_shell_def * f_shl + f_horn_def * f_hrn + f_fang_bite * f_fng * hetero_share)
 			# Niche = what it consumes and where in the tile it lives: the energy
 			# source shares and the habitat zone. Populations that eat the same
 			# thing compete fully, whatever their temperature preferences.

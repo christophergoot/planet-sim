@@ -17,6 +17,11 @@ extends RefCounted
 ##                density (pale 0 .. dark 1). These act on fitness once a body is
 ##                big enough (see BiosphereConfig "Body plan") and set how the
 ##                species is described (species_traits.gd).
+##   Features:    SPIKES, WINGS, FANGS, NECK, SHELL, HORNS, TAIL, COVERING
+##                (scales -> feathers -> fur). Like the body plan genes they
+##                only act on fitness for big bodies, each with a benefit and a
+##                cost (see BiosphereConfig "Body features"), and set how the
+##                species is described and drawn. All start at 0.
 ##   Cell type:   OXYGENIC (photosynthesis that splits water and releases O2),
 ##                EUKARYOTE (complex cell: bigger, gets more from oxygen),
 ##                PLASTID (chloroplast; only gained by endosymbiosis, never by
@@ -28,8 +33,9 @@ enum {
 	BODY_SIZE, REPRO, DISPERSAL, DIET,
 	SYMMETRY, SEGMENTS, LIMBS, PIGMENT,
 	OXYGENIC, EUKARYOTE, PLASTID, VASCULAR,
+	SPIKES, WINGS, FANGS, NECK, SHELL, HORNS, TAIL, COVERING,
 }
-const SIZE := 24
+const SIZE := 32
 
 const NAMES := [
 	"Optimal temperature", "Temperature tolerance", "Moisture preference", "Moisture tolerance",
@@ -38,6 +44,7 @@ const NAMES := [
 	"Body size", "Reproduction rate", "Dispersal", "Diet",
 	"Symmetry", "Segments", "Limbs", "Pigment density",
 	"Oxygenic photosynthesis", "Eukaryote", "Chloroplast", "Vascular",
+	"Spikes", "Wings", "Fangs", "Neck length", "Shell", "Horns", "Tail", "Insulation (scales → feathers → fur)",
 ]
 
 ## Weight of each gene in the genetic distance. Ecological genes count fully;
@@ -48,6 +55,7 @@ const DISTANCE_WEIGHTS := [
 	0.8, 0.6, 0.4, 0.2,
 	0.5, 0.5, 0.5, 0.5,
 	0.8, 0.8, 1.0, 0.8,
+	0.4, 0.5, 0.4, 0.4, 0.5, 0.4, 0.4, 0.4,
 ]
 
 ## Relative mutation step per gene (x BiosphereConfig.mutation_size).
@@ -57,6 +65,7 @@ const MUTATION_SCALE := [
 	1.0, 1.0, 1.0, 1.0,
 	1.0, 1.0, 1.0, 1.0,
 	1.0, 1.0, 0.0, 1.0,
+	1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
 ]
 
 const TEMP_MIN_K := 240.0
@@ -172,6 +181,8 @@ static func founder(g: PackedFloat32Array, o: int, rng: RandomNumberGenerator,
 	g[o + EUKARYOTE] = 0.0
 	g[o + PLASTID] = 0.0
 	g[o + VASCULAR] = 0.0
+	for k in range(SPIKES, COVERING + 1):
+		g[o + k] = 0.0
 
 
 ## One-line plain description of a genome, for tooltips and the tree.

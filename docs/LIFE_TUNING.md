@@ -129,6 +129,30 @@ Symmetry, segments, limbs and pigment density are genes under selection (the
   on land and penalise them in open water, and **`body_upkeep`** charges for
   elaborate bodies. Setting all of them to 0 switches the body plan off.
 
+### Body features
+
+Eight more genes add body parts: **spikes, wings, fangs, a long neck, a shell,
+horns, a tail** and **insulation** (scales, then feathers, then fur). They use
+the same size gate as the body plan, each pays for itself differently, and they
+show up in the species text, the 2D pictures and the 3D viewer (bilateral
+animals). The **Body features** group in the config holds the numbers:
+
+| Gene | Benefit | Cost |
+|---|---|---|
+| Spikes | `spike_defence`: competitive weight | upkeep |
+| Shell | `shell_defence` weight, `shell_uv_shield` blocks UV | `shell_growth_cost` slows growth |
+| Horns | `horn_defence`: competitive weight | upkeep |
+| Fangs | `fang_bite` weight and `fang_energy_bonus` capacity, both scaled by the heterotroph share | upkeep (wasted on non-consumers) |
+| Wings | `wing_land_bonus` capacity on land, `wing_dispersal_relief` cheaper dispersal | `wing_sea_cost` drag in open water |
+| Long neck | `neck_reach_bonus` capacity on land | upkeep |
+| Tail | `tail_sea_bonus` capacity in open water | `tail_land_cost` on land |
+| Insulation | `coat_swing_relief` softens seasonal temperature swings | `coat_heat_cost` overheating in warm places |
+
+**`feature_upkeep`** charges every body for the features it carries. Set a
+benefit to 0 to switch that feature's effect off. Like the body plan, these genes
+start at 0 and stay near it until bodies get big, so use the lowered gate above
+to see them evolve.
+
 With the defaults, life stays single-celled or colonial for 1.5 Gyr and never
 leaves the sea, so these genes stay near zero and descriptions stay
 microbial. To see body plans, lower the gate (e.g.

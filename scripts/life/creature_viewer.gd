@@ -5,6 +5,7 @@ extends PanelContainer
 
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
 const Genome = preload("res://scripts/life/genome.gd")
+const CreatureArt = preload("res://scripts/life/creature_art.gd")
 
 signal closed
 
@@ -218,12 +219,7 @@ static func build_model(reg, id: int) -> Node3D:
 	while reg.parent[rt] >= 0:
 		rt = reg.parent[rt]
 	rng.seed = hash([rt, "art"])
-	var gv := {"size": 0.5, "seg": 0.0, "limb": 0.0, "pig": 0.5}
-	if id * Genome.SIZE + Genome.SIZE <= reg.founder_genome.size():
-		var o := id * Genome.SIZE
-		var fg: PackedFloat32Array = reg.founder_genome
-		gv = {"size": fg[o + Genome.BODY_SIZE], "seg": fg[o + Genome.SEGMENTS],
-				"limb": fg[o + Genome.LIMBS], "pig": fg[o + Genome.PIGMENT]}
+	var gv := CreatureArt.gene_view(reg, id)
 	base = base.lightened(0.25 - 0.5 * float(gv["pig"]))
 	var dark := Color(base.r * 0.55, base.g * 0.55, base.b * 0.55)
 	var light := base.lightened(0.35)
@@ -309,19 +305,47 @@ static func _model_bilateral(root: Node3D, base: Color, dark: Color, light: Colo
 	var len_x := 0.45 + 0.35 * clampf(float(gv["size"]), 0.0, 1.0)
 	var hgt := 0.32 - 0.12 * clampf(float(gv["seg"]), 0.0, 1.0)
 	var limb_k := 0.5 + clampf(float(gv["limb"]), 0.0, 1.0)
-	# Head to +x. Body, head, tail.
+	var bone := Color(0.93, 0.9, 0.8)
+	var words: Dictionary = gv.get("words", {})
+	var fe := func(slot: String) -> int: return CreatureArt.feat(gv, slot)
+	# Head to +x. Body first; a long neck lifts the head up and forward.
 	_ball(root, Vector3.ZERO, Vector3(len_x * 2.0, hgt * 2.0, hgt * 1.7), base, 0.6)
-	_ball(root, Vector3(len_x * 0.85, hgt * 0.1, 0), Vector3(len_x * 0.8, hgt * 1.4, hgt * 1.3), base, 0.6)
-	var tail := MeshInstance3D.new()
-	var cone := CylinderMesh.new()
-	cone.top_radius = 0.0
-	cone.bottom_radius = hgt * 0.45
-	cone.height = 0.35
-	tail.mesh = cone
-	tail.material_override = _mat(dark, 0.6)
-	tail.position = Vector3(-len_x - 0.12, 0, 0)
-	tail.rotation = Vector3(0, 0, PI * 0.5)
-	root.add_child(tail)
+	var ho := Vector3.ZERO
+	if fe.call("neck") > 0:
+		var nk := 0.2 + 0.5 * clampf(float(gv["neck"]), 0.0, 1.0)
+		ho = Vector3(nk * 0.45, nk, 0)
+		_rod(root, Vector3(len_x * 0.6, hgt * 0.2, 0), Vector3(len_x * 0.85, hgt * 0.1, 0) + ho, hgt * 0.4, base)
+	var head := Vector3(len_x * 0.85, hgt * 0.1, 0) + ho
+	_ball(root, head, Vector3(len_x * 0.8, hgt * 1.4, hgt * 1.3), base, 0.6)
+	# Tail: stub, or fan / whip / club by its wording.
+	var tail_t: int = fe.call("tail")
+	var tail_w := String(words.get("tail", ""))
+	var tl := 0.2 + 0.6 * clampf(float(gv["tail"]), 0.0, 1.0)
+	if tail_t == 0 or tail_w == "":
+		var tail := MeshInstance3D.new()
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = hgt * 0.45
+		cone.height = 0.35
+		tail.mesh = cone
+		tail.material_override = _mat(dark, 0.6)
+		tail.position = Vector3(-len_x - 0.12, 0, 0)
+		tail.rotation = Vector3(0, 0, PI * 0.5)
+		root.add_child(tail)
+	elif tail_w.contains("fan") or tail_w.contains("fin") or tail_w.contains("paddle"):
+		_ball(root, Vector3(-len_x - tl * 0.45, 0, 0), Vector3(tl, hgt * 2.2, 0.03), dark, 0.6)
+	elif tail_w.contains("club"):
+		_rod(root, Vector3(-len_x, 0, 0), Vector3(-len_x - tl, -hgt * 0.3, 0), hgt * 0.25, dark)
+		_ball(root, Vector3(-len_x - tl, -hgt * 0.3, 0), Vector3.ONE * hgt * 0.7, dark, 0.6)
+	elif tail_w.contains("whip"):
+		var prev := Vector3(-len_x, 0, 0)
+		for k in range(1, 9):
+			var u := k / 8.0
+			var p := Vector3(-len_x - tl * u, sin(u * 4.0) * hgt * 0.4, 0)
+			_rod(root, prev, p, 0.03 * (1.2 - u), dark)
+			prev = p
+	else:
+		_rod(root, Vector3(-len_x, 0, 0), Vector3(-len_x - tl, 0, 0), hgt * 0.5, dark)
 	if segments > 0:
 		var cuts := 3 if segments == 1 else 6
 		for k in cuts:
@@ -343,14 +367,74 @@ static func _model_bilateral(root: Node3D, base: Color, dark: Color, light: Colo
 					var fin := _ball(root, Vector3(x - 0.04, -hgt * 0.5, side * (hgt * 0.8 + fl * 0.3)),
 							Vector3(0.18, 0.04, fl), dark, 0.6)
 					fin.rotation = Vector3(side * 0.4, 0, 0)
+	# Coat: scales, feathers or fur as small bumps over the body.
+	var coat: int = fe.call("coat")
+	if coat > 0:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([len_x, hgt, "coat"])
+		for k in 36:
+			var d := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.2, 1), rng.randf_range(-1, 1)).normalized()
+			var pos := Vector3(d.x * len_x * 0.98, d.y * hgt * 0.98, d.z * hgt * 0.85)
+			if coat == 2:
+				_rod(root, pos, pos + d * 0.05, 0.008, dark)
+			else:
+				_ball(root, pos, Vector3(0.07, 0.03, 0.07) if String(words.get("covering", "")).contains("feather") \
+						else Vector3.ONE * 0.05, light, 0.4)
+	# Shell: a dome over the back.
+	var shell_t: int = fe.call("shell")
+	var top := hgt
+	if shell_t > 0:
+		var sk := 0.9 + 0.5 * clampf(float(gv["shell"]), 0.0, 1.0)
+		_ball(root, Vector3(-len_x * 0.1, hgt * 0.35, 0), Vector3(len_x * 1.8, hgt * 2.3 * sk, hgt * 1.95), dark.lightened(0.15), 0.5)
+		top = hgt * (0.35 + 1.15 * sk)
+		for k in (2 if shell_t == 1 else 4):
+			var x := -len_x * 0.6 + len_x * 1.1 * (k + 0.5) / (2.0 if shell_t == 1 else 4.0)
+			_ball(root, Vector3(x, top * 0.97, 0), Vector3(0.03, 0.03, hgt * 1.2), Color(0.03, 0.04, 0.07), 0.6)
+	# Spikes along the back.
+	var spike_t: int = fe.call("spikes")
+	if spike_t > 0:
+		var n := 3 if spike_t == 1 else 7
+		var sp := 0.08 + 0.2 * clampf(float(gv["spikes"]), 0.0, 1.0)
+		var rows := [0.0] if spike_t == 1 else [-0.4, 0.4]
+		for z in rows:
+			for k in n:
+				var x := -len_x * 0.65 + len_x * 1.2 * (k + 0.5) / n
+				var yb := top * sqrt(maxf(1.0 - pow(x / len_x, 2.0), 0.0)) * 0.95
+				_rod(root, Vector3(x, yb, z * hgt), Vector3(x + sp * 0.2, yb + sp, z * hgt), 0.025, bone)
+	# Wings: flaps or fins up to full wings.
+	var wing_t: int = fe.call("wings")
+	if wing_t > 0:
+		var wl := (0.15 + 0.4 * clampf(float(gv["wings"]), 0.0, 1.0)) * (1.0 if wing_t == 2 else 0.6)
+		for side in [-1.0, 1.0]:
+			var wing := _ball(root, Vector3(-len_x * 0.1, top * 0.8 + wl * 0.35, side * (hgt * 0.5 + wl * 0.6)),
+					Vector3(wl * 1.1, 0.03, wl * 1.3), light if land else dark.lightened(0.2), 0.5)
+			wing.rotation = Vector3(side * -0.7, 0, 0)
+	# Horns on the head, branching when large.
+	var horn_t: int = fe.call("horns")
+	if horn_t > 0:
+		var hl := 0.1 + 0.25 * clampf(float(gv["horns"]), 0.0, 1.0)
+		for side in [-1.0, 1.0]:
+			var hb := head + Vector3(-len_x * 0.05, hgt * 0.65, side * hgt * 0.35)
+			var mid := hb + Vector3(hl * 0.15, hl * 0.6, side * hl * 0.25)
+			_rod(root, hb, mid, 0.022, bone)
+			_rod(root, mid, mid + Vector3(hl * 0.35, hl * 0.4, side * hl * 0.1), 0.014, bone)
+			if horn_t == 2:
+				_rod(root, mid, mid + Vector3(-hl * 0.3, hl * 0.35, side * hl * 0.2), 0.014, bone)
 	# Eyes
 	for side in [-1.0, 1.0]:
-		var e := Vector3(len_x * 1.1, hgt * 0.25, side * hgt * 0.5)
+		var e := Vector3(len_x * 1.1, hgt * 0.25, side * hgt * 0.5) + ho
 		_ball(root, e, Vector3.ONE * 0.09, Color.WHITE, 0.2)
 		_ball(root, e + Vector3(0.03, 0, side * 0.02), Vector3.ONE * 0.045, Color(0.03, 0.04, 0.07), 0.2)
-	if trophic == 2 and scale_t >= 4:   # Larger consumers: a toothy mouth
+	# Mouth: fangs, or a toothy row on larger consumers.
+	var fang_t: int = fe.call("fangs")
+	if fang_t > 0:
+		var fl := 0.04 + 0.12 * clampf(float(gv["fangs"]), 0.0, 1.0)
+		for side in [-1.0, 1.0]:
+			var f0 := Vector3(len_x * 1.2, -hgt * 0.1, side * hgt * 0.3) + ho
+			_rod(root, f0, f0 + Vector3(0.0, -fl, 0.0), 0.014, Color.WHITE)
+	elif trophic == 2 and scale_t >= 4:
 		for k in 4:
-			_ball(root, Vector3(len_x * 1.2, -hgt * 0.1, (k - 1.5) * 0.04), Vector3(0.02, 0.05, 0.02), Color.WHITE, 0.3)
+			_ball(root, Vector3(len_x * 1.2, -hgt * 0.1, (k - 1.5) * 0.04) + ho, Vector3(0.02, 0.05, 0.02), Color.WHITE, 0.3)
 	root.scale = Vector3.ONE * 0.95
 
 
