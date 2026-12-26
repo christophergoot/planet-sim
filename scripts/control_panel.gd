@@ -156,6 +156,9 @@ func _make_panel() -> VBoxContainer:
 
 	var outer := VBoxContainer.new()
 	panel.add_child(outer)
+	# Above the scrolling area, so the hide button never scrolls out of reach.
+	_title_row = HBoxContainer.new()
+	outer.add_child(_title_row)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -169,19 +172,37 @@ func _make_panel() -> VBoxContainer:
 	box.add_theme_constant_override("separation", 6)
 	scroll.add_child(box)
 
-	_title_row = HBoxContainer.new()
 	var title := Label.new()
 	title.text = "Planet Simulator"
 	title.add_theme_font_size_override("font_size", 22)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title_row.add_child(title)
-	box.add_child(_title_row)
 	return box
+
+
+## Solid light blue with dark text, to stand out from the panel's grey buttons.
+func _style_accent(btn: Button) -> void:
+	for state in ["normal", "hover", "pressed"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = HEADER_COLOR
+		if state == "hover":
+			style.bg_color = HEADER_COLOR.lightened(0.35)
+		elif state == "pressed":
+			style.bg_color = HEADER_COLOR.darkened(0.2)
+		style.set_corner_radius_all(5)
+		style.content_margin_left = 10
+		style.content_margin_right = 10
+		style.content_margin_top = 5
+		style.content_margin_bottom = 5
+		btn.add_theme_stylebox_override(state, style)
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+		btn.add_theme_color_override(c, Color(0.04, 0.07, 0.12))
 
 
 func _collapse_controls() -> void:
 	var hide_btn := Button.new()
-	hide_btn.text = "« Hide"
+	hide_btn.text = "« Hide panel"
+	_style_accent(hide_btn)
 	hide_btn.focus_mode = Control.FOCUS_NONE
 	hide_btn.tooltip_text = "Hide this panel"
 	hide_btn.pressed.connect(set_collapsed.bind(true))
@@ -189,6 +210,7 @@ func _collapse_controls() -> void:
 
 	_show_btn = Button.new()
 	_show_btn.text = "»"
+	_style_accent(_show_btn)
 	_show_btn.focus_mode = Control.FOCUS_NONE
 	_show_btn.tooltip_text = "Show the control panel"
 	_show_btn.position = Vector2(8, 8)
