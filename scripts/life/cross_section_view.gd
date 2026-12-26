@@ -81,6 +81,7 @@ var _tiles := PackedInt32Array()      ## Tile under each side-view column
 var _dominant := PackedInt32Array()   ## Dominant species shown on each cell (steadied, see SteadyLife)
 var _biomass := PackedFloat32Array()  ## Biomass shown on each cell (eased)
 var _steady := SteadyLife.new()
+var _mat_shown := PackedFloat32Array() ## Vent mat shown on each map cell: grows at once, withers slowly
 var _clock := 0.0                     ## Seconds the view has been open
 var _snap := true                     ## Show the next data as it is, without holding or easing
 var _tile_color := PackedColorArray() ## Map colour of each cell (terrain + life)
@@ -358,6 +359,9 @@ func _paint_cells() -> void:
 	var env = _biosphere.env
 	var ease_in: bool = not _snap and _tile_color.size() == env.count
 	_tile_color.resize(env.count)
+	if not ease_in or _mat_shown.size() != env.count:
+		_mat_shown.resize(env.count)
+		_mat_shown.fill(0.0)
 	_terrain_color.resize(env.count)
 	for t in env.count:
 		var e: float = env.elev_km[t]
@@ -371,8 +375,9 @@ func _paint_cells() -> void:
 		_terrain_color[t] = c
 		if t < _dominant.size() and _dominant[t] >= 0:
 			c = c.lerp(_biosphere.reg.color(_dominant[t]), clampf(0.6 + _biomass[t], 0.6, 0.95))
-		if e < 0.0 and _biosphere.vent_mat[t] > 0.05:
-			c = c.lerp(Color("#e08a34"), clampf(_biosphere.vent_mat[t], 0.0, 1.0) * 0.75)   # Vent mat
+		_mat_shown[t] = maxf(_biosphere.vent_mat[t], _mat_shown[t] * 0.9)
+		if e < 0.0 and _mat_shown[t] > 0.05:
+			c = c.lerp(Color("#e08a34"), clampf(_mat_shown[t], 0.0, 1.0) * 0.75)   # Vent mat
 		_tile_color[t] = _tile_color[t].lerp(c, 0.5) if ease_in else c
 
 

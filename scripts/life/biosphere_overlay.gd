@@ -61,11 +61,12 @@ func update(biosphere, mode: int, limbs_only: bool, clock: float) -> void:
 	var life := mode == Mode.BIOMASS or mode == Mode.DOMINANT
 	var ease_in := false
 	if life:
-		var fresh: bool = _steady_for != [biosphere, limbs_only] or clock - _steady_at > 2.0
+		var source := [biosphere.get_instance_id(), limbs_only]   # By id, so an old planet can be freed
+		var fresh: bool = _steady_for != source or clock - _steady_at > 2.0
 		ease_in = not fresh and mode == _shown_mode
 		_steady.update(biosphere.tile_dominant(limbs_only), biosphere.tile_biomass(limbs_only), clock,
 				fresh or not biosphere.has_life())
-		_steady_for = [biosphere, limbs_only]
+		_steady_for = source
 		_steady_at = clock
 	_shown_mode = mode
 	_tile_rgba.fill(0)
