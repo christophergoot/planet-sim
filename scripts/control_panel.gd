@@ -16,9 +16,12 @@ signal follow_toggled(on: bool)
 signal hazard_requested(kind: String, level: int)  ## "impact", "volcano", "tsunami", "wildfire", "hurricane", "flood", "drought", "blizzard" or "landslide": then click the planet
 signal hazard_rate_changed(multiplier: float)      ## How often natural disasters happen (1 = Earth's rate)
 
+signal collapsed_changed   ## The panel was hidden or shown again
+
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 const TimeFormat = preload("res://scripts/time_format.gd")
 const PANEL_WIDTH := 340.0
+const COLLAPSED_WIDTH := 44.0  ## Room for the "show" button while the panel is hidden
 const HEADER_COLOR := Color(0.55, 0.78, 1.0)
 const VALUE_COLOR := Color(0.85, 0.88, 0.95)
 const NOTE_COLOR := Color(1.0, 0.78, 0.45)
@@ -33,6 +36,8 @@ const MAX_SPEED := 20.0e6 * TimeFormat.YEAR
 var cfg  ## PlanetConfig
 var follow_planet := true
 
+var _root: PanelContainer
+var _show_btn: Button       ## Only exists while running; visible while the panel is hidden
 var _readout: Label
 var _moons_box: VBoxContainer
 var _seed_label: Label
@@ -64,6 +69,7 @@ var _events_label: Label
 var _hazard_note: Label
 var _confirm: ConfirmationDialog
 var _footer: VBoxContainer
+var _title_row: HBoxContainer
 
 
 func setup(config) -> void:
@@ -116,6 +122,20 @@ func set_events(lines: PackedStringArray) -> void:
 	_events_label.text = "\n".join(shown)
 
 
+## Screen width the panel takes up at the left edge right now.
+func occupied_width() -> float:
+	if not is_instance_valid(_root):
+		return PANEL_WIDTH
+	return maxf(PANEL_WIDTH, _root.size.x) if _root.visible else COLLAPSED_WIDTH
+
+
+## Hides the panel, leaving a small button at the screen edge to bring it back.
+func set_collapsed(on: bool) -> void:
+	_root.visible = not on
+	_show_btn.visible = on
+	collapsed_changed.emit()
+
+
 func _make_panel() -> VBoxContainer:
 	for c in get_children():
 		c.queue_free()
@@ -132,9 +152,13 @@ func _make_panel() -> VBoxContainer:
 	style.content_margin_bottom = 12
 	panel.add_theme_stylebox_override("panel", style)
 	add_child(panel)
+	_root = panel
 
 	var outer := VBoxContainer.new()
 	panel.add_child(outer)
+	# Above the scrolling area, so the hide button never scrolls out of reach.
+	_title_row = HBoxContainer.new()
+	outer.add_child(_title_row)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -151,8 +175,49 @@ func _make_panel() -> VBoxContainer:
 	var title := Label.new()
 	title.text = "Planet Simulator"
 	title.add_theme_font_size_override("font_size", 22)
-	box.add_child(title)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_row.add_child(title)
 	return box
+
+
+## Solid light blue with dark text, to stand out from the panel's grey buttons.
+func _style_accent(btn: Button) -> void:
+	for state in ["normal", "hover", "pressed"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = HEADER_COLOR
+		if state == "hover":
+			style.bg_color = HEADER_COLOR.lightened(0.35)
+		elif state == "pressed":
+			style.bg_color = HEADER_COLOR.darkened(0.2)
+		style.set_corner_radius_all(5)
+		style.content_margin_left = 10
+		style.content_margin_right = 10
+		style.content_margin_top = 5
+		style.content_margin_bottom = 5
+		btn.add_theme_stylebox_override(state, style)
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+		btn.add_theme_color_override(c, Color(0.04, 0.07, 0.12))
+
+
+func _collapse_controls() -> void:
+	var hide_btn := Button.new()
+	hide_btn.text = "« Hide panel"
+	_style_accent(hide_btn)
+	hide_btn.focus_mode = Control.FOCUS_NONE
+	hide_btn.tooltip_text = "Hide this panel"
+	hide_btn.pressed.connect(set_collapsed.bind(true))
+	_title_row.add_child(hide_btn)
+
+	_show_btn = Button.new()
+	_show_btn.text = "»"
+	_style_accent(_show_btn)
+	_show_btn.focus_mode = Control.FOCUS_NONE
+	_show_btn.tooltip_text = "Show the control panel"
+	_show_btn.position = Vector2(8, 8)
+	_show_btn.custom_minimum_size = Vector2(COLLAPSED_WIDTH - 12.0, 36)
+	_show_btn.visible = false
+	_show_btn.pressed.connect(set_collapsed.bind(false))
+	add_child(_show_btn)
 
 
 func _build() -> void:
@@ -271,6 +336,7 @@ func _build() -> void:
 
 func _build_running() -> void:
 	var box := _make_panel()
+	_collapse_controls()
 
 	# --- Timeline ---
 	_header(box, "Timeline")
@@ -483,6 +549,7 @@ func set_hazard_note(text: String) -> void:
 func _hint(box: VBoxContainer, text: String) -> void:
 	var hint := Label.new()
 	hint.text = text
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # Or a long hint stretches the whole panel
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.5)
 	box.add_child(hint)

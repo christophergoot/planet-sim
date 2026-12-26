@@ -306,7 +306,7 @@ class Painter:
 		for k in 72:                # Same outline as the species' cell sprite
 			var d := Vector2.from_angle(TAU * k / 72.0)
 			var r := 0.1
-			while r < 1.7 and CellTypes._field(kind, d * r, type) < 1.0:
+			while r < 1.7 and CellTypes.field(kind, d * r, type) < 1.0:
 				r += 0.02
 			pts.append(d * r * l)
 		if tier("trophic") == 0 or tier("medium") == 0:
@@ -318,7 +318,8 @@ class Painter:
 			label("TAIL (FLAGELLUM)", tail[16], BONE)
 		shape([pts], col)
 		label("MEMBRANE", Vector2(0, pts[54].y), col.lightened(0.4))
-		var spots := [Vector2(-0.38, -0.22), Vector2(0.1, 0.34), Vector2(-0.3, 0.26), Vector2(0.36, 0.2)]
+		var flat: float = minf(CellTypes.EXTENT[kind].y / 0.8, 1.0)   # Thin bodies: insides kept nearer the middle
+		var spots := [Vector2(-0.38, -0.22 * flat), Vector2(0.1, 0.34 * flat), Vector2(-0.3, 0.26 * flat), Vector2(0.36, 0.2 * flat)]
 		if tier("trophic") == 1:
 			for s in spots:
 				ball(s * l, l * 0.15, l * 0.1, LEAF)
@@ -330,7 +331,7 @@ class Painter:
 			label("MITOCHONDRIA", spots[1] * l, Color("#f0a058"))
 		else:
 			for k in 26:
-				dot(Vector2.from_angle(k * 2.4) * l * 0.5 * sqrt(k / 26.0), l * 0.025, col.darkened(0.45))
+				dot(Vector2.from_angle(k * 2.4) * Vector2(1.0, flat) * l * 0.5 * sqrt(k / 26.0), l * 0.025, col.darkened(0.45))
 			label("RIBOSOMES", spots[1] * l, col.lightened(0.4))
 		if gene(Genome.EUKARYOTE) > 0.5:
 			nucleus(Vector2(l * 0.12, -l * 0.1), l * 0.24)

@@ -164,6 +164,12 @@ func _ready() -> void:
 	_build_hover_box()
 
 
+## Lets the family tree and 3D picture use the space the left panel leaves free.
+func set_left_width(w: float) -> void:
+	_tree_popup.offset_left = w + 10.0
+	_viewer.offset_left = w + 30.0
+
+
 ## The family tree opens over the planet, between the two side panels.
 func _build_tree_popup() -> void:
 	_tree_popup = PanelContainer.new()
