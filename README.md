@@ -596,6 +596,15 @@ godot --headless -s tools/scene_smoke.gd
 runs the real scene at top speed with life starting at once.
 
 ```bash
+godot --headless -s tools/cell_sheet.gd -- cell_sheet.png 8 2
+```
+
+draws all 500 cell types (`scripts/life/cell_types.gd`: 10 shapes x 5 appendages x
+10 interiors) into one sheet and fails if two of them look the same. A species'
+cell type follows its lineage, trophic mode and medium, in the 2D cell view and the
+family tree.
+
+```bash
 xvfb-run godot -s tools/screenshot.gd -- --out shot.png --frames 1500 --mode 2
 ```
 

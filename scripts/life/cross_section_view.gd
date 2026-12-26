@@ -19,6 +19,7 @@ extends CanvasLayer
 ## Both zoom with the mouse wheel and pan by dragging, down to single cells.
 
 const CreatureArt = preload("res://scripts/life/creature_art.gd")
+const CellTypes = preload("res://scripts/life/cell_types.gd")
 const ControlPanel = preload("res://scripts/control_panel.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
@@ -71,7 +72,7 @@ var _vent_shape: Array[Vector3] = []   ## Per chimney: height, top half width, w
 var _vent_feet: Array[Vector3] = []   ## Foot of each chimney: x, floor y, half width (scene pixels)
 var _floor_y := PackedFloat32Array()  ## Ground height per scene column
 var focus_species := -1               ## Species to point out in the cell scene (from the family tree)
-var _orgs: Array = []                 ## [species id, index, colour] per creature drawn
+var _orgs: Array = []                 ## [species id, index, colour, cell type] per creature drawn
 var _sprites := {}
 var _scene_ocean := true
 var _time := 0.0
@@ -602,15 +603,15 @@ func _pick_creatures() -> void:
 		var cnt := maxi(1, int(round(crowd * amounts[j] / total)))
 		for q in cnt:
 			if _orgs.size() < MAX_ORGS:
-				_orgs.append([ids[j], q, bio.reg.color(ids[j])])
+				_orgs.append([ids[j], q, bio.reg.color(ids[j]), CellTypes.type_for(bio.reg, ids[j])])
 
 
-func _sprite(kind: String, r: int, col: Color) -> ImageTexture:
-	var key := "%s%d%s" % [kind, r, col.to_html()]
+func _sprite(kind: String, r: int, col: Color, type := -1) -> ImageTexture:
+	var key := "%s%d%s%d" % [kind, r, col.to_html(), type]
 	if _sprites.has(key):
 		return _sprites[key]
 	if kind == "org":
-		return CreatureArt.cell_sprite(r, col)
+		return CreatureArt.cell_sprite(r, col, type)
 	var d := 2 * r + 3
 	var img := Image.create(d, d, false, Image.FORMAT_RGBA8)
 	var mid := Vector2(d - 1, d - 1) * 0.5
@@ -859,7 +860,7 @@ func _draw_cell_scene() -> void:
 	for o in _orgs:
 		var h := _hash(_cell, o[0] * 131 + o[1], 21)
 		var rad := 4 + h % 4
-		var tex := _sprite("org", rad, o[2])
+		var tex := _sprite("org", rad, o[2], o[3])
 		var sz := Vector2(tex.get_width(), tex.get_height()) * sc
 		var px := float(h % (SW - 40)) + 20.0
 		var py: float

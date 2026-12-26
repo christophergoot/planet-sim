@@ -11,6 +11,7 @@ extends RefCounted
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
 const Genome = preload("res://scripts/life/genome.gd")
 const BodyFeatures = preload("res://scripts/life/body_features.gd")
+const CellTypes = preload("res://scripts/life/cell_types.gd")
 
 const OUTLINE := Color(0.03, 0.04, 0.07)
 
@@ -20,7 +21,10 @@ static var _cell_sprites := {}
 
 ## The pixel-art cell sprite the 2D cell view draws for a species (shaded ball with
 ## a nucleus), shared so the family tree shows exactly the same pictures.
-static func cell_sprite(r: int, col: Color) -> ImageTexture:
+## With a type (0..499, see CellTypes) it is that type's picture instead.
+static func cell_sprite(r: int, col: Color, type := -1) -> ImageTexture:
+	if type >= 0:
+		return CellTypes.sprite(type, r, col)
 	var key := "%d%s" % [r, col.to_html()]
 	if _cell_sprites.has(key):
 		return _cell_sprites[key]
@@ -48,7 +52,7 @@ static func cell_sprite(r: int, col: Color) -> ImageTexture:
 
 ## Draws that sprite centred at c, filling radius r, in the species' colour.
 static func draw_cell(ci: CanvasItem, reg, id: int, c: Vector2, r: float, alpha := 1.0) -> void:
-	var tex := cell_sprite(6, reg.color(id))
+	var tex := cell_sprite(8, reg.color(id), CellTypes.type_for(reg, id))
 	ci.draw_texture_rect(tex, Rect2(c - Vector2(r, r) * 1.0, Vector2(r, r) * 2.0), false, Color(1, 1, 1, alpha))
 
 
