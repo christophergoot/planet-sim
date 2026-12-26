@@ -28,6 +28,8 @@ const ControlPanel = preload("res://scripts/control_panel.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 
+signal creatures_seen(ids: Array)     ## Species in plain sight in the cell scene (sent at every refresh)
+
 enum Mode { SIDE, MAP, CELL }
 const MAX_ZOOM := 120.0
 const SW := 320               ## Cell scene resolution (virtual pixels)
@@ -337,6 +339,7 @@ func _refresh() -> void:
 		if _snap:
 			_orgs.clear()
 		_pick_creatures()
+		_report_seen()
 	_snap = false
 	_canvas.queue_redraw()
 
@@ -733,6 +736,15 @@ func _wanted_creatures() -> Dictionary:
 			out[sp] = cnt
 			left -= cnt
 	return out
+
+
+func _report_seen() -> void:
+	var ids := {}
+	for o in _orgs:
+		if o[Org.ALPHA] >= 0.5:
+			ids[o[Org.ID]] = true
+	if not ids.is_empty():
+		creatures_seen.emit(ids.keys())
 
 
 ## Newcomers fade in; creatures unwanted for HOLD_S fade out and are then dropped.

@@ -34,11 +34,22 @@ static func draw_cell(ci: CanvasItem, reg, id: int, c: Vector2, r: float, alpha 
 		var sz := pic.get_size() * 2.0 * r / maxf(pic.get_width(), pic.get_height())
 		ci.draw_texture_rect(pic, Rect2(c - sz * 0.5, sz), false, Color(1, 1, 1, alpha))
 		return
+	var tex := CellTypes.sprite(_portrait_type(reg, id), 14, reg.color(id))
+	ci.draw_texture_rect(tex, Rect2(c - Vector2(r, r) * 1.0, Vector2(r, r) * 2.0), false, Color(1, 1, 1, alpha))
+
+
+## The same picture as draw_cell as an Image; `len` is half the body's length in pixels.
+static func portrait(reg, id: int, len: float) -> Image:
+	if AnimalArt.form_of(reg, id) != AnimalArt.Form.CELL:
+		return AnimalArt.render(reg, id, len)["img"]
+	return CellTypes.image(_portrait_type(reg, id), int(len), reg.color(id))
+
+
+static func _portrait_type(reg, id: int) -> int:
 	var type := CellTypes.type_for(reg, id)
 	if (type / 10) % CellTypes.APPENDAGES == CellTypes.TWIN_FLAGELLA:
 		type -= CellTypes.TWIN_FLAGELLA * 10     # The same cell, bare
-	var tex := CellTypes.sprite(type, 14, reg.color(id))
-	ci.draw_texture_rect(tex, Rect2(c - Vector2(r, r) * 1.0, Vector2(r, r) * 2.0), false, Color(1, 1, 1, alpha))
+	return type
 
 
 static func draw(ci: CanvasItem, reg, id: int, c: Vector2, r: float, alpha := 1.0) -> void:
