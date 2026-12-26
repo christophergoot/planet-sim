@@ -61,7 +61,7 @@ const FLOOD_SIZES := ["River flood, 150 km", "Great flood, 500 km", "Megaflood, 
 const DROUGHT_SIZES := ["Drought, 2 years", "Megadrought, 30 years"]
 const BLIZZARD_SIZES := ["Blizzard, 400 km", "Great blizzard, 1,000 km", "Polar outbreak, 2,500 km"]
 const LANDSLIDE_SIZES := ["Landslide, 0.05 km³", "Rock avalanche, 1 km³", "Sector collapse, 30 km³",
-		"Submarine megaslide, 1,500 km³"]
+		"Undersea slide, 1,500 km³"]
 const HAZARD_RATES := [0.0, 0.3, 1.0, 3.0, 10.0]
 const HAZARD_RATE_NAMES := ["Off", "Rare", "Earth's rate", "Frequent", "Extreme"]
 
@@ -170,7 +170,11 @@ func _make_panel() -> VBoxContainer:
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 6)
-	scroll.add_child(box)
+	var gutter := MarginContainer.new()   # Keeps the scrollbar off the values
+	gutter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gutter.add_theme_constant_override("margin_right", 6)
+	scroll.add_child(gutter)
+	gutter.add_child(box)
 
 	var title := Label.new()
 	title.text = "Planet Simulator"
@@ -532,6 +536,7 @@ func _hazard_row(box: VBoxContainer, title: String, kind: String, sizes: Array, 
 	pick.focus_mode = Control.FOCUS_NONE
 	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pick.clip_text = true
+	pick.add_theme_font_size_override("font_size", 13)   # The longest size name must fit
 	row.add_child(pick)
 	var go := Button.new()
 	go.text = title

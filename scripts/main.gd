@@ -150,13 +150,13 @@ func _start_music() -> void:
 	var btn := Button.new()
 	btn.toggle_mode = true
 	btn.button_pressed = true
-	btn.text = "♪ Music: On"
+	btn.text = "Music: On"
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.tooltip_text = "Toggle background music"
 	btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
 	btn.toggled.connect(func(on: bool) -> void:
 		player.stream_paused = not on
-		btn.text = "♪ Music: On" if on else "♪ Music: Off")
+		btn.text = "Music: On" if on else "Music: Off")
 	layer.add_child(btn)
 	# Browsers block audio until the first click/key; make sure it (re)starts then.
 	if OS.has_feature("web"):

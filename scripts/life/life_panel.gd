@@ -62,18 +62,27 @@ func _ready() -> void:
 	_panel.add_theme_stylebox_override("panel", style)
 	add_child(_panel)
 
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_panel.add_child(scroll)
-	_box = VBoxContainer.new()
-	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_box.add_theme_constant_override("separation", 6)
-	scroll.add_child(_box)
-
+	# The title stays put above the scrolling part: the Music button sits beside it.
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 6)
+	_panel.add_child(outer)
 	var title := Label.new()
 	title.text = "Life"
 	title.add_theme_font_size_override("font_size", 22)
-	_box.add_child(title)
+	outer.add_child(title)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer.add_child(scroll)
+	_box = VBoxContainer.new()
+	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_box.add_theme_constant_override("separation", 6)
+	var gutter := MarginContainer.new()   # Keeps the scrollbar off the text
+	gutter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gutter.add_theme_constant_override("margin_right", 6)
+	scroll.add_child(gutter)
+	gutter.add_child(_box)
 
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -198,7 +207,7 @@ func _build_tree_popup() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(title)
 	var hint := Label.new()
-	hint.text = "time ↑   ·   faded: extinct   ·   wheel: zoom, drag: pan, click: details & rename, double-click: see it in 2D, double-click a 3D picture: enlarge"
+	hint.text = "newest at the top   ·   faded: extinct   ·   wheel: zoom, drag: pan, click: details & rename, double-click: see it in 2D, double-click a 3D picture: enlarge"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.55)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # Or it stretches the tree over the right panel
