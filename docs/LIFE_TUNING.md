@@ -108,7 +108,7 @@ Consumers live off the other life on their tile (group **Eating**):
   either way of life, so small mutations rarely get there.
 - **`body_plan_jump`**: share of a many-celled eater's mutants whose symmetry,
   segments or limbs change in one step. This is what turns blobs into jellies,
-  worms and swimmers within a few hundred million years; selection keeps what works.
+  worms and swimmers in good time; selection keeps what works.
 - **`eater_rarity`**: eaters are few by nature, so their numbers count for more when
   populations are compared by size (being crowded out, mutating, settling on a full
   tile). At 0 they keep dying out.
@@ -204,7 +204,7 @@ them off). These genes take a fixed 15% share of mutations
 (`Genome.FEATURE_MUTATION_SHARE`), so adding more of them doesn't slow down the
 ecological genes.
 
-With the defaults, the first many-celled animals appear after roughly 1.1 to 1.3 Gyr
+With the defaults, the first many-celled animals appear after roughly 1.1 to 1.8 Gyr
 and life hardly leaves the sea, so before that these genes stay near zero and
 descriptions stay microbial. To see body plans sooner, lower the gate (e.g.
 `--set body_gate_lo=0.05,body_gate_hi=0.25`) or make size and land easier.
