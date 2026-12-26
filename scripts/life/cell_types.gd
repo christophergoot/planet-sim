@@ -59,6 +59,9 @@ static func sprite(type: int, r: int, col: Color) -> ImageTexture:
 
 
 ## The sprite as an Image, (2r+3) pixels square, transparent outside the cell.
+## Each pixel averages SS x SS samples, so edges, organelles and the membrane are smooth.
+const SS := 4
+
 static func image(type: int, r: int, col: Color) -> Image:
 	type = posmod(type, COUNT)
 	var shape := type / 50
@@ -70,28 +73,51 @@ static func image(type: int, r: int, col: Color) -> Image:
 	var k := 1.0 if app == 0 else 0.66          # body radius as a share of r; the rest is for appendages
 	var br := maxf(r * k, 1.0)
 	var hh := absf(float(hash([type, "t"]))) / 9.2e18
-	var accent := Color.from_hsv(fmod(col.h + 0.18 + 0.55 * hh, 1.0), 0.65, 0.9)
-	var dark := col.darkened(0.3)
-	var spots := _spots(type)
-	var tails := _tails(app, r)
+	var ctx := {
+		"shape": shape, "app": app, "inner": inner, "type": type, "r": r, "br": br, "col": col,
+		"accent": Color.from_hsv(fmod(col.h + 0.18 + 0.55 * hh, 1.0), 0.65, 0.9),
+		"spots": _spots(type), "tails": _tails(app, r),
+	}
+	var n := float(SS * SS)
 	for y in d:
 		for x in d:
-			var off := Vector2(x, y) - mid
-			var p := off / br
-			var f := _field(shape, p, type)
-			if f > 1.0:
-				var o := _outside(app, off, p, f, type, r, br, col, tails)
-				if o.a > 0.0:
-					img.set_pixel(x, y, o)
-				continue
-			var c := col.lightened(clampf(-(off.x + off.y) / (2.0 * br), -0.2, 0.3))
-			c = _interior(inner, c, p, off, x, y, type, col, accent, spots)
-			if f > 1.0 - 1.1 / br:
-				c = dark
-			elif p.x < -0.2 and p.y < -0.2 and f < 0.85 and f > 0.5 and inner != 6:
-				c = c.lightened(0.4)
-			img.set_pixel(x, y, c)
+			var sum := Color(0, 0, 0, 0)
+			for sy in SS:
+				for sx in SS:
+					var off := Vector2(x, y) + Vector2((sx + 0.5) / SS, (sy + 0.5) / SS) - Vector2(0.5, 0.5) - mid
+					var c := _sample(off, ctx)
+					sum += Color(c.r * c.a, c.g * c.a, c.b * c.a, c.a)
+			if sum.a > 0.0:
+				img.set_pixel(x, y, Color(sum.r / sum.a, sum.g / sum.a, sum.b / sum.a, sum.a / n))
 	return img
+
+
+## The colour at one point (pixels from the centre); alpha 0 outside the cell and its appendages.
+static func _sample(off: Vector2, ctx: Dictionary) -> Color:
+	var br: float = ctx["br"]
+	var col: Color = ctx["col"]
+	var p := off / br
+	var f := _field(ctx["shape"], p, ctx["type"])
+	if f > 1.0:
+		return _outside(ctx["app"], off, p, f, ctx["type"], br, col, ctx["tails"])
+	# Cytoplasm: clear and bright in the middle, denser towards the membrane, lit from the top left.
+	var c := col.lightened(0.18 * (1.0 - smoothstep(0.0, 0.8, f)))
+	c = c.darkened(0.22 * smoothstep(0.45, 1.0, f))
+	c = c.lightened(clampf(-(off.x + off.y) / (2.0 * br) * 0.35, -0.12, 0.2))
+	c = _organelles(c, p, ctx)
+	c = _interior(ctx["inner"], c, p, off, ctx["type"], col, ctx["accent"], ctx["spots"])
+	# Membrane: a dark outline, with a bright inner lip on the lit side and a faint bounce light opposite.
+	var edge := 1.1 / br
+	var lip := 2.3 / br
+	if f > 1.0 - edge:
+		return col.darkened(0.5)
+	if f > 1.0 - lip:
+		var side := clampf(-(p.x + p.y) * 0.7, -1.0, 1.0)
+		c = c.lightened(0.28 * maxf(side, 0.0)).lerp(col.lightened(0.15), 0.25 * maxf(-side, 0.0))
+	# Soft specular highlight.
+	var hd := (p - Vector2(-0.38, -0.42) * minf(f + 0.3, 1.0)).length()
+	c = c.lerp(Color.WHITE, 0.55 * exp(-hd * hd / 0.018) * (1.0 if ctx["inner"] != 6 else 0.6))
+	return c
 
 
 # --- Shapes ---------------------------------------------------------------------
@@ -141,54 +167,87 @@ static func _spots(type: int) -> Array:
 	return out
 
 
-static func _interior(inner: int, c: Color, p: Vector2, off: Vector2, x: int, y: int, type: int,
+## Small bean-shaped mitochondria with a crista line, in every cell, placed by the type.
+static func _organelles(c: Color, p: Vector2, ctx: Dictionary) -> Color:
+	var spots: Array = ctx["spots"]
+	var mito := Color(0.95, 0.62, 0.35).lerp(ctx["col"], 0.25)
+	for i in 3:
+		var at: Vector2 = spots[3 + i] * 0.95
+		var ang: float = spots[i].x * 4.0
+		var q := (p - at).rotated(-ang)
+		var e := q.x * q.x / 0.0324 + q.y * q.y / 0.0064
+		if e < 1.0:
+			return mito.darkened(0.25) if (e > 0.62 or absf(q.y) < 0.018) else mito
+	return c
+
+
+static func _nucleus(c: Color, q: Vector2, rad: float, core: Color, col: Color) -> Color:
+	var l := q.length() / rad
+	if l > 1.0:
+		return c
+	if l > 0.82:
+		return col.lightened(0.45)                       # nuclear envelope
+	if (q - Vector2(0.2, -0.15) * rad).length() < 0.22 * rad:
+		return core.darkened(0.45)                       # nucleolus
+	return core
+
+
+static func _interior(inner: int, c: Color, p: Vector2, off: Vector2, type: int,
 		col: Color, accent: Color, spots: Array) -> Color:
-	var core := col.darkened(0.55).lerp(Color("#5a3a1a"), 0.5)
+	var core := col.darkened(0.5).lerp(Color("#6a4a7a"), 0.35)
 	match inner:
 		0:
-			if p.length() < 0.32:
-				return core
+			return _nucleus(c, p, 0.34, core, col)
 		1:
-			if (p - Vector2(0.25, -0.15)).length() < 0.3:
-				return core
+			return _nucleus(c, p - Vector2(0.25, -0.15), 0.3, core, col)
 		2:
-			if absf(p.x) < 0.62 and absf(p.y - 0.22 * sin(p.x * 9.0)) < 0.1:
-				return core
+			var w := absf(p.y - 0.22 * sin(p.x * 9.0))
+			if absf(p.x) < 0.62 and w < 0.11:
+				return core if w < 0.07 else core.lightened(0.2)
 		3:
-			if (p - Vector2(-0.32, 0.0)).length() < 0.22 or (p - Vector2(0.32, 0.0)).length() < 0.22:
-				return core
+			var a := _nucleus(c, p - Vector2(-0.32, 0.0), 0.24, core, col)
+			return _nucleus(a, p - Vector2(0.32, 0.0), 0.24, core, col)
 		4:
 			for i in 5:
-				if (p - spots[i]).length() < 0.17:
-					return accent
+				var v: float = (p - spots[i]).length()
+				if v < 0.18:
+					return accent.lightened(0.3) if v < 0.07 else accent.darkened(0.15 * v / 0.18)
 		5:
-			if int(floor((p.x + p.y) * 3.2)) % 2 == 0:
-				return c.lerp(accent, 0.45)
+			var b := fposmod((p.x + p.y) * 3.2, 2.0)
+			if b < 1.0:
+				return c.lerp(accent, 0.5 * sin(b * PI))
 		6:
 			var v := (p - Vector2(-0.12, 0.1)).length()
-			if v < 0.42:
-				return Color(0.85, 0.93, 1.0, 1.0) if v > 0.32 else Color(0.55, 0.72, 0.9, 1.0)
+			if v < 0.44:
+				var t := v / 0.44
+				var pale := Color(0.55, 0.72, 0.9).lerp(Color(0.88, 0.95, 1.0), t * t)
+				return pale.darkened(0.25) if t > 0.9 else pale
 			if (p - Vector2(0.4, -0.35)).length() < 0.16:
-				return core
+				return _nucleus(c, p - Vector2(0.4, -0.35), 0.16, core, col)
 		7:
-			var g := Color(0.2, 0.7, 0.25).lerp(accent, 0.25)
+			var g := Color(0.16, 0.62, 0.22).lerp(accent, 0.2)
 			for q in [Vector2(-0.35, -0.3), Vector2(0.35, -0.25), Vector2(-0.25, 0.35), Vector2(0.3, 0.3)]:
-				if (p - q).length() < 0.2:
-					return g
+				var v: float = (p - q).length()
+				if v < 0.21:
+					if absf(p.y - q.y) < 0.03:
+						return g.lightened(0.35)          # thylakoid line
+					return g.darkened(0.3) if v > 0.17 else g
 		8:
-			if absi(hash([x, y, type])) % 6 == 0:
-				return c.lerp(accent, 0.7)
+			var cell := Vector2i(floori(off.x * 1.6), floori(off.y * 1.6))
+			if absi(hash([cell.x, cell.y, type])) % 5 == 0:
+				return c.lerp(accent, 0.75)
 		_:
 			var l := p.length()
 			if l < 0.14:
 				return core
-			if l > 0.46 and l < 0.62:
-				return accent
+			if l > 0.44 and l < 0.62:
+				return accent.darkened(0.2) if (l < 0.48 or l > 0.58) else accent
 	return c
 
 
 # --- Appendages -----------------------------------------------------------------
 
+## Points along each flagellum, in pixels from the cell centre.
 static func _tails(app: int, r: int) -> Array:
 	var out := []
 	if app != 1 and app != 4:
@@ -197,33 +256,35 @@ static func _tails(app: int, r: int) -> Array:
 	for a in angles:
 		var dir := Vector2.from_angle(a)
 		var nrm := dir.orthogonal()
-		for i in range(0, 40):
-			var t := float(i) / 39.0
-			var pos := dir * (0.4 + 0.6 * t) * r + nrm * sin(t * 7.0 + a * 2.0) * 0.14 * r * t
-			out.append(Vector2i(roundi(pos.x), roundi(pos.y)))
+		for i in 48:
+			var t := float(i) / 47.0
+			out.append(dir * (0.3 + 0.7 * t) * r + nrm * sin(t * 7.0 + a * 2.0) * 0.16 * r * t)
 	return out
 
 
-## The pixel just outside the body: hairs, spokes or the tail; transparent if none.
-static func _outside(app: int, off: Vector2, p: Vector2, f: float, type: int, r: int, br: float,
+## What is just outside the body: hairs, spokes or a tail; transparent if none.
+static func _outside(app: int, off: Vector2, p: Vector2, f: float, type: int, br: float,
 		col: Color, tails: Array) -> Color:
-	var none := Color(0, 0, 0, 0)
 	match app:
 		1, 4:
-			if tails.has(Vector2i(roundi(off.x), roundi(off.y))):
-				return col.lightened(0.15)
+			var best := 9.0
+			for q in tails:
+				best = minf(best, off.distance_to(q))
+			if best < 0.5:
+				return col.lightened(0.2)
 		2:
-			if f < 1.0 + 1.6 / br:
+			if f < 1.0 + 1.9 / br:
 				var n := 14 + type % 5
 				var a := (p.angle() + PI) / TAU * n
-				if absf(a - roundf(a)) < 0.22:
+				if absf(a - roundf(a)) * TAU / n * off.length() < 0.42:
 					return col.lightened(0.3)
 		3:
-			if f < 1.0 + 3.0 / br:
+			if f < 1.0 + 3.2 / br:
 				var n := 5 + type % 3
 				var a := p.angle() + float(type % 5)
 				var sp := TAU / n
 				var dev := absf(fposmod(a + sp * 0.5, sp) - sp * 0.5) * off.length()
-				if dev < 0.7:
-					return col.darkened(0.15)
-	return none
+				var taper := 0.75 * (1.0 - (f - 1.0) * br / 3.4)
+				if dev < taper:
+					return col.darkened(0.12)
+	return Color(0, 0, 0, 0)

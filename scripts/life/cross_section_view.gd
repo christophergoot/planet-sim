@@ -859,7 +859,7 @@ func _draw_cell_scene() -> void:
 	# Creatures
 	for o in _orgs:
 		var h := _hash(_cell, o[0] * 131 + o[1], 21)
-		var rad := 4 + h % 4
+		var rad := 6 + h % 4
 		var tex := _sprite("org", rad, o[2], o[3])
 		var sz := Vector2(tex.get_width(), tex.get_height()) * sc
 		var px := float(h % (SW - 40)) + 20.0
