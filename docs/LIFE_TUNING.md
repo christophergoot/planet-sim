@@ -86,6 +86,26 @@ Reference results with the defaults (one tick = 100,000 years):
   weakens that edge.
 - Lower **`dispersal_rate`**. Isolation gives local species time to diverge.
 
+## Eating and animals
+
+Consumers live off the other life on their tile (group **Eating**):
+
+- **`hetero_yield`**: how good a plain eater is at it. With skill *s* it supports
+  *s / (1 + s)* times its food's biomass, so eaters never outweigh their food.
+  Oxygen multiplies the skill. 0 switches eating off.
+- **`hetero_threshold`** / **`hetero_full`**: the heterotrophy gene at which
+  eating starts to work and works fully. Raise them to make eaters appear later.
+- **`hunt_yield`**: how well meat feeds a hunter (diet gene 1) compared with
+  grazing (diet gene 0). Hunters need grazers to live on.
+- **`grazing_pressure`**: how much being eaten costs the prey;
+  **`grazing_defence`**: how much of that a full shell or spikes prevent.
+- **`hetero_size_bonus`** / **`hetero_mobility_bonus`**: extra skill for big
+  complex-celled bodies, and for a front end and limbs. These push eaters toward
+  animal bodies.
+
+The headless run prints `eaters` (species living by eating), `animals` (those with
+many-celled bodies) and `eater mass` (their share of all biomass).
+
 ## Photosynthesis and land
 
 - **`photo_threshold`** / **`photo_full`** set how much light photosynthesis

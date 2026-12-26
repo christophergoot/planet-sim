@@ -207,9 +207,15 @@ planet, config and `rng_seed` give the same history.
   capacity, UV tolerance costs energy, and photosynthesis competes with
   chemosynthesis for the same energy budget.
 
+**Eating.** Species can also live off the other life on their tile (the
+heterotrophy gene): grazers off whatever makes its own food, hunters (the diet
+gene) off the eaters. An eater can never outweigh its food, it does better with
+oxygen, size, a front end and limbs, and what it eats becomes scarcer unless it
+has grown a shell or spikes. Eaters with many-celled bodies are the sim's
+animals; the event log notes the first ones.
+
 Life changes the air (O2, CO2, CH4: see *Chemistry* below). Not modelled yet
-(planned): consumers and food webs, multicellularity, individual creatures, and biome
-colours from pigments.
+(planned): individual creatures, and biome colours from pigments.
 
 ### Plate tectonics
 

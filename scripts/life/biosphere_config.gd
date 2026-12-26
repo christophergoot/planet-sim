@@ -76,6 +76,36 @@ extends Resource
 ## O2 (% of air) at which aerobic metabolism gets its full benefit.
 @export var aerobic_o2_full: float = 2.0
 
+# --- Eating ---------------------------------------------------------------------
+@export_group("Eating")
+## Consumers (the HETERO gene) live off the other life on their tile. This is how
+## good a plain eater is at it: with skill s it supports s / (1 + s) times its food's
+## biomass. Oxygen, size and mobility add to the skill. 0 = eating gives nothing.
+@export var hetero_yield: float = 0.8
+## Eating only works once the HETERO gene passes this, and works fully at hetero_full.
+@export var hetero_threshold: float = 0.0
+@export var hetero_full: float = 0.25
+## Chance per million years that a complex cell gives up making its own food and
+## starts engulfing others (the origin of eaters), the EUKARYOTE gene it must have
+## and the biomass of its population.
+@export var engulfing_chance_per_myr: float = 0.3
+@export var engulfing_host_eukaryote: float = 0.4
+@export var engulfing_min_biomass: float = 0.02
+## How well meat (other consumers, the DIET gene) feeds compared with grazing.
+@export var hunt_yield: float = 1.5
+## Share of its capacity that prey loses where eaters weigh as much as their food.
+@export var grazing_pressure: float = 0.6
+## Share of that loss a full shell or full spikes prevent.
+@export var grazing_defence: float = 0.6
+## Extra food a big body reaches (at the largest size; needs a complex cell).
+@export var hetero_size_bonus: float = 1.0
+## Extra food for eaters with a front end and limbs, which can chase and grasp.
+@export var hetero_mobility_bonus: float = 0.5
+## Eaters are few for the food they live on. When populations are compared by size
+## (which is crowded out by a new variant, which is big enough to mutate) theirs
+## counts 1 + this many times.
+@export var eater_rarity: float = 4.0
+
 # --- Oxygen, cells and plants ---------------------------------------------------
 @export_group("Oxygen and cells")
 ## Share of the light energy that photosynthesis WITHOUT water-splitting (no
