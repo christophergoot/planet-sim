@@ -106,6 +106,9 @@ Consumers live off the other life on their tile (group **Eating**):
 - **`engulfing_chance_per_myr`**, **`engulfing_host_eukaryote`**: how often, and in how
   complex a cell, eaters arise. It takes a jump: a half-eater does worse than
   either way of life, so small mutations rarely get there.
+- **`body_plan_jump`**: share of a many-celled eater's mutants whose symmetry,
+  segments or limbs change in one step. This is what turns blobs into jellies,
+  worms and swimmers within a few hundred million years; selection keeps what works.
 - **`eater_rarity`**: eaters are few by nature, so their numbers count for more when
   populations are compared by size (being crowded out, mutating, settling on a full
   tile). At 0 they keep dying out.

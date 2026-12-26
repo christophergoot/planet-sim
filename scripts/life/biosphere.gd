@@ -138,6 +138,8 @@ var _t_ref := -1.0
 var _land_ref := 0.0
 var _next_endo_year := 0.0
 var _next_engulf_year := 0.0
+## Genes a body-plan jump can reset (see BiosphereConfig.body_plan_jump).
+const BODY_PLAN := [Genome.SYMMETRY, Genome.SEGMENTS, Genome.LIMBS]
 var _tau_applied := 0.0       ## Haze (optical depth) the current climate was solved with
 var _hit_mark := PackedInt32Array()   ## Scratch for disturb(): tiles already reached
 var _hit_id := 0
@@ -974,6 +976,8 @@ func _grow(t0: int, t1: int) -> void:
 	var h_size: float = bio.hetero_size_bonus
 	var h_mob: float = bio.hetero_mobility_bonus
 	var h_rare: float = bio.eater_rarity
+	var plan_jump: float = bio.body_plan_jump
+	var plan_size := 0.5 * (gate_lo + gate_hi)
 	var eat_s := PackedFloat32Array()     # Per slot: share of its living it makes by eating,
 	var diet_s := PackedFloat32Array()    # and how much of that is meat
 	var guard_s := PackedFloat32Array()   # Per slot: protection by shell or spikes
@@ -1256,6 +1260,9 @@ func _grow(t0: int, t1: int) -> void:
 				if target >= 0:
 					Genome.copy(gn, o, gn, target * G)
 					Genome.mutate(gn, target * G, rng, mut_size)
+					if eat_s[s] > 0.5 and gn[target * G + Genome.BODY_SIZE] > plan_size and rng.randf() < plan_jump:
+						# A new body plan in one step (a front end, segments or limbs); selection decides.
+						gn[target * G + BODY_PLAN[rng.randi() % BODY_PLAN.size()]] = rng.randf()
 					if land_bias > 0.0 and H > 0.25:
 						# Aim at the most landward neighbour (or this tile if it is the shore's top).
 						var lt := t

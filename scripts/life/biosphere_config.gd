@@ -101,6 +101,10 @@ extends Resource
 @export var hetero_size_bonus: float = 1.0
 ## Extra food for eaters with a front end and limbs, which can chase and grasp.
 @export var hetero_mobility_bonus: float = 4.0
+## Share of a many-celled eater's mutants that get a new body plan at once: its
+## symmetry, segments or limbs take a random value, and selection decides. 0 = off
+## (body plans then change only in small steps, which takes billions of years).
+@export var body_plan_jump: float = 0.1
 ## Eaters are few for the food they live on. When populations are compared by size
 ## (who is crowded out, who can mutate, who can settle on a full tile) theirs
 ## counts 1 + this many times.
