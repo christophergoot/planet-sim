@@ -57,7 +57,7 @@ const PERIHELION_LONGITUDE_DEG := 283.0
 @export var moons: Array[Dictionary] = []
 
 # --- Presentation (display only; locked in with the planet) ---------------
-@export var vertical_exaggeration: float = 25.0 ## Terrain height multiplier for display
+@export var vertical_exaggeration: float = 8.0 ## Terrain height multiplier for display
 @export var tide_exaggeration: float = 10000.0  ## Extra multiplier on tides for display
 
 
@@ -81,7 +81,7 @@ func reset_earth_like() -> void:
 	co2_percent = 0.042
 	o2_percent = 0.0
 	ch4_ppm = 1.9
-	vertical_exaggeration = 25.0
+	vertical_exaggeration = 8.0
 	tide_exaggeration = 10000.0
 	moons.clear()
 	moons.append(default_moon(0))

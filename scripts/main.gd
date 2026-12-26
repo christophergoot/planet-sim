@@ -65,7 +65,7 @@ const MAX_NATURAL_DISASTERS := 2
 const NATURAL_GAP_S := 60.0
 const WAVE_MAX_STEPS := 3              ## Wave solver steps per frame at most
 const TSUNAMI_MAX_CLOCK := 10.0 * 86400.0
-const WAVE_SHOW_MAX_UNITS := 0.05      ## Tallest drawn wave (display units, 1 = 1,000 km)
+const WAVE_SHOW_MAX_UNITS := 0.016     ## Tallest drawn wave (display units, 1 = 1,000 km)
 const WAVE_SHOW_REF_M := 2.0           ## Wave height that is drawn at 76% of that
 const IMPACT_SIZES_KM := [0.1, 0.5, 2.0, 10.0, 50.0]
 const VOLCANO_VEIS := [4, 5, 6, 7, 8, 9]
