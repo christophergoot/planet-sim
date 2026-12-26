@@ -101,13 +101,14 @@ Consumers live off the other life on their tile (group **Eating**):
   **`grazing_defence`**: how much of that a full shell or spikes prevent.
 - **`hetero_size_bonus`** / **`hetero_mobility_bonus`**: extra skill for big
   complex-celled bodies, and for a front end and limbs. These push eaters toward
-  animal bodies.
+  animal bodies. The front-end bonus works from the first many-celled bodies on
+  (a few mm), which is what makes worms common.
 
 - **`engulfing_chance_per_myr`**, **`engulfing_host_eukaryote`**: how often, and in how
   complex a cell, eaters arise. It takes a jump: a half-eater does worse than
   either way of life, so small mutations rarely get there.
-- **`body_plan_jump`**: share of a many-celled eater's mutants whose symmetry,
-  segments or limbs change in one step. This is what turns blobs into jellies,
+- **`body_plan_jump`**: share of a many-celled eater's mutants whose symmetry
+  rises, or whose segments or limbs change, in one step. This is what turns blobs into jellies,
   worms and swimmers in good time; selection keeps what works.
 - **`eater_rarity`**: eaters are few by nature, so their numbers count for more when
   populations are compared by size (being crowded out, mutating, settling on a full
