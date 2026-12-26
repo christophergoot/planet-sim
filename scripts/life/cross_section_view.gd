@@ -13,13 +13,17 @@ extends CanvasLayer
 ## Double-click a map cell (or press Enter over it) to step inside: a side-on
 ## pixel-art scene of that cell's environment - sea floor or land, hydrothermal
 ## vents with glowing lava veins, rising bubbles, drifting marine snow - with
-## its creatures swimming about as round cells (one per ~pixel-art sprite, more
-## of them with more biomass, species in proportion to their biomass).
+## its creatures swimming about (one pixel-art sprite stands for many; more of them
+## with more biomass, species in proportion to their biomass). Single-celled species
+## are round cells; once a lineage has evolved a body it is drawn as the animal or
+## plant it has become (AnimalArt). Click a creature for a big labelled cutaway.
 ##
 ## Both zoom with the mouse wheel and pan by dragging, down to single cells.
 
 const CreatureArt = preload("res://scripts/life/creature_art.gd")
 const CellTypes = preload("res://scripts/life/cell_types.gd")
+const AnimalArt = preload("res://scripts/life/animal_art.gd")
+const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const ControlPanel = preload("res://scripts/control_panel.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
@@ -29,6 +33,13 @@ const MAX_ZOOM := 120.0
 const SW := 320               ## Cell scene resolution (virtual pixels)
 const SH := 180
 const MAX_ORGS := 60
+const MAX_BY_SCALE := [60, 16, 9, 6, 3, 2]  ## Most sprites of one species, by body-scale tier
+const FINE := 2.0                ## Animal pictures have this many pixels per scene pixel
+const FRAMES := 8                ## Animation frames per animal
+const MAX_CACHED := 40           ## Species whose frames are kept
+const CLOSE_UP_ROOM := Vector2(580, 235)  ## Largest cutaway, in animal-picture pixels
+const MAX_LABELS := 10
+const GLOW := Color("#00e04a")   ## Outline of the creature in the close-up
 const OUTLINE_ZOOM := 2.0  ## Cell outlines appear from this zoom
 const COLUMNS := 360
 const LAT_STEP := 5.0
@@ -73,6 +84,12 @@ var _vent_feet: Array[Vector3] = []   ## Foot of each chimney: x, floor y, half 
 var _floor_y := PackedFloat32Array()  ## Ground height per scene column
 var focus_species := -1               ## Species to point out in the cell scene (from the family tree)
 var _orgs: Array = []                 ## [species id, index, colour, cell type] per creature drawn
+var close_up_species := -1            ## Species shown big in front of the scene (-1: none)
+var _close_up := {}                   ## Its picture: tex, size, labels, rooted
+var _animals := {}                    ## Species id -> FRAMES entries of {tex, origin} (null until drawn)
+var _animals_reg                      ## The registry those ids belong to
+var _frame_budget := 0               ## Animal frames that may still be drawn in this redraw
+var _hits: Array = []                 ## [screen Rect2, species id] of each creature, last drawn on top
 var _sprites := {}
 var _scene_ocean := true
 var _time := 0.0
@@ -117,6 +134,7 @@ func open(biosphere, limbs_only: bool, new_mode := Mode.SIDE) -> void:
 
 
 func close() -> void:
+	show_close_up(-1)
 	focus_species = -1
 	_hover_cell = -1
 	visible = false
@@ -147,6 +165,8 @@ func _process(delta: float) -> void:
 		_refresh()
 	if mode == Mode.CELL:
 		_time += delta
+		var on_creature := close_up_species < 0 and _creature_at(_canvas.get_local_mouse_position()) >= 0
+		_canvas.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if on_creature else Control.CURSOR_ARROW
 		_canvas.queue_redraw()
 	_hover.queue_redraw()
 
@@ -154,6 +174,8 @@ func _process(delta: float) -> void:
 func _on_gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if mode == Mode.CELL:
+			if event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+				show_close_up(-1 if close_up_species >= 0 else _creature_at(event.position))
 			return
 		var r := _view_rect()
 		if event.button_index == MOUSE_BUTTON_LEFT:
@@ -196,6 +218,7 @@ func open_cell(t := -1) -> void:
 		if mode != Mode.MAP or not r.has_point(m):
 			return
 		t = _cell_at(m, r)
+	show_close_up(-1)
 	_cell = t
 	mode = Mode.CELL
 	_panning = false
@@ -208,6 +231,7 @@ func open_cell(t := -1) -> void:
 ## Back out of a cell to the map (where we were).
 func leave_cell() -> void:
 	focus_species = -1
+	show_close_up(-1)
 	if mode == Mode.CELL:
 		mode = Mode.MAP
 		_paint_cells()
@@ -601,9 +625,212 @@ func _pick_creatures() -> void:
 	var crowd := int(MAX_ORGS * density) + 1
 	for j in ids.size():
 		var cnt := maxi(1, int(round(crowd * amounts[j] / total)))
+		cnt = mini(cnt, MAX_BY_SCALE[clampi(int(AnimalArt.tiers(bio.reg, ids[j]).get("scale", 0)), 0, 5)])
 		for q in cnt:
 			if _orgs.size() < MAX_ORGS:
-				_orgs.append([ids[j], q, bio.reg.color(ids[j]), CellTypes.type_for(bio.reg, ids[j])])
+				_orgs.append([ids[j], q, bio.reg.color(ids[j]), CellTypes.type_for(bio.reg, ids[j]), AnimalArt.form_of(bio.reg, ids[j])])
+	# Rooted life at the back, then the biggest animals, the smallest in front.
+	var depth := func(o: Array) -> float:
+		return 1000.0 if AnimalArt.is_rooted(o[4]) else AnimalArt.scene_len(bio.reg, o[0])
+	_orgs.sort_custom(func(a: Array, b: Array) -> bool:
+		var da: float = depth.call(a)
+		var db: float = depth.call(b)
+		return da > db if da != db else (a[0] < b[0] if a[0] != b[0] else a[1] < b[1]))
+
+
+## Frame `f` of a species' animation. New frames are drawn a few at a time
+## (`_frame_budget` per redraw); until its own is ready, another one stands in.
+func _animal_frame(id: int, f: int) -> Dictionary:
+	if _animals_reg != _biosphere.reg:
+		_animals.clear()
+		_animals_reg = _biosphere.reg
+	if not _animals.has(id):
+		if _animals.size() >= MAX_CACHED:
+			_animals.clear()
+		var blank := []
+		blank.resize(FRAMES)
+		_animals[id] = blank
+	var set_: Array = _animals[id]
+	if set_[f] == null:
+		if _frame_budget <= 0:
+			for other in set_:
+				if other != null:
+					return other
+		_frame_budget -= 1
+		var pic := AnimalArt.render(_biosphere.reg, id, AnimalArt.scene_len(_biosphere.reg, id) * FINE, float(f) / FRAMES)
+		set_[f] = {"tex": ImageTexture.create_from_image(pic["img"]), "origin": pic["origin"]}
+	return set_[f]
+
+
+## One animal or plant of the scene: where it is now, which way it faces, its frame.
+func _draw_animal(r: Rect2, sc: float, o: Array) -> void:
+	var id: int = o[0]
+	var form: int = o[4]
+	var h := _hash(_cell, id * 131 + o[1], 21)
+	var ln := AnimalArt.scene_len(_biosphere.reg, id)
+	var ph := float(h % 628) / 100.0
+	var spd := (0.10 + float(h % 50) / 500.0) * 1.2
+	var x := float((h / 7) % 1000) / 1000.0 * (SW - 40) + 20.0
+	var cycle := _time * (0.5 + float(h % 30) / 100.0) + ph
+	var on_ground: bool = not _scene_ocean or form == AnimalArt.Form.STAR
+	var face := 1.0
+	var y: float
+	if AnimalArt.is_rooted(form):
+		cycle = _time * 0.25 + ph
+		y = _floor_y[clampi(int(x), 0, SW - 1)] + 2.0 + float(h % 5)
+	else:
+		# Back and forth along its beat, turning at the ends; bodies without a front just drift.
+		var beat := 26.0 + ln * 1.1
+		var swing := _time * spd + ph
+		var room := minf(beat + ln * 1.4, SW * 0.5)
+		x = clampf(x, room, SW - room) + sin(swing) * beat
+		var headed: bool = form == AnimalArt.Form.BEAST or form == AnimalArt.Form.WORM
+		if headed:
+			face = clampf(cos(swing) * 9.0, -1.0, 1.0)
+			if absf(face) < 0.15:
+				face = 0.15 if face >= 0.0 else -0.15
+		var fl := _floor_y[clampi(int(x), 0, SW - 1)]
+		if on_ground:
+			y = fl
+			if headed:   # Steps keep pace with the ground covered
+				cycle = sin(swing) * beat * signf(face) / (ln * 0.9) + ph
+		else:
+			y = lerpf(14.0 + ln * 0.6, maxf(fl - 16.0 - ln * 0.5, 40.0), float((h / 13) % 1000) / 1000.0) + cos(swing * 1.7) * 6.0
+	var pic := _animal_frame(id, int(fposmod(cycle, 1.0) * FRAMES) % FRAMES)
+	var tex: ImageTexture = pic["tex"]
+	var origin: Vector2 = pic["origin"]
+	if on_ground and not AnimalArt.is_rooted(form):
+		y -= (tex.get_height() - origin.y) / FINE - 2.0   # Feet on the ground
+	# Keep all of it inside the frame.
+	var left := origin.x if face > 0.0 else tex.get_width() - origin.x
+	x = clampf(x, left / FINE + 1.0, SW - (tex.get_width() - left) / FINE - 1.0)
+	y = maxf(y, origin.y / FINE + 1.0)
+	if not on_ground and not AnimalArt.is_rooted(form):
+		y = minf(y, SH - (tex.get_height() - origin.y) / FINE - 1.0)
+	var px := sc / FINE
+	var at := r.position + (Vector2(x, y) * FINE).floor() * px
+	_canvas.draw_set_transform(at, 0.0, Vector2(px * face, px))
+	_canvas.draw_texture(tex, -origin)
+	_canvas.draw_set_transform(Vector2.ZERO)
+	var box := Rect2(at - Vector2(left, origin.y) * px, tex.get_size() * px)
+	_hits.append([box, id])
+	if id == focus_species:
+		_canvas.draw_arc(box.get_center(), maxf(box.size.x, box.size.y) * 0.5 + 4.0 * sc, 0.0, TAU, 40, Color(1, 1, 1, 0.55 + 0.35 * sin(_time * 4.0)), 1.5, true)
+
+
+## The species of the frontmost creature under a screen point, or -1.
+func _creature_at(p: Vector2) -> int:
+	if not _view_rect().has_point(p):
+		return -1
+	for i in range(_hits.size() - 1, -1, -1):
+		if (_hits[i][0] as Rect2).grow(3.0).has_point(p):
+			return _hits[i][1]
+	return -1
+
+
+# --- Close-up -------------------------------------------------------------------
+
+## Shows a species big in front of the cell scene, cut open and labelled (-1: closes it).
+func show_close_up(id: int) -> void:
+	close_up_species = -1
+	_close_up = {}
+	if id < 0 or _biosphere == null or id >= _biosphere.reg.count:
+		return
+	close_up_species = id
+	var pic := AnimalArt.render_big(_biosphere.reg, id, CLOSE_UP_ROOM)
+	var src: Image = pic["img"]
+	# A bright outline: the silhouette in green, stamped all round behind the picture.
+	var pad := 4
+	var size := src.get_size() + Vector2i(pad, pad) * 2
+	var green := Image.create(src.get_width(), src.get_height(), false, Image.FORMAT_RGBA8)
+	green.fill(GLOW)
+	var img := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
+	var whole := Rect2i(Vector2i.ZERO, src.get_size())
+	for k in 16:
+		img.blend_rect_mask(green, src, whole, Vector2i((Vector2(pad, pad) + Vector2.from_angle(TAU * k / 16.0) * 3.0).round()))
+	img.blend_rect(src, whole, Vector2i(pad, pad))
+	var labels: Array = pic["labels"].slice(0, MAX_LABELS)
+	for e in labels:
+		e[1] += Vector2(pad, pad)
+	labels.sort_custom(func(a: Array, b: Array) -> bool: return a[1].x < b[1].x)
+	_close_up = {"tex": ImageTexture.create_from_image(img), "size": Vector2(size), "labels": labels,
+			"rooted": AnimalArt.is_rooted(AnimalArt.form_of(_biosphere.reg, id))}
+
+
+func _draw_close_up(r: Rect2, sc: float) -> void:
+	var font := ThemeDB.fallback_font
+	var reg = _biosphere.reg
+	_canvas.draw_rect(r, Color(0.02, 0.04, 0.09, 0.45))
+	var px := sc / FINE
+	var size: Vector2 = _close_up["size"]
+	var tex: ImageTexture = _close_up["tex"]
+	var corner := r.position + ((r.size - size * px) * 0.5 / px).floor() * px + Vector2(0, 4.0 * sc)
+	# The body ripples slowly from head to tail: thin upright strips, each a little higher or lower.
+	var sway: float = 0.0 if _close_up["rooted"] else 3.0
+	var ripple := func(x: float) -> float: return roundf(sin(x * 0.012 - _time * 1.6) * sway)
+	var step := 4.0
+	var x := 0.0
+	while x < size.x:
+		var w := minf(step, size.x - x)
+		_canvas.draw_texture_rect_region(tex, Rect2(corner + Vector2(x, ripple.call(x)) * px, Vector2(w, size.y) * px), Rect2(x, 0, w, size.y))
+		x += step
+	# Labels: a row above and a row below the body, each with a line to its part.
+	var fs := clampi(int(sc * 4.4), 10, 20)
+	var rows := [[], []]
+	for e in _close_up["labels"]:
+		var up: bool = e[1].y < size.y * 0.5
+		if rows[0].size() - rows[1].size() >= 2:
+			up = false
+		elif rows[1].size() - rows[0].size() >= 2:
+			up = true
+		rows[0 if up else 1].append(e)
+	for side in 2:
+		_draw_labels(rows[side], side == 0, r, corner, px, size, ripple, font, fs)
+	var t := AnimalArt.tiers(reg, close_up_species)
+	var scale := clampi(int(t.get("scale", 0)), 0, 5)
+	var title: String = "%s  -  %s, %s" % [reg.name_of(close_up_species), SpeciesTraits.SCALE_NAMES[scale], SpeciesTraits.SCALE_SIZES[scale]]
+	_tag(title, r.position + Vector2(4, 4) * sc, font, fs, Color("#ffd24a"))
+	_tag("Click or Esc to close", Vector2(r.end.x - 4.0 * sc - font.get_string_size("Click or Esc to close", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x - fs, r.position.y + 4.0 * sc), font, fs, Color(0.75, 0.8, 0.9))
+
+
+func _draw_labels(row: Array, above: bool, r: Rect2, corner: Vector2, px: float, size: Vector2,
+		ripple: Callable, font: Font, fs: int) -> void:
+	var n := row.size()
+	if n == 0:
+		return
+	var gap := 6.0
+	var widths := PackedFloat32Array()
+	var lefts := PackedFloat32Array()
+	for e in row:
+		widths.append(font.get_string_size(e[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + fs)
+	# Each label over its part, pushed right past its neighbour, then back inside the frame.
+	var edge := r.position.x + gap
+	for i in n:
+		lefts.append(maxf(corner.x + row[i][1].x * px - widths[i] * 0.5, edge))
+		edge = lefts[i] + widths[i] + gap
+	edge = r.end.x - gap
+	for i in range(n - 1, -1, -1):
+		lefts[i] = minf(lefts[i], edge - widths[i])
+		edge = lefts[i] - gap
+	var box_h := fs * 1.5
+	var y := maxf(corner.y - box_h - 10.0, r.position.y + box_h * 1.8) if above 			else minf(corner.y + size.y * px + 10.0, r.end.y - box_h - 4.0)
+	for i in n:
+		var part: Vector2 = row[i][1]
+		var tint: Color = row[i][2]
+		var at := corner + (part + Vector2(0, ripple.call(part.x))) * px
+		var from := Vector2(lefts[i] + widths[i] * 0.5, y + (box_h if above else 0.0))
+		_canvas.draw_line(from, at, Color(0.05, 0.06, 0.12, 0.8), 4.0)
+		_canvas.draw_line(from, at, tint, 1.5)
+		_canvas.draw_rect(Rect2(at - Vector2(3, 3), Vector2(6, 6)), tint)
+	for i in n:
+		_tag(row[i][0], Vector2(lefts[i], y), font, fs, row[i][2])
+
+
+## Text on a dark box; p is the box's top left corner.
+func _tag(text: String, p: Vector2, font: Font, fs: int, tint: Color) -> void:
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	_canvas.draw_rect(Rect2(p, Vector2(w + fs, fs * 1.5)), Color("#1a2036"))
+	_canvas.draw_string(font, p + Vector2(fs * 0.5, fs * 1.12), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tint)
 
 
 func _sprite(kind: String, r: int, col: Color, type := -1) -> ImageTexture:
@@ -857,7 +1084,12 @@ func _draw_cell_scene() -> void:
 	if _scene_ocean:
 		_draw_vent_mats(at, sc)
 	# Creatures
+	_hits.clear()
+	_frame_budget = 2
 	for o in _orgs:
+		if o[4] != AnimalArt.Form.CELL:
+			_draw_animal(r, sc, o)
+			continue
 		var h := _hash(_cell, o[0] * 131 + o[1], 21)
 		var rad := 6 + h % 4
 		var tex := _sprite("org", rad, o[2], o[3])
@@ -881,9 +1113,13 @@ func _draw_cell_scene() -> void:
 		if not _scene_ocean:
 			axis = sin(axis) * 0.3   # On the ground the pair stays roughly side by side
 		_draw_dividing_org(r, sc, Vector2(px, py), float(rad), tex, o[2], phase, axis)
+		var reach := (rad + 1.0) * sc
+		_hits.append([Rect2(r.position + Vector2(px, py) * sc - Vector2(reach, reach), Vector2(reach, reach) * 2.0), o[0]])
 		if o[0] == focus_species:
 			var ring_c: Vector2 = at.call(Vector2(px, py))
 			_canvas.draw_arc(ring_c, (rad + 4.0) * sc, 0.0, TAU, 28, Color(1, 1, 1, 0.55 + 0.35 * sin(_time * 4.0)), 1.5, true)
+	if close_up_species >= 0:
+		_draw_close_up(r, sc)
 	_canvas.draw_rect(r, Color(1, 1, 1, 0.3), false, 1.0)
 
 	# Text: where, what the environment is like, who lives here
@@ -906,6 +1142,8 @@ func _draw_cell_scene() -> void:
 		var grazers := clampi(int(mat * 14.0) + 1, 1, 14)
 		line += "  |  Vent mat %d%% with %d grazers and %d predators" % [int(mat * 100.0), grazers, clampi(int(mat * grazers / 4.0), 0, 4)]
 	_canvas.draw_string(font, Vector2(r.position.x, r.end.y + 24), line, HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 13, Color.WHITE)
+	if not _orgs.is_empty():
+		_canvas.draw_string(font, Vector2(r.position.x, r.end.y + 44), "Click a creature to look inside it.", HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 13, Color(0.55, 0.78, 1.0))
 
 
 func _draw_side() -> void:
