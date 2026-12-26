@@ -65,6 +65,30 @@ Reference results with the defaults (one tick = 100,000 years):
    they set the pace of change. Too low and nothing speciates; too high and
    species lose their adaptations.
 
+## Where life starts
+
+Life starts at a vent or in a tide pool (group **Origin of life**, plus the pool settings
+next to `chemo_yield`):
+
+- **`origin_pool_weight`** (6): how much pools count against vents. 0 = vents only, a very
+  large value = pools whenever there are any. The chance is
+  *weight x pools / (weight x pools + vents)*, summed over the planet.
+- **`origin_min_pool`** (0.05): how strong a shore's pools must be to start life.
+- **`pool_half_tide_m`** (0.3) and **`pool_min_tide_m`** (0.02): the tide that gives pools
+  half their strength, and the tide a planet has without moons.
+- **`pool_food`** (0.4): chemical food in the pools, on the same scale as vent energy.
+  **`pool_half_o2`** (0.5): the oxygen level that halves it.
+
+Check the odds and whether pool-born life survives with:
+
+```bash
+godot --headless -s tools/origin_headless.gd -- --moons 1 0 3 7
+```
+
+With one Moon: Earth about 40% in pools, planet 3 about 40%, planet 7 (little land) about
+15%. With no moons: about 1%. With pools only, 13-14 of 16 Earth runs still had their first
+life after 20 Myr (vents only: 15-16 of 16).
+
 ## If life collapses
 
 - Lower **`extinction_biomass`**. Sparse populations are removed less often.

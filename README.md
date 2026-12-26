@@ -3,7 +3,7 @@
 A Godot 4 planet simulator: a configurable rocky, ocean-covered planet with
 moons, real-physics orbits and tides, a star, an atmosphere, a climate with
 seasons, ice caps and greenhouse warming, drifting tectonic plates, and life
-that starts as vent microbes and evolves over geological time.
+that starts at sea vents or in tide pools and evolves over geological time.
 
 ![icon](icon.svg)
 
@@ -75,7 +75,7 @@ evolution*).
   second**, plus a log slider for anything in between, and pause.
   **F** (once the planet is running) cycles the globe, a 2D side view (a slice
   through the planet at one latitude, moved with Up/Down, showing
-  sea floor, land, sea level and the life on each cell) and a flat 2D world map. In both 2D views the mouse wheel zooms and dragging pans, down to single cells (the map draws every cell as its own polygon, outlined once zoomed in). Double-click a map cell (or press **Enter** over it) to step inside: a side-on pixel-art scene of that cell, with sea floor or land, hydrothermal vents with glowing lava veins and bubbles in the sea, and its creatures moving about (more biomass, more of them). Single-celled species look like real microbes under a microscope: see-through bacteria (round, rod, bent or wavy, with loose DNA), and once complex cells evolve, protists and algae with a nucleus, mitochondria, vacuoles or chloroplasts, that swim nose first and pinch in two to divide; as lineages evolve bodies they turn into pixel-art colonies, worms, jellies, swimmers, walkers, tube worms and plants, wearing the features they have evolved. **Click a creature** for a big cutaway with its insides labelled (click again or **Esc** to close). Once life exists, active vents grow a **mat** of chemosynthetic microbes (the vent's plants; it spreads over a few thousand years and withers as the vent fades). The scene shows it as a crust of small orange cells on the chimneys' rock, crowded round the top and thinning to bare rock at the foot (it creeps further down as it grows); the map tints mat-covered sea floor orange. **Esc** steps back out (cell, then map, then globe).
+  sea floor, land, sea level and the life on each cell) and a flat 2D world map. In both 2D views the mouse wheel zooms and dragging pans, down to single cells (the map draws every cell as its own polygon, outlined once zoomed in). Double-click a map cell (or press **Enter** over it) to step inside: a side-on pixel-art scene of that cell, with sea floor or land, hydrothermal vents with glowing lava veins and bubbles in the sea, and its creatures moving about (more biomass, more of them). Single-celled species look like real microbes under a microscope: see-through bacteria (round, rod, bent or wavy, with loose DNA), and once complex cells evolve, protists and algae with a nucleus, mitochondria, vacuoles or chloroplasts, that swim nose first and pinch in two to divide; as lineages evolve bodies they turn into pixel-art colonies, worms, jellies, swimmers, walkers, tube worms and plants, wearing the features they have evolved. **Click a creature** for a big cutaway with its insides labelled (click again or **Esc** to close). Once life exists, active vents grow a **mat** of chemosynthetic microbes (the vent's plants; it spreads over a few thousand years and withers as the vent fades). The scene shows it as a crust of small orange cells on the chimneys' rock, crowded round the top and thinning to bare rock at the foot (it creeps further down as it grows); the map tints mat-covered sea floor orange. Sea cells with tide pools show their shore: a pool in the rock that dries and refills, where loose molecules join into a thread and the thread copies itself (until oxygen puts an end to it). **Esc** steps back out (cell, then map, then globe).
   Keyboard: **Space** pauses, **[** / **]** (or **−** / **+**) step to the next
   slower or faster preset. The living-planet simulation (plate tectonics,
   climate and, once it exists, evolution) sets the top speed: at 20 Myr/s
@@ -117,7 +117,14 @@ parameter is in **`config/biosphere.tres`** (open it in the Godot inspector);
 and why.
 
 **What happens.** After `origin_delay_years` (100 million years by default),
-chemosynthetic microbes appear at a hydrothermal vent in liquid water. They
+chemosynthetic microbes appear, either at a hydrothermal vent or in a **tide
+pool**. In a pool, molecules crowd together as the water dries up and join into a
+thread that copies itself. The planet decides which is likelier: big tides (large or
+close moons) and warm, shallow shores favour pools; active ridges favour vents.
+Earth is close to even, and a planet without moons almost always starts at a vent.
+Pool life feeds on energy-rich molecules in the pools, which run out once the air has
+oxygen. It starts on a stretch of coast, which can be lost as the crust moves, so it
+dies out early more often than vent life (life can then start again). Microbes then
 spread across the sea floor, mutate, adapt to local temperatures and split
 into species. Photosynthesis is a "leap": it only pays off once the
 photosynthesis gene passes a threshold, so it takes a long time (often a few
@@ -663,7 +670,6 @@ species, 3 plates; `--tree 1` opens the family tree, `--card 1` the species card
 - Sun tides, day/night temperature
 - Red giant phase, binary stars
 - Climate: rainfall and biomes, CO2 weathering thermostat, oceans boiling away
-- Intertidal zones as habitat, which would link tides to the start of life
 - Life, next steps: consumers and food webs, atmosphere feedback (Great
   Oxidation, CO2 drawdown), multicellularity and land plants, zoom-in
   creatures, biome colours from pigments

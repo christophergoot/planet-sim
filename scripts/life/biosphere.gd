@@ -38,6 +38,7 @@ const Plates = preload("res://scripts/geology/plates.gd")
 const Hazards = preload("res://scripts/geology/hazards.gd")
 const Chemistry = preload("res://scripts/chemistry.gd")
 const Glacial = preload("res://scripts/glacial.gd")
+const TidalEvolution = preload("res://scripts/tidal_evolution.gd")
 
 const G := Genome.SIZE
 const GB := Genome.BLOCKS       ## Vector4s per genome (see Genome.blocks)
@@ -169,6 +170,8 @@ var _alk := 0.0               ## Ocean alkalinity (eq/L)
 var _terrain_raw := PackedFloat32Array()   ## Terrain elevation as given (km), before the sea level is applied
 var _sea_applied_m := 0.0     ## Sea level (m, <= 0) the tiles' land and sea were built with
 var _ocean_k := 288.0         ## Sea temperature the carbon bookkeeping was last at
+var _tide_cfg                         ## Planet copy whose spin and moons drift with the tides (see _update_tide)
+var _tide_year := 0.0
 var vent_mat := PackedFloat32Array()  ## Chemosynthetic mat cover per tile (0..1): grows on sea-floor vents once life exists
 var _mat_year := 0.0
 var _ch4_src0 := 0.0          ## Background methane source (ppm/yr) that keeps the starting air in balance
@@ -182,6 +185,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	bio = bio_cfg
 	_dt = bio.years_per_tick
 	_cfg = planet_cfg.clone()
+	_tide_cfg = planet_cfg.clone()
 	_initial_age = _cfg.star_age_fraction
 	if bio.ice_ages_enabled:
 		glacial = Glacial.new(_cfg)
@@ -624,9 +628,20 @@ func _refresh_environment() -> void:
 			_apply_terrain(false)
 	climate = Climate.solve(_cfg, _insol, _prev_t)
 	_prev_t = climate["t_global"]
+	_update_tide()
 	env.set_climate(grid, _cfg, climate, _insol, bio)
 	_ice_share = -1.0
 	_update_vent_mats()
+
+
+## The moons' tides now. Their orbits drift on this biosphere's own clock, so a run stays
+## reproducible at any display speed.
+func _update_tide() -> void:
+	TidalEvolution.advance(_tide_cfg, (year - _tide_year) * PlanetConfig.YEAR_S)
+	_tide_year = year
+	env.tide_m = 0.0
+	for m in _tide_cfg.moons:
+		env.tide_m += _tide_cfg.tide_amplitude_m(float(m["diameter_km"]), float(m["distance_radii"]))
 
 
 ## Mats of chemosynthetic microbes spread over the sea floor around active vents
@@ -968,6 +983,9 @@ func _try_origin() -> void:
 		return
 	var hot := PackedInt32Array()
 	var shallow := PackedInt32Array()
+	var pools := PackedInt32Array()
+	var vent_sum := 0.0
+	var pool_sum := 0.0
 	var boil := minf(env.boiling_k, 380.0)
 	for t in grid.count:
 		if env.is_ocean[t] == 0 or env.ice[t] >= 1.0:
@@ -975,28 +993,52 @@ func _try_origin() -> void:
 		var tk := env.temp_k[t]
 		if tk < 273.0 or tk >= boil:
 			continue
+		if env.pool[t] >= bio.origin_min_pool:
+			pools.append(t)
+			pool_sum += env.pool[t] * env.pool_soup
 		if env.vent[t] >= bio.origin_min_vent:
 			hot.append(t)
+			vent_sum += env.vent[t]
 		elif env.depth_km[t] < 0.5 and env.vent[t] > 0.05:
 			shallow.append(t)
-	var pool := hot if not hot.is_empty() else shallow
-	if pool.is_empty():
+	# The planet decides: strong tides on warm shores favour pools, active ridges favour vents.
+	pool_sum *= bio.origin_pool_weight
+	var in_pool := pool_sum > 0.0 and rng.randf() * (pool_sum + vent_sum) < pool_sum
+	var sites := pools if in_pool else (hot if not hot.is_empty() else shallow)
+	if sites.is_empty():
 		return
-	var t := pool[rng.randi() % pool.size()]
+	var t := sites[rng.randi() % sites.size()]
 	var i := t * slots
 	Genome.founder(slot_genome, i * G, rng, env.temp_k[t], env.habitat[t])
 	var id := reg.add(-1, year, slot_genome, i * G, rng)
-	_record_birth(id, t)
+	_record_birth(id, t, in_pool)
 	slot_species[i] = id
 	slot_biomass[i] = 0.05
 	total_biomass = 0.05
 	_count_newcomer(id, 0.05)
+	if in_pool:
+		# The tides wash the first cells along the coast. Shores rise and sink within a few
+		# million years, so life in a single pool would seldom last.
+		for k in range(grid.nbr_start[t], grid.nbr_start[t + 1]):
+			var near := grid.nbr[k]
+			if env.is_ocean[near] == 0 or env.ice[near] >= 1.0:
+				continue
+			var j := near * slots
+			for g in G:
+				slot_genome[j * G + g] = slot_genome[i * G + g]
+			slot_species[j] = id
+			slot_biomass[j] = 0.01
+			total_biomass += 0.01
+			reg.tiles[id] += 1
+		reg.biomass[id] = total_biomass
 	origins += 1
 	if first_life_year < 0.0:
 		first_life_year = year
-	var where := "a hydrothermal vent" if env.vent[t] >= bio.origin_min_vent else "a shallow sea"
+	if in_pool:
+		_events.append("In a tide pool, molecules crowded together as the water dried up and joined into a thread that copies itself.")
+	var where := "in a tide pool" if in_pool else ("at a hydrothermal vent" if env.vent[t] >= bio.origin_min_vent else "in a shallow sea")
 	var lat := grid.lat_deg[t]
-	_events.append("Life began%s: the first chemosynthetic microbes appeared at %s (%.0f°%s, %.0f °C)." % [
+	_events.append("Life began%s: the first chemosynthetic microbes appeared %s (%.0f°%s, %.0f °C)." % [
 			" again" if origins > 1 else "", where, absf(lat), "N" if lat >= 0.0 else "S",
 			env.temp_k[t] - 273.15])
 
@@ -1012,6 +1054,8 @@ func _grow(t0: int, t1: int) -> void:
 	var e_salt := env.salinity
 	var e_hab := env.habitat
 	var e_vent := env.vent
+	var e_pool := env.pool
+	var pool_food: float = bio.pool_food * env.pool_soup
 	var e_light := env.light
 	var e_nut := env.nutrients
 	var e_uv := env.uv
@@ -1151,7 +1195,7 @@ func _grow(t0: int, t1: int) -> void:
 		var M := e_moist[t] * (1.0 - d_stress * e_dry[t])
 		var S := e_salt[t]
 		var H := e_hab[t]
-		var V := e_vent[t] * cy
+		var V := (e_vent[t] + e_pool[t] * pool_food) * cy
 		var LN := e_light[t] * e_nut[t] * py
 		var U := e_uv[t]
 		var liquid := T > 250.0 and T < boil
@@ -1674,7 +1718,7 @@ func _speciate(t0: int, t1: int) -> void:
 ## Stores the state of the planet where and when species id appeared, then
 ## derives its trait sheet from its genome and its parent's sheet. Uses no
 ## randomness, so describing life never changes how it evolves.
-func _record_birth(id: int, t: int) -> void:
+func _record_birth(id: int, t: int, in_pool := false) -> void:
 	var b := reg.birth_env
 	var bo := id * SpeciesTraits.BIRTH_SIZE
 	reg.birth_tile[id] = t
@@ -1687,6 +1731,7 @@ func _record_birth(id: int, t: int) -> void:
 	b[bo + SpeciesTraits.B_DEPTH_KM] = env.depth_km[t]
 	b[bo + SpeciesTraits.B_ELEV_KM] = env.elev_km[t]
 	b[bo + SpeciesTraits.B_VENT] = env.vent[t]
+	b[bo + SpeciesTraits.B_POOL] = 1.0 if in_pool else 0.0
 	b[bo + SpeciesTraits.B_LAT] = grid.lat_deg[t]
 	b[bo + SpeciesTraits.B_NUTRIENTS] = env.nutrients[t]
 	b[bo + SpeciesTraits.B_O2] = env.o2_percent

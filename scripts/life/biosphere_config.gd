@@ -60,6 +60,12 @@ extends Resource
 @export var origin_chance_per_myr: float = 0.05
 ## Minimum vent energy for a vent tile to count as a cradle of life.
 @export var origin_min_vent: float = 0.25
+## Minimum tide pool strength (0..1: strong tides, warm shallow shore) for a shore to count as a
+## cradle of life.
+@export var origin_min_pool: float = 0.05
+## How likely life starts in tide pools rather than at vents, per unit of pool strength against
+## vent strength over the whole planet. About even on Earth at 6; 0 = vents only.
+@export var origin_pool_weight: float = 6.0
 ## Allow life to start again if everything dies out.
 @export var allow_reorigin: bool = true
 
@@ -74,6 +80,15 @@ extends Resource
 @export var niche_width: float = 0.12
 ## Yield of chemosynthesis from vent energy.
 @export var chemo_yield: float = 0.5
+## Food for chemosynthesis in tide pools (energy-rich molecules made by sunlight and lightning),
+## as vent energy at the best pools. Oxygen destroys it. 0 = none.
+@export var pool_food: float = 0.4
+## O2 (% of air) that halves the pools' supply of energy-rich molecules.
+@export var pool_half_o2: float = 0.5
+## Tide (m) at which pools reach half their full strength.
+@export var pool_half_tide_m: float = 0.3
+## Tide (m) every sea has without moons (a small stand-in for the star's tides).
+@export var pool_min_tide_m: float = 0.02
 ## Yield of photosynthesis from light x nutrients.
 @export var photo_yield: float = 1.0
 ## Photosynthesis only works once the PHOTO gene passes this (a "leap": a
