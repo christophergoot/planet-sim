@@ -535,8 +535,8 @@ The physics numbers are not affected.
 - 1 display unit = 1,000 km; planet and moon **sizes are to scale**.
 - **Orbit distances are compressed** (`1 + (d−1)^0.65` radii), so the Moon at
   60 R is drawn at about 15 R.
-- **Terrain height** is exaggerated ×25 by default; **tides** get an additional
-  ×10,000 so they're visible.
+- **Terrain height** is exaggerated ×8 by default, low enough that the
+  planet still looks round; **tides** get an additional ×10,000 so they're visible.
 
 ## Project layout
 
@@ -546,7 +546,7 @@ scenes/main.tscn            # Root node, runs main.gd
 scripts/main.gd             # Scene setup, setup/running phases, timeline, camera, readouts
 scripts/planet_config.gd    # Settings + all physics formulas (planet, moons, star, air)
 scripts/planet_generator.gd # Icosphere, noise terrain, flat-shaded low-poly meshes, snow shader
-scripts/ocean.gd            # Tidal ocean shell, re-deformed 30×/s, sea ice
+scripts/ocean.gd            # Tidal ocean shell, shaped by its shader, sea ice
 scripts/moon_body.gd        # Kepler orbit, tidally locked moon
 scripts/sun_body.gd         # Sunlight and the star's disc in the sky
 scripts/atmosphere_shell.gd # Atmosphere glow and haze
