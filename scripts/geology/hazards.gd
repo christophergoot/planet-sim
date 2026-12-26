@@ -90,6 +90,7 @@ const CO2_PERCENT_PER_KM3 := 8.0e-8  ## Flood basalts: ~0.12% of the air per 1.5
 
 var plates: Plates                    ## Plates (terrain, vents, convergence)
 var rate_mult := 1.0                  ## 0 = no natural disasters; the user's setting
+var life_share := 1.0                 ## Share of the clock's years that evolution keeps up with (1 = all)
 var years_per_second := 0.0           ## Clock speed (years per real second); 0 in headless runs (then per step)
 var clock_year := -1.0                ## Planet clock (years): events are stamped with it when set (>= 0)
 var visual_ok := false                ## The clock is slow enough to show a tsunami
@@ -172,7 +173,7 @@ func step(dt_years: float, now: float) -> void:
 	if scale <= 0.0 or dt_years <= 0.0:
 		return
 	if _haze.size() > 4000:
-		haze_tau(_event_time(), 1.0)   # Forget faded haze (the display list; the screen normally does this)
+		haze_tau(_clock_now(), 1.0)   # Forget faded haze (the display list; the screen normally does this)
 	_hotspots(dt_years)
 	var horizon := years_per_second if years_per_second > 0.0 else dt_years
 	for c in VOLCANO_CLASSES:
@@ -285,10 +286,9 @@ func _flood_basalt(v: int, volume_km3: float) -> void:
 	plates.heat(v, 1.0)
 
 
-## When an event happened, as the haze bookkeeping sees it.
-func _event_time() -> float:
-	var end := clock_year if clock_year >= 0.0 else _year
-	return end - _rng.randf() * _step_dt   # Somewhere within the step being drawn
+## The end of the step being drawn, on the planet clock.
+func _clock_now() -> float:
+	return clock_year if clock_year >= 0.0 else _year
 
 
 ## Sets the planet time (years) that events are stamped with.
@@ -661,9 +661,13 @@ func place_name(dir: Vector3) -> String:
 # --- Haze --------------------------------------------------------------------------
 
 func _add_haze(area: float, decay: float) -> void:
-	var e := {"t": _event_time(), "area": area, "decay": decay}
-	_haze.append(e)
-	_haze_life.append(e)
+	var ago := _rng.randf() * _step_dt   # Somewhere within the step being drawn
+	_haze.append({"t": _clock_now() - ago, "area": area, "decay": decay})
+	# Life can lag far behind the clock, so its copy is stamped with evolution's own time
+	# (or it would pile up, waiting for a time life is slow to reach). Of the events in
+	# years that evolution skips, only its share counts, so the haze it sees isn't denser.
+	if _step_dt <= 0.0 or life_share >= 1.0 or _rng.randf() < life_share:
+		_haze_life.append({"t": _year - ago, "area": area, "decay": decay})
 
 
 ## Mean optical depth of the haze over the `window` years up to `now`, for the

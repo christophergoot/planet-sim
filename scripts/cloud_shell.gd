@@ -112,6 +112,8 @@ void fragment() {
 	vec3 cellid = floor(q * 14.0);
 	float bolt = step(0.985, hash(cellid + vec3(slot * 0.37, 0.0, slot * 0.11)))
 			* step(0.5, fract(clock * 2.0 * 3.0)) * cell_mask * (1.0 - snow);
+	// A soft glow within the cell (it ends before the cell's sides, which would show as a square).
+	bolt *= 1.0 - smoothstep(0.05, 0.5, length(fract(q * 14.0) - 0.5));
 	col += vec3(0.9, 0.9, 1.0) * bolt * 1.5;
 
 	ALBEDO = col;

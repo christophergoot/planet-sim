@@ -267,7 +267,7 @@ func _pick(pos: Vector2) -> int:
 	var reach := maxf(8.0 / cw, 0.6)
 	var best := -1
 	var best_d := INF
-	for id in reg.count:
+	for id in _col.size():   # Species newer than the last refresh() have no column yet
 		var d := absf(_col[id] - center)
 		if d > reach or d >= best_d:
 			continue
@@ -311,7 +311,7 @@ func _draw() -> void:
 	var c_hi := _scroll + p.size.x / cw + 2.0
 	# Extinct first (faded, underneath), then living on top.
 	for pass_living in [false, true]:
-		for id in reg.count:
+		for id in _col.size():   # Species newer than the last refresh() have no column yet
 			if reg.is_alive(id) != pass_living:
 				continue
 			var par := reg.parent[id]
@@ -325,7 +325,7 @@ func _draw() -> void:
 			_draw_branch(id, reg.color(id, 1.0 if pass_living else EXTINCT_ALPHA), _width(id))
 	# Highlights: selected and hovered species, outlined in white.
 	for id in [selected, _hover]:
-		if id >= 0 and id < reg.count:
+		if id >= 0 and id < _col.size():
 			_draw_branch(id, Color.WHITE, _width(id) + 3.0)
 			_draw_branch(id, reg.color(id), _width(id))
 	_draw_icons()
@@ -356,7 +356,7 @@ func _draw_branch(id: int, col: Color, width: float) -> void:
 		draw_polyline(pts, col, maxf(width * 0.8, 1.0), true)
 	draw_line(Vector2(x, y0 - rise), Vector2(x, minf(y1, y0 - rise - 1.0)), col, width)
 	var into := reg.merged_into[id]
-	if into >= 0:
+	if into >= 0 and into < _col.size():
 		draw_dashed_line(Vector2(x, y1), Vector2(_col_x(_col[into]), y1), col, 1.0, 3.0)
 
 
@@ -375,7 +375,7 @@ func _draw_icons() -> void:
 	var taken: Array[Rect2] = []
 	var order := PackedInt32Array()
 	for id in [selected, _hover]:
-		if id >= 0 and id < reg.count:
+		if id >= 0 and id < _col.size():
 			order.append(id)
 	order.append_array(_label_order)
 	for id in order:
@@ -423,7 +423,7 @@ func _draw_labels(font: Font) -> void:
 	var drawn := 0
 	var order := PackedInt32Array()
 	for id in [selected, _hover]:
-		if id >= 0 and id < reg.count:
+		if id >= 0 and id < _col.size():
 			order.append(id)
 	order.append_array(_label_order)
 	for id in order:
