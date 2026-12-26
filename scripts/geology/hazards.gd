@@ -664,8 +664,8 @@ func _add_haze(area: float, decay: float) -> void:
 	var ago := _rng.randf() * _step_dt   # Somewhere within the step being drawn
 	_haze.append({"t": _clock_now() - ago, "area": area, "decay": decay})
 	# Life can lag far behind the clock, so its copy is stamped with evolution's own time
-	# (or it would pile up, waiting for a time life is slow to reach). Of the events in
-	# years that evolution skips, only its share counts, so the haze it sees isn't denser.
+	# (or it would pile up, waiting for a time life is slow to reach). While it
+	# falls behind, only its share of the events counts, so the haze it sees isn't denser.
 	if _step_dt <= 0.0 or life_share >= 1.0 or _rng.randf() < life_share:
 		_haze_life.append({"t": _year - ago, "area": area, "decay": decay})
 

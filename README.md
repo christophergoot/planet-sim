@@ -80,7 +80,7 @@ evolution*).
   slower or faster preset. The living-planet simulation (plate tectonics,
   climate and, once it exists, evolution) sets the top speed: 20 Myr/s is about
   what evolution can follow on a desktop. On a slower machine life may fall behind
-  the clock at the fastest presets; the clock itself is never held back.
+  the clock at the fastest presets and catches up at slower ones; the clock itself is never held back.
 - **« Hide panel** at the top of the left panel tucks it away to give the planet more
   room; the **»** button in the corner brings it back.
 - **Events** logs what happened and when: moons torn apart, tidal lock.
@@ -171,8 +171,11 @@ extinctions.
 **Time.** Evolution runs in ticks (100,000 years when headless; in the app 1,000 years to
 2 Myr depending on the clock speed), separate from the frame rate, within `frame_budget_ms` per frame (a tick can
 pause mid-way and resume next frame). When it can't keep up with the chosen
-speed, the clock runs on, life falls behind it and the Life panel says by how much. Expect
-roughly 0.3–2 million years per second depending on how much life there is
+speed, the clock runs on and life catches up: ticks get longer (up to 2 Myr) and evolution
+takes more of each frame (up to `catch_up_budget_ms`) until it is level again. At top speed
+life can still fall behind; the Life panel says by how much, and no years are skipped: it
+makes them up when you choose a slower speed. Expect
+roughly 5–20 million years per second on a desktop depending on how much life there is
 and the machine (slower in the browser). Runs are reproducible: the same
 planet, config and `rng_seed` give the same history.
 

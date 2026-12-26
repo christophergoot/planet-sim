@@ -50,6 +50,7 @@ const HISTORY_MAX := 1200
 const SEA_LEVEL_STEP_M := 10.0   ## Sea level moves the tiles' coastlines in steps this big
 const VENT_MAT_GROW_YEARS := 3000.0
 const VENT_MAT_FADE_YEARS := 15000.0
+const SHARE_MEMORY := 0.97     ## Per frame: how slowly the measured share of years lived forgets
 const CHUNK := 32             ## Tiles between budget checks
 
 enum Phase { IDLE, GROW, MIGRATE, MEANS, SPECIATE, CENSUS }
@@ -98,7 +99,9 @@ var _initial_age := 0.0
 var _insol: Dictionary
 var _prev_t := -1.0
 var climate: Dictionary = {}     ## Latest Climate.solve() result (for the climate-zone overlay)
-var _pending := 0.0           ## Years received but not yet simulated
+var _pending := 0.0           ## Years received but not yet simulated: how far life is behind the clock
+var _share_clock := 0.0       ## Recent clock years and the years life lived in that time (fading sums, see advance)
+var _share_life := 0.0
 var _events := PackedStringArray()
 var _milestones := {}
 var _phase := Phase.IDLE
@@ -118,7 +121,7 @@ var _mig_count := 0
 var _mig_species := PackedInt32Array()
 var _mig_tile := PackedInt32Array()
 var _mig_amount := PackedFloat32Array()
-var _mig_genome := PackedFloat32Array()
+var _mig_genome: Array[PackedFloat32Array] = []   ## One genome per migrant
 # Speciation pass state.
 var _dist_w := Genome.weights()
 var _mean_w := PackedFloat32Array()
@@ -142,6 +145,7 @@ var _next_engulf_year := 0.0
 ## Genes a body-plan jump can reset (see BiosphereConfig.body_plan_jump).
 ## Symmetry is listed twice: a front end is the commonest jump.
 const BODY_PLAN := [Genome.SYMMETRY, Genome.SYMMETRY, Genome.SEGMENTS, Genome.LIMBS]
+var _ice_share := -1.0        ## Share of icy tiles, counted when first needed after a climate update (-1 = not yet)
 var _tau_applied := 0.0       ## Haze (optical depth) the current climate was solved with
 var _hit_mark := PackedInt32Array()   ## Scratch for disturb(): tiles already reached
 var _hit_id := 0
@@ -194,7 +198,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	_mig_species.resize(n)
 	_mig_tile.resize(n)
 	_mig_amount.resize(n)
-	_mig_genome.resize(n * G)
+	_mig_genome.resize(n)
 	if bio.plates_enabled:
 		plates = Plates.new(planet_cfg, bio, terrain_elev)
 		_next_plate_year = _plate_interval()
@@ -252,23 +256,27 @@ func _plate_interval() -> float:
 
 
 ## Feeds `years` of planet time and simulates for up to the frame budget.
-## Returns how many years were accepted: when evolution can't keep up, the rest
-## is skipped and life falls behind the planet clock (which never waits for it).
+## The planet clock never waits for evolution: what doesn't fit in the budget is
+## kept as a backlog (lag_years()) and simulated as soon as there is time for it,
+## in longer ticks the further life is behind (see _tick_years).
 ## years_per_second: how fast the planet clock is running (years per real
 ## second). With adaptive_step on, ticks get shorter at slow speeds so
 ## evolution follows the clock closely, and longer (up to max_years_per_tick)
 ## at high speeds. Leave it 0 for the fixed years_per_tick (headless runs).
-func advance(years: float, years_per_second: float = 0.0) -> float:
-	var dt := _next_tick_years(years_per_second)
+## budget_ms: real time to use, instead of the config's frame_budget_ms.
+func advance(years: float, years_per_second: float = 0.0, budget_ms: float = -1.0) -> void:
+	var near := 2.0 * maxf(_dt, _next_tick_years(years_per_second))
 	if hazards != null:
 		# Volcanoes, impacts and quakes happen on the planet clock, not on evolution's
 		# ticks: drawn first, for the time the ticks below are about to cover.
-		hazards.step(years, year + _pending + years)
+		hazards.step(years, year + minf(_pending, near) + years)
+	var behind_before := maxf(_pending - near, 0.0)
 	_pending += years
-	var deadline := Time.get_ticks_usec() + int(bio.frame_budget_ms * 1000.0)
+	var deadline := Time.get_ticks_usec() + int((budget_ms if budget_ms > 0.0 else bio.frame_budget_ms) * 1000.0)
 	var finished := 0
 	while true:
 		if _phase == Phase.IDLE:
+			var dt := _tick_years(years_per_second)
 			if _pending < dt or finished >= bio.max_ticks_per_frame:
 				break
 			_dt = dt
@@ -279,13 +287,28 @@ func advance(years: float, years_per_second: float = 0.0) -> float:
 			finished += 1
 		if Time.get_ticks_usec() >= deadline:
 			break
-	# Keep at most two ticks of backlog (one may be in progress); refuse the rest.
-	var refused := maxf(_pending - 2.0 * maxf(_dt, dt), 0.0)
-	_pending -= refused
 	if hazards != null and years > 0.0:
-		hazards.life_share = 1.0 if refused <= 0.0 and hazards.life_share > 0.999 \
-				else lerpf(hazards.life_share, (years - refused) / years, 0.1)
-	return years - refused
+		# The share of the clock's years life is living through, over the last second or so.
+		_share_clock = _share_clock * SHARE_MEMORY + years
+		_share_life = _share_life * SHARE_MEMORY + years - (maxf(_pending - near, 0.0) - behind_before)
+		var share := clampf(_share_life / _share_clock, 0.0, 1.0)
+		hazards.life_share = 1.0 if share > 0.999 else share
+
+
+## Length (years) of the tick to start now: what suits the clock speed, or longer
+## when life is behind, so that it catches up. A long tick costs about as much as a
+## short one, so this is what makes evolution faster when it matters.
+func _tick_years(years_per_second: float) -> float:
+	var dt := _next_tick_years(years_per_second)
+	if not bio.adaptive_step or years_per_second <= 0.0:
+		return dt
+	return clampf(_pending / maxf(bio.catch_up_ticks, 1.0), dt, maxf(bio.max_years_per_tick, dt))
+
+
+## Whether life is far enough behind the clock to be taking longer ticks.
+func is_catching_up(years_per_second: float) -> bool:
+	return _tick_years(years_per_second) > _next_tick_years(years_per_second) \
+			or _pending > bio.catch_up_ticks * bio.max_years_per_tick
 
 
 ## Years the next tick should cover at this clock speed.
@@ -297,8 +320,7 @@ func _next_tick_years(years_per_second: float) -> float:
 	return clampf(years_per_second * bio.target_tick_seconds, lo, hi)
 
 
-## Years of evolution accepted but not simulated yet (always under two ticks).
-## Years that advance() refused are not counted.
+## How far life is behind the planet clock (years), counting the tick in progress.
 func lag_years() -> float:
 	return _pending
 
@@ -584,6 +606,7 @@ func _refresh_environment() -> void:
 	climate = Climate.solve(_cfg, _insol, _prev_t)
 	_prev_t = climate["t_global"]
 	env.set_climate(grid, _cfg, climate, _insol, bio)
+	_ice_share = -1.0
 	_update_vent_mats()
 
 
@@ -1136,28 +1159,40 @@ func _grow(t0: int, t1: int) -> void:
 			var g_mtol := gn[o + Genome.MOIST_TOL]
 			var g_htol := gn[o + Genome.HABITAT_TOL]
 			var t_w := 2.0 + 28.0 * g_ttol
-			# Body features: only for bodies big enough, like the body plan.
+			# Body plan and features do nothing for microbes and fade in as bodies get
+			# big. Most life is microbes, so all of it is skipped while the gate is shut.
 			var gate := smoothstep(gate_lo, gate_hi, gn[o + Genome.BODY_SIZE])
-			var f_spk := gn[o + Genome.SPIKES]
-			var f_wng := gn[o + Genome.WINGS]
-			var f_fng := gn[o + Genome.FANGS]
-			var f_nck := gn[o + Genome.NECK]
-			var f_shl := gn[o + Genome.SHELL]
-			var f_hrn := gn[o + Genome.HORNS]
-			var f_tal := gn[o + Genome.TAIL]
-			var f_coat := gn[o + Genome.COVERING]
-			# Table-driven features: sum their effects per channel (only for real bodies).
-			fx.fill(0.0)
-			if gate > 0.001 and fx_strength > 0.0:
-				var fgs := gate * fx_strength
-				for k in BodyFeatures.COUNT:
-					var fv := gn[o + Genome.FEATURE_FIRST + k]
-					if fv < 0.01:
-						continue
-					for e in range(fx_start[k], fx_start[k + 1]):
-						fx[fx_ch[e]] += fv * fx_coef[e] * fgs
-			# Insulation and hibernation soften the seasonal swing that narrows the livable range.
-			var t_sw := s_stress * e_swing[t] * (1.0 - f_coat_sw * f_coat * gate) * maxf(1.0 - fx[BodyFeatures.SEAS], 0.2)
+			var body := gate > 0.0
+			var f_spk := 0.0
+			var f_wng := 0.0
+			var f_fng := 0.0
+			var f_nck := 0.0
+			var f_shl := 0.0
+			var f_hrn := 0.0
+			var f_tal := 0.0
+			var f_coat := 0.0
+			var t_sw := s_stress * e_swing[t]
+			if body:
+				f_spk = gn[o + Genome.SPIKES]
+				f_wng = gn[o + Genome.WINGS]
+				f_fng = gn[o + Genome.FANGS]
+				f_nck = gn[o + Genome.NECK]
+				f_shl = gn[o + Genome.SHELL]
+				f_hrn = gn[o + Genome.HORNS]
+				f_tal = gn[o + Genome.TAIL]
+				f_coat = gn[o + Genome.COVERING]
+				# Table-driven features: sum their effects per channel (only for real bodies).
+				fx.fill(0.0)
+				if gate > 0.001 and fx_strength > 0.0:
+					var fgs := gate * fx_strength
+					for k in BodyFeatures.COUNT:
+						var fv := gn[o + Genome.FEATURE_FIRST + k]
+						if fv < 0.01:
+							continue
+						for e in range(fx_start[k], fx_start[k + 1]):
+							fx[fx_ch[e]] += fv * fx_coef[e] * fgs
+				# Insulation and hibernation soften the seasonal swing that narrows the livable range.
+				t_sw = t_sw * (1.0 - f_coat_sw * f_coat * gate) * maxf(1.0 - fx[BodyFeatures.SEAS], 0.2)
 			var dT := (T - (Genome.TEMP_MIN_K + Genome.TEMP_RANGE_K * gn[o + Genome.TEMP_OPT])) / sqrt(t_w * t_w + t_sw * t_sw)
 			var g_plast := gn[o + Genome.PLASTID]
 			var g_vasc := gn[o + Genome.VASCULAR] * g_plast   # Roots and stems need a chloroplast
@@ -1166,8 +1201,10 @@ func _grow(t0: int, t1: int) -> void:
 			var dH := maxf(absf(H - gn[o + Genome.HABITAT_OPT]) - h_slack, 0.0) / (0.03 + 0.35 * g_htol)
 			var g_uv := gn[o + Genome.UV_TOL]
 			var g_pig := gn[o + Genome.PIGMENT]
-			var uv_dmg := maxf(U - 1.5 * g_uv - pig_uv * g_pig - f_shell_uv * f_shl * gate - fx[BodyFeatures.UV], 0.0)
-			# Body plan: nothing for microbes, fading in as bodies get big.
+			var uv_dmg := U - 1.5 * g_uv - pig_uv * g_pig
+			if body:
+				uv_dmg = uv_dmg - f_shell_uv * f_shl * gate - fx[BodyFeatures.UV]
+			uv_dmg = maxf(uv_dmg, 0.0)
 			var g_seg := gn[o + Genome.SEGMENTS]
 			var g_sym := gn[o + Genome.SYMMETRY]
 			var g_limb := gn[o + Genome.LIMBS]
@@ -1182,22 +1219,27 @@ func _grow(t0: int, t1: int) -> void:
 			var photo_e := gp * LN * p_eff * lerpf(anoxy, 1.0, g_oxy) * (1.0 - pig_lc * g_pig)
 			var energy := (gc * V + photo_e) / gsum
 			var hetero_share := gn[o + Genome.HETERO] / gsum
-			var warm := clampf((T - 295.0) / 25.0, 0.0, 1.0)
-			energy *= maxf(1.0 + fx[BodyFeatures.E] + fx[BodyFeatures.H] * hetero_share + fx[BodyFeatures.P] * gp / gsum, 0.05)
+			var warm := 0.0
+			if body:
+				warm = clampf((T - 295.0) / 25.0, 0.0, 1.0)
+				energy *= maxf(1.0 + fx[BodyFeatures.E] + fx[BodyFeatures.H] * hetero_share + fx[BodyFeatures.P] * gp / gsum, 0.05)
 			var ga := gn[o + Genome.AEROBIC]
 			var g_euk := gn[o + Genome.EUKARYOTE]
 			var g_rep := gn[o + Genome.REPRO]
 			var g_size := minf(gn[o + Genome.BODY_SIZE], size_cap0 + (1.0 - size_cap0) * g_euk)
-			guard_s[s] = h_def * gate * maxf(f_shl, f_spk)
+			guard_s[s] = h_def * gate * maxf(f_shl, f_spk) if body else 0.0
 			var worth := (1.0 + a_bonus * (1.0 + euk_boost * g_euk) * ga * o2a) * (1.0 - ga * (1.0 - o2a)) \
 					* (1.0 - o2t * (1.0 - ga)) \
 					* (1.0 - euk_cost * g_euk) * (1.0 - pl_cost * g_plast) * (1.0 - vas_c * g_vasc) \
-					* (1.0 - uv_c * g_uv) * (1.0 - rep_c * g_rep) \
-					* (1.0 - dis_c * gn[o + Genome.DISPERSAL] * maxf(1.0 - sym_rel * g_sym * gate - f_wing_d * f_wng * gate, 0.0)) \
-					* (1.0 - upkeep * gate * (g_seg + g_sym + g_limb) / 3.0) \
-					* (1.0 - f_upkeep * gate * (f_spk + f_wng + f_fng + f_nck + f_shl + f_hrn + f_tal + f_coat) / 8.0) \
-					* (1.0 + f_fang_e * f_fng * gate * hetero_share) \
-					* (1.0 - f_coat_h * f_coat * gate * warm)
+					* (1.0 - uv_c * g_uv) * (1.0 - rep_c * g_rep)
+			if body:
+				worth = worth * (1.0 - dis_c * gn[o + Genome.DISPERSAL] * maxf(1.0 - sym_rel * g_sym * gate - f_wing_d * f_wng * gate, 0.0)) \
+						* (1.0 - upkeep * gate * (g_seg + g_sym + g_limb) / 3.0) \
+						* (1.0 - f_upkeep * gate * (f_spk + f_wng + f_fng + f_nck + f_shl + f_hrn + f_tal + f_coat) / 8.0) \
+						* (1.0 + f_fang_e * f_fng * gate * hetero_share) \
+						* (1.0 - f_coat_h * f_coat * gate * warm)
+			else:
+				worth *= 1.0 - dis_c * gn[o + Genome.DISPERSAL]
 			energy *= worth
 			if eat_s[s] > 0.0:
 				# Eating: grazers live off the growers, hunters off the other eaters (not their own
@@ -1210,22 +1252,24 @@ func _grow(t0: int, t1: int) -> void:
 				# before the rest of the body plan matters.
 				var chase := smoothstep(gate_lo, plan_size + 0.05, g_size)
 				var skill := h_yield * worth * (1.0 + h_size * g_size) * (1.0 + h_mob * chase * (0.6 * g_sym + 0.4 * g_limb)) \
-						* maxf(1.0 + fx[BodyFeatures.E] + fx[BodyFeatures.H] * hetero_share, 0.05)
+						* (maxf(1.0 + fx[BodyFeatures.E] + fx[BodyFeatures.H] * hetero_share, 0.05) if body else 1.0)
 				energy += es * food * skill / (1.0 + skill)
 			# Oxygen released per unit biomass: the oxygenic share of the light energy used.
 			oxy_s[s] = (gp * LN * p_eff * g_oxy / gsum) if g_oxy > 0.5 else 0.0
 			plant_s[s] = 1.0 if (g_plast > 0.5 and e_ocean[t] == 0) else 0.0
 			meth_s[s] = 1.0 if (ga < 0.5 and g_oxy < 0.5) else 0.0
 			if liquid and energy > 0.0:
-				var shore := clampf((H - 0.42) / 0.16, 0.0, 1.0)   # 0 in the sea, 1 on land
-				var limbs := 1.0 + g_limb * gate * (limb_land * shore - limb_sea * (1.0 - shore))
-				# Wings and a long neck pay on land, wings drag in the sea; a tail drives a swimmer.
-				limbs *= 1.0 + f_wng * gate * (f_wing_l * shore - f_wing_s * (1.0 - shore))
-				limbs *= 1.0 + f_nck * gate * f_neck * shore
-				limbs *= 1.0 + f_tal * gate * (f_tail_s * (1.0 - shore) - f_tail_l * shore)
-				limbs *= maxf(1.0 + fx[BodyFeatures.LAND] * shore + fx[BodyFeatures.SEA] * (1.0 - shore) \
-						+ fx[BodyFeatures.COLD] * clampf((285.0 - T) / 25.0, 0.0, 1.0) + fx[BodyFeatures.WARM] * warm \
-						+ fx[BodyFeatures.DRY] * clampf(1.0 - M, 0.0, 1.0), 0.05)
+				var limbs := 1.0
+				if body:
+					var shore := clampf((H - 0.42) / 0.16, 0.0, 1.0)   # 0 in the sea, 1 on land
+					limbs = 1.0 + g_limb * gate * (limb_land * shore - limb_sea * (1.0 - shore))
+					# Wings and a long neck pay on land, wings drag in the sea; a tail drives a swimmer.
+					limbs *= 1.0 + f_wng * gate * (f_wing_l * shore - f_wing_s * (1.0 - shore))
+					limbs *= 1.0 + f_nck * gate * f_neck * shore
+					limbs *= 1.0 + f_tal * gate * (f_tail_s * (1.0 - shore) - f_tail_l * shore)
+					limbs *= maxf(1.0 + fx[BodyFeatures.LAND] * shore + fx[BodyFeatures.SEA] * (1.0 - shore) \
+							+ fx[BodyFeatures.COLD] * clampf((285.0 - T) / 25.0, 0.0, 1.0) + fx[BodyFeatures.WARM] * warm \
+							+ fx[BodyFeatures.DRY] * clampf(1.0 - M, 0.0, 1.0), 0.05)
 				cap[s] = ph_k * limbs * (1.0 + shore_bonus * shore_zone) * capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
 						/ ((1.0 + tol_c * g_ttol) * (1.0 + tol_c * g_mtol) * (1.0 + tol_c * g_htol))
 				# Being eaten: worse the more eaters there are for the food.
@@ -1237,15 +1281,21 @@ func _grow(t0: int, t1: int) -> void:
 					cap[s] *= 1.0 - clampf(2.0 * h_press * lost * (1.0 - guard_s[s]), 0.0, 0.95)
 			else:
 				cap[s] = 0.0
-			var r0 := gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size * (1.0 - seg_rel * g_seg * gate)) * (1.0 - f_shell_gc * f_shl * gate) * maxf(1.0 + fx[BodyFeatures.G], 0.1)
+			var r0 := gr * (0.25 + 0.75 * g_rep)
+			var weight := 1.0 + size_adv * g_size + vas_h * g_vasc
+			if body:
+				r0 = r0 * (1.0 - size_gc * g_size * (1.0 - seg_rel * g_seg * gate)) * (1.0 - f_shell_gc * f_shl * gate) * maxf(1.0 + fx[BodyFeatures.G], 0.1)
+				weight = weight + gate * (f_spike_def * f_spk + f_shell_def * f_shl + f_horn_def * f_hrn + f_fang_bite * f_fng * hetero_share) \
+						+ fx[BodyFeatures.W]
+			else:
+				r0 *= 1.0 - size_gc * g_size
 			if scaled:
 				# Rates are per reference tick: convert to this tick's length.
-				decay[s] = pow(0.5 * (1.0 - r0), f)
+				if cap[s] <= 1.0e-6:
+					decay[s] = pow(0.5 * (1.0 - r0), f)   # Only the dying need it (pass B)
 				r0 = pow(1.0 + r0, f) - 1.0
 			rate[s] = r0
-			wgt[s] = 1.0 + size_adv * g_size + vas_h * g_vasc \
-					+ gate * (f_spike_def * f_spk + f_shell_def * f_shl + f_horn_def * f_hrn + f_fang_bite * f_fng * hetero_share) \
-						+ fx[BodyFeatures.W]
+			wgt[s] = weight
 			# Niche = what it consumes and where in the tile it lives: the energy
 			# source shares and the habitat zone. Populations that eat the same
 			# thing compete fully, whatever their temperature preferences.
@@ -1368,9 +1418,7 @@ func _grow(t0: int, t1: int) -> void:
 							pick = k
 				mg_tile[m] = nb[pick]
 				mg_amt[m] = out
-				var mo := m * G
-				for k in G:
-					mg_gn[mo + k] = gn[o + k]
+				mg_gn[m] = gn.slice(o, o + G)   # Native copy: far faster than a loop
 				B -= out
 			bm[i] = B
 	_flux_oxy += flux_oxy * f
@@ -1398,7 +1446,6 @@ func _migrate(m0: int, m1: int) -> void:
 	var sp := slot_species
 	var bm := slot_biomass
 	var gn := slot_genome
-	var mg := _mig_genome
 	var e_hab := env.habitat
 	var e_salt := env.salinity
 	var min_mig := _min_mig
@@ -1406,22 +1453,20 @@ func _migrate(m0: int, m1: int) -> void:
 	var rare: float = bio.eater_rarity if bio.hetero_yield > 0.0 else 0.0
 	for m in range(m0, m1):
 		var dest := _mig_tile[m]
-		var mo := m * G
+		var mg := _mig_genome[m]
 		var hd: float = e_hab[dest]
-		var dH := maxf(absf(hd - mg[mo + Genome.HABITAT_OPT]) - slack * exp(-pow((hd - 0.5) / 0.2, 2.0)), 0.0) \
-				/ (0.03 + 0.35 * mg[mo + Genome.HABITAT_TOL])
-		var dS := (e_salt[dest] - mg[mo + Genome.SALT_OPT]) / SALT_WIDTH
+		var dH := maxf(absf(hd - mg[Genome.HABITAT_OPT]) - slack * exp(-pow((hd - 0.5) / 0.2, 2.0)), 0.0) \
+				/ (0.03 + 0.35 * mg[Genome.HABITAT_TOL])
+		var dS := (e_salt[dest] - mg[Genome.SALT_OPT]) / SALT_WIDTH
 		var amt := _mig_amount[m] * exp(-0.5 * (dH * dH + dS * dS))
-		var clout := 1.0 + rare * Genome.metabolism_shares(mg, mo).z   # Eaters are few; size them by their food
+		var clout := 1.0 + rare * Genome.metabolism_shares(mg, 0).z   # Eaters are few; size them by their food
 		if amt * clout < min_mig:
 			continue
 		var id := _mig_species[m]
-		var sticky := mg[mo + Genome.STICKY] > 0.5
+		var sticky := mg[Genome.STICKY] > 0.5
 		var base := dest * K
 		var found := -1
 		var free := -1
-		var weakest := -1
-		var wmin := INF
 		for s in K:
 			var j := base + s
 			var sj := sp[j]
@@ -1429,28 +1474,31 @@ func _migrate(m0: int, m1: int) -> void:
 			if sj == id and (gn[j * G + Genome.STICKY] > 0.5) == sticky:
 				found = j
 				break
-			if sj < 0:
-				if free < 0:
-					free = j
-			else:
-				var bj := bm[j] * (1.0 + rare * Genome.metabolism_shares(gn, j * G).z)
-				if bj < wmin:
-					wmin = bj
-					weakest = j
+			if sj < 0 and free < 0:
+				free = j
 		if found >= 0:
 			# Gene flow: blend the migrants into the resident population.
 			var go := found * G
 			var f := amt / (bm[found] + amt)
 			for k in G:
-				gn[go + k] += (mg[mo + k] - gn[go + k]) * f
+				gn[go + k] += (mg[k] - gn[go + k]) * f
 			bm[found] += amt
 			continue
 		var target := free
-		if target < 0 and wmin < amt * clout:
-			target = weakest
+		if target < 0:
+			# Full: the weakest population makes way, if the migrants outweigh it.
+			var wmin := amt * clout
+			for j in range(base, base + K):
+				var bj := bm[j]
+				if bj >= wmin:
+					continue   # Its food share only adds weight
+				bj *= 1.0 + rare * Genome.metabolism_shares(gn, j * G).z
+				if bj < wmin:
+					wmin = bj
+					target = j
 		if target < 0:
 			continue
-		Genome.copy(mg, mo, gn, target * G)
+		Genome.copy(mg, 0, gn, target * G)
 		sp[target] = id
 		bm[target] = amt
 
@@ -1497,6 +1545,8 @@ func _speciate(t0: int, t1: int) -> void:
 	var mg := reg.mean_genome
 	var limit2: float = bio.speciation_distance * bio.speciation_distance
 	var merge2: float = bio.variant_merge_distance * bio.variant_merge_distance
+	var join2 := limit2 * 0.25
+	# The loops below stop as soon as a distance is past the limit it is compared with.
 	for t in range(t0, t1):
 		var base := t * K
 		for s in K:
@@ -1515,6 +1565,8 @@ func _speciate(t0: int, t1: int) -> void:
 				for k in G:
 					var d := gn[o + k] - gn[jo + k]
 					dd += w[k] * d * d
+					if dd >= merge2:
+						break
 				if dd < merge2:
 					Genome.blend(gn, o, bm[i], gn, jo, bm[j])
 					bm[i] += bm[j]
@@ -1526,6 +1578,8 @@ func _speciate(t0: int, t1: int) -> void:
 			for k in G:
 				var d := gn[o + k] - mg[mo + k]
 				dm += w[k] * d * d
+				if dm >= limit2:
+					break
 			if dm < limit2:
 				continue
 			# A sister population that split the same way this pass? Join it.
@@ -1538,7 +1592,9 @@ func _speciate(t0: int, t1: int) -> void:
 				for k in G:
 					var d := gn[o + k] - reg.founder_genome[fo + k]
 					df += w[k] * d * d
-				if df < limit2 * 0.25:
+					if df >= join2:
+						break
+				if df < join2:
 					join = nid
 					break
 			if join < 0:
@@ -1577,11 +1633,13 @@ func _record_birth(id: int, t: int) -> void:
 	b[bo + SpeciesTraits.B_NUTRIENTS] = env.nutrients[t]
 	b[bo + SpeciesTraits.B_O2] = env.o2_percent
 	b[bo + SpeciesTraits.B_T_GLOBAL_K] = maxf(_prev_t, 0.0)
-	var icy := 0
-	for k in grid.count:
-		if env.ice[k] > 0.5:
-			icy += 1
-	b[bo + SpeciesTraits.B_ICE_SHARE] = float(icy) / float(grid.count)
+	if _ice_share < 0.0:
+		var icy := 0
+		for k in grid.count:
+			if env.ice[k] > 0.5:
+				icy += 1
+		_ice_share = float(icy) / float(grid.count)
+	b[bo + SpeciesTraits.B_ICE_SHARE] = _ice_share
 	b[bo + SpeciesTraits.B_LAND_SHARE] = 1.0 - env.ocean_fraction
 	b[bo + SpeciesTraits.B_SPECIES] = reg.living.size()
 	b[bo + SpeciesTraits.B_MASS_EXT] = 1.0 if year < float(_milestones.get("mass_until", -1.0)) else 0.0

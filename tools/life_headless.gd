@@ -2,7 +2,7 @@ extends SceneTree
 ## Headless run of the life simulation, without the 3D scene.
 ##   godot --headless -s tools/life_headless.gd -- [--ticks N] [--seed S] [--planet S] [--every N]
 ##       [--set name=value,name=value]   (override BiosphereConfig values)
-##       [--clock YEARS_PER_SEC [--frames N] [--warm TICKS]]   emulate the app's frame loop at that clock speed and
+##       [--clock YEARS_PER_SEC [--frames N] [--warm TICKS] [--budget MS]]   emulate the app's frame loop at that clock speed and
 ##                                              report how far the clock leads the life (adaptive step)
 ##       [--lineage ID|top] [--prompt ID|top]   print a species' profile and its ancestors' /
 ##                                              the AI prompt for it (top = largest living species, deep = longest ancestry)
@@ -46,7 +46,8 @@ func _init() -> void:
 	if args.has("clock"):
 		for k in int(args.get("warm", "0")):   # --warm N: N fixed ticks first, to test with life spread out
 			b.advance(bio.years_per_tick)
-		_clock_check(b, bio, float(args["clock"]), int(args.get("frames", "600")))
+		_clock_check(b, bio, float(args["clock"]), int(args.get("frames", "600")),
+				float(args.get("budget", "16")))
 		quit()
 		return
 	t0 = Time.get_ticks_msec()
@@ -71,29 +72,36 @@ func _init() -> void:
 
 
 ## Runs the app's frame loop (60 fps, the configured frame budget) at a clock
-## speed and checks the clock against the evolved time. The clock is the sum of
-## the years advance() accepted; the life is at b.year. They may differ by the
-## tick in progress plus the backlog, never more than two ticks.
-func _clock_check(b, bio, years_per_s: float, frames: int) -> void:
-	bio.frame_budget_ms = 16.0   # the app's setting (config/biosphere.tres)
+## speed and checks that no years get lost: the clock always equals the evolved time
+## plus the backlog. Then slows to 1 yr/s until life has caught up with the clock.
+func _clock_check(b, bio, years_per_s: float, frames: int, budget_ms: float) -> void:
+	bio.frame_budget_ms = budget_ms   # 16 = the app's setting (config/biosphere.tres)
 	bio.max_ticks_per_frame = 40
 	var start: float = b.year   # nonzero after --warm
-	var total: float = start
-	var worst := 0.0
-	var worst_ticks := 0.0
+	var total: float = start + b.lag_years()
 	var ticks0: int = b.tick
+	var lost := 0.0
 	for k in frames:
-		total += b.advance(years_per_s / 60.0, years_per_s)
-		var gap: float = absf(total - b.year)
-		# The tick length in force: the last tick's, or the one advance() would start next.
-		var dt: float = maxf(maxf(b._dt, b._next_tick_years(years_per_s)), 1.0)
-		worst = maxf(worst, gap)
-		worst_ticks = maxf(worst_ticks, gap / dt)
+		total += years_per_s / 60.0
+		b.advance(years_per_s / 60.0, years_per_s)
+		lost = maxf(lost, absf(total - _life_year(b) - b.lag_years()))
 	print("clock check: %s yr/s requested, %d frames (%.1f s of viewing)" % [str(years_per_s), frames, frames / 60.0])
 	print("  clock %.0f yr, evolved %.0f yr, ticks run %d, last tick %.0f yr" % [total, b.year, b.tick - ticks0, b._dt])
-	print("  achieved %s yr/s (%.0f%% of requested)" % [str(snappedf((total - start) / (frames / 60.0), 0.01)), 100.0 * (total - start) / (years_per_s * frames / 60.0)])
-	print("  worst gap between clock and life: %.0f yr = %.2f ticks (limit 2)" % [worst, worst_ticks])
-	print("  %s" % ("OK" if worst_ticks <= 2.0 + 1.0e-6 else "CLOCK DRIFT"))
+	print("  achieved %.0f yr/s (%.0f%% of requested), life is %.1f Myr behind" % [(b.year - start) / (frames / 60.0),
+			100.0 * (b.year - start) / (years_per_s * frames / 60.0), b.lag_years() / 1.0e6])
+	var caught_up := 0
+	while b.is_catching_up(1.0) and caught_up < 6000:
+		total += 1.0 / 60.0
+		b.advance(1.0 / 60.0, 1.0)
+		lost = maxf(lost, absf(total - _life_year(b) - b.lag_years()))
+		caught_up += 1
+	print("  slowed to 1 yr/s: caught up after %d frames, %.0f yr behind" % [caught_up, b.lag_years()])
+	print("  %s" % ("OK" if lost < 1.0 and not b.is_catching_up(1.0) else "CLOCK DRIFT (%.0f yr lost)" % lost))
+
+
+## Years of life fully simulated (b.year already includes the tick in progress).
+func _life_year(b) -> float:
+	return b.year - (b._dt if b._phase != Biosphere.Phase.IDLE else 0.0)
 
 
 func _line(b) -> String:

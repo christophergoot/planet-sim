@@ -23,9 +23,15 @@ extends Resource
 @export var min_years_per_tick: float = 1000.0
 @export var max_years_per_tick: float = 2000000.0
 @export var target_tick_seconds: float = 0.1
+## When life is more than this many ticks behind the clock, ticks grow (up to
+## max_years_per_tick) until it has caught up. Lower = catches up harder, in coarser steps.
+@export var catch_up_ticks: float = 4.0
 ## Real milliseconds per frame the evolution may use. When it can't keep up,
-## the clock is held back so planet time and evolution time stay in step.
+## the clock runs on and life catches up when there is time.
 @export var frame_budget_ms: float = 16.0
+## The same while life is behind the clock: the app raises the budget towards this
+## as long as frames stay short (LIFE_SLOW_FRAME_S in main.gd).
+@export var catch_up_budget_ms: float = 26.0
 ## Most ticks run in one frame (also caps catch-up after a hitch).
 @export var max_ticks_per_frame: int = 40
 ## Recompute the tile environment (climate, light, UV) every this many ticks.

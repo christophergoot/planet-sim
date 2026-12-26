@@ -54,7 +54,7 @@ Reference results with the defaults (one tick = 100,000 years):
 2. **`years_per_tick`** (100,000) and **`frame_budget_ms`** (16). These set
    speed against smoothness. A bigger tick makes evolution faster per frame
    but coarser. The planet clock never waits for evolution: at speeds it can't
-   follow, life skips ahead and falls behind the clock.
+   follow, life falls behind the clock and catches up later (see *Catching up*).
 3. **`niche_width`** (0.12). This is the main lever on diversity. Narrower
    niches mean species compete less, so more of them coexist. Wider niches
    push toward monoculture.
@@ -253,8 +253,16 @@ so continents drift in rougher jumps at high clock speeds (a 2 Myr tick costs
 about 75 ms instead of 120 ms). Set both to 0 for the exact, slower behavior.
 Ticks of 1.45 Myr or less are unaffected.
 
-The panel clock leads the life on the planet by less than two ticks while
-evolution keeps up. Check it with:
+**Catching up.** Years that don't fit in the frame budget are kept as a backlog.
+When life is more than `catch_up_ticks` (4) ticks behind the clock, ticks grow with
+the backlog, up to `max_years_per_tick`: a long tick costs about as much as a short
+one, so evolution speeds up until it is level again. Meanwhile the app also raises
+the frame budget from `frame_budget_ms` (16) towards `catch_up_budget_ms` (26) while
+frames stay under 37 ms. While life catches up on old years, the haze it sees from
+disasters is thinner than average, as those happen on the planet clock.
+
+Check that no years are lost and that life catches up with (`--budget 5` imitates a
+slower machine):
 
 ```bash
 godot --headless -s tools/life_headless.gd -- --clock 1e7 --frames 600
