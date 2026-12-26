@@ -34,7 +34,7 @@ const SW := 320               ## Cell scene resolution (virtual pixels)
 const SH := 180
 const MAX_ORGS := 60
 const MAX_BY_SCALE := [60, 16, 9, 6, 3, 2]  ## Most sprites of one species, by body-scale tier
-const FINE := 2.0                ## Animal pictures have this many pixels per scene pixel
+const FINE := 2.0                ## Creature pictures have this many pixels per scene pixel
 const FRAMES := 8                ## Animation frames per animal
 const MAX_CACHED := 40           ## Species whose frames are kept
 const CLOSE_UP_ROOM := Vector2(580, 235)  ## Largest cutaway, in animal-picture pixels
@@ -833,12 +833,9 @@ func _tag(text: String, p: Vector2, font: Font, fs: int, tint: Color) -> void:
 	_canvas.draw_string(font, p + Vector2(fs * 0.5, fs * 1.12), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tint)
 
 
-func _sprite(kind: String, r: int, col: Color, type := -1) -> ImageTexture:
-	var key := "%s%d%s%d" % [kind, r, col.to_html(), type]
-	if _sprites.has(key):
-		return _sprites[key]
-	if kind == "org":
-		return CreatureArt.cell_sprite(r, col, type)
+func _bubble_sprite(r: int) -> ImageTexture:
+	if _sprites.has(r):
+		return _sprites[r]
 	var d := 2 * r + 3
 	var img := Image.create(d, d, false, Image.FORMAT_RGBA8)
 	var mid := Vector2(d - 1, d - 1) * 0.5
@@ -848,22 +845,12 @@ func _sprite(kind: String, r: int, col: Color, type := -1) -> ImageTexture:
 			var dist := off.length()
 			if dist > r + 0.5:
 				continue
-			var c := Color(0, 0, 0, 0)
-			if kind == "bubble":
-				c = Color(0.78, 0.88, 1.0, 0.95) if dist > r - 1.0 else Color(0.2, 0.32, 0.5, 0.35)
-				if off.x < -r * 0.3 and off.y < -r * 0.3 and dist > r * 0.45 and dist < r * 0.8:
-					c = Color(1, 1, 1, 0.8)
-			else:
-				c = col.lightened(clampf(-(off.x + off.y) / (2.0 * r), -0.2, 0.3))
-				if dist > r - 1.0:
-					c = col.darkened(0.3)
-				if dist < r * 0.3 + 0.5:
-					c = col.darkened(0.55).lerp(Color("#5a3a1a"), 0.5)
-				if off.x < -r * 0.45 and off.y < -r * 0.45 and dist < r * 0.85 and dist > r * 0.5:
-					c = col.lightened(0.55)
+			var c := Color(0.78, 0.88, 1.0, 0.95) if dist > r - 1.0 else Color(0.2, 0.32, 0.5, 0.35)
+			if off.x < -r * 0.3 and off.y < -r * 0.3 and dist > r * 0.45 and dist < r * 0.8:
+				c = Color(1, 1, 1, 0.8)
 			img.set_pixel(x, y, c)
 	var tex := ImageTexture.create_from_image(img)
-	_sprites[key] = tex
+	_sprites[r] = tex
 	return tex
 
 
@@ -947,13 +934,13 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 	var grazers := clampi(int(mat * 14.0) + 1, 1, 14)
 	var hunters := clampi(int(mat * grazers / 4.0), 0, 4)
 	var nv := _vent_feet.size()
-	var gtex := _sprite("org", 2, Color("#d9f26a"))
-	var gsz := Vector2(gtex.get_width(), gtex.get_height()) * sc
+	var r := _view_rect()
+	var gtex := CellTypes.sprite(GRAZER, 8, Color("#d9f26a"))
 	for g in grazers:
 		var p := _mat_spot(g % nv, g, _time, mat)
-		_canvas.draw_texture_rect(gtex, Rect2(at.call(p) - gsz * 0.5, gsz), false)
-	var ptex := _sprite("org", 4, Color("#e8643c"))
-	var psz := Vector2(ptex.get_width(), ptex.get_height()) * sc
+		var going := _mat_spot(g % nv, g, _time + 0.1, mat) - p
+		_org_sprite(r, sc, gtex, p, 0.0, 1.0, 1.0, going.angle(), 1.0)
+	var ptex := CellTypes.sprite(HUNTER, 13, Color("#e8643c"))
 	for q in hunters:
 		# A predator trails its prey, a moment behind, circling as it closes in.
 		var prey := (q * 3) % grazers
@@ -961,86 +948,68 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 		var ang := _time * 1.7 + float(q) * 2.1
 		var pos := lag + Vector2(cos(ang) * 9.0, sin(ang) * 4.0)
 		pos.y = minf(pos.y, _floor_y[clampi(int(pos.x), 0, SW - 1)] - 5.0)
-		_canvas.draw_texture_rect(ptex, Rect2(at.call(pos) - psz * 0.5, psz), false)
+		_org_sprite(r, sc, ptex, pos, 0.0, 1.0, 1.0, Vector2(-sin(ang) * 9.0, cos(ang) * 4.0).angle(), 1.0)
 
 
-const DIV_LOBE := 0.78   ## Radius of each daughter relative to the mother
-const DIV_SEP := 1.5     ## Daughter centre distance from the middle once apart, in radii
+const GRAZER := 429      ## The vent mat's grazers: slipper-shaped cells with cilia (see CellTypes)
+const HUNTER := 319      ## and the predators chasing them: teardrops with a flagellum
+const DIV_GAP := 0.7     ## How far each daughter drifts off before it fades, in radii
 
 
-## One creature through its division cycle (phase 0..1):
+## A cell's picture at a step of its division, on the scene's drawing budget. Until
+## it is ready the closest earlier step stands in; the step used comes back with it.
+func _cell_picture(type: int, r: int, col: Color, step: int) -> Array:
+	if not CellTypes.is_cached(type, r, col, step):
+		if _frame_budget <= 0:
+			for s in range(step - 1, -1, -1):
+				if CellTypes.is_cached(type, r, col, s):
+					return [CellTypes.sprite(type, r, col, s), s]
+			return []
+		_frame_budget -= 1
+	return [CellTypes.sprite(type, r, col, step), step]
+
+
+## One cell through its division cycle (phase 0..1), swimming towards `heading`:
 ## 0-0.2 the daughter drifts off and fades while the mother regrows, 0.2-0.6 rest,
 ## 0.6-0.8 the body stretches and pinches in the middle, 0.8-1 the two cells part.
-func _draw_dividing_org(r: Rect2, sc: float, c: Vector2, rad: float, tex: ImageTexture,
-		col: Color, p: float, axis: float) -> void:
-	var dir := Vector2.from_angle(axis)
-	var sep := DIV_SEP * rad
-	if p < 0.6:
+func _draw_dividing_org(r: Rect2, sc: float, c: Vector2, rad: int, type: int, col: Color,
+		p: float, heading: float, face: float) -> void:
+	var fine := int(rad * FINE)
+	var steps := CellTypes.DIVIDE_STEPS
+	var step := 0
+	if p >= 0.6 and p < 0.8:
+		step = clampi(int((p - 0.6) / 0.2 * (steps + 1)), 0, steps)
+	var pic := _cell_picture(type, fine, col, step)
+	if pic.is_empty():
+		return
+	var tex: ImageTexture = pic[0]
+	var touch := CellTypes.lobe_offset(type, fine, steps) / FINE
+	var apart := touch + DIV_GAP * rad
+	var lobe := CellTypes.LOBE
+	if p < 0.2:
 		var q := smoothstep(0.0, 1.0, p / 0.2)
-		if p < 0.2:
-			_org_sprite(r, sc, tex, c - dir * sep * (1.0 - q), lerpf(DIV_LOBE, 1.0, q), 1.0)
-			_org_sprite(r, sc, tex, c + dir * (sep + q * 2.5 * rad), lerpf(DIV_LOBE, 0.9, q), 1.0 - q)
-		else:
-			_org_sprite(r, sc, tex, c, 1.0, 1.0)
-		return
-	var lobe := rad * DIV_LOBE
-	if p < 0.8:
-		var t := smoothstep(0.0, 1.0, (p - 0.6) / 0.2)
-		var lr := lerpf(rad, lobe, t)
-		var a := t * lr           # Lobe centres draw apart until the two just touch
-		var k := 0.5 * lr * (1.0 - t)   # Smoothing of the waist, gone once it has pinched through
-		var top := PackedVector2Array()
-		var reach := a + lr
-		var n := 18
-		for i in n + 1:
-			var x := -reach + 2.0 * reach * i / n
-			var h1 := sqrt(maxf(lr * lr - pow(x - a, 2.0), 0.0))
-			var h2 := sqrt(maxf(lr * lr - pow(x + a, 2.0), 0.0))
-			var h := 0.5 * (h1 + h2 + sqrt(pow(h1 - h2, 2.0) + k * k))
-			top.append(Vector2(x, maxf(h, 0.3)))
-		var pts := PackedVector2Array()
-		for v in top:
-			pts.append(Vector2(v.x, -v.y))
-		for i in range(top.size() - 1, -1, -1):
-			pts.append(Vector2(top[i].x, top[i].y))
-		_org_blob(r, sc, c, axis, pts, col)
-		for side: float in [-1.0, 1.0]:
-			_org_nucleus(r, sc, c + dir * a * side * 0.9, lr * 0.3, col)
-		return
-	var s := smoothstep(0.0, 1.0, (p - 0.8) / 0.2)
-	var off := lerpf(lobe, sep, s)
-	for sgn in [-1.0, 1.0]:
-		var cc: Vector2 = c + dir * off * sgn
-		var pts := PackedVector2Array()
-		for i in 20:
-			pts.append(cc - c + Vector2.from_angle(TAU * i / 20.0) * lobe)
-		_org_blob(r, sc, c, axis * 0.0, pts, col)
-		_org_nucleus(r, sc, cc, lobe * 0.3, col)
+		_org_sprite(r, sc, tex, c, apart + q * 2.0 * rad, lerpf(lobe, 0.9, q), 1.0 - q, heading, face)
+		_org_sprite(r, sc, tex, c, -apart * (1.0 - q), lerpf(lobe, 1.0, q), 1.0, heading, face)
+	elif p < 0.8:
+		_org_sprite(r, sc, tex, c, 0.0, 1.0, 1.0, heading, face)
+	else:
+		var off := lerpf(touch, apart, smoothstep(0.0, 1.0, (p - 0.8) / 0.2))
+		_org_sprite(r, sc, tex, c, off, lobe, 1.0, heading, face)
+		_org_sprite(r, sc, tex, c, -off, lobe, 1.0, heading, face)
 
 
-func _org_sprite(r: Rect2, sc: float, tex: ImageTexture, c: Vector2, scale: float, alpha: float) -> void:
+## Draws a cell picture `along` scene pixels ahead of `c` in the direction it is
+## heading; `face` -1 mirrors it (for cells that stay upright on the ground).
+func _org_sprite(r: Rect2, sc: float, tex: ImageTexture, c: Vector2, along: float, scale: float,
+		alpha: float, heading: float, face: float) -> void:
 	if alpha <= 0.01:
 		return
-	var sz := Vector2(tex.get_width(), tex.get_height()) * sc * scale
-	var pos := r.position + Vector2(floorf(c.x), floorf(c.y)) * sc
-	_canvas.draw_texture_rect(tex, Rect2(pos - sz * 0.5, sz), false, Color(1, 1, 1, alpha))
-
-
-## A filled outline given in cell-local points, rotated by `axis` about `c`.
-func _org_blob(r: Rect2, sc: float, c: Vector2, axis: float, pts: PackedVector2Array, col: Color) -> void:
-	var out := PackedVector2Array()
-	for v in pts:
-		out.append(r.position + (c + v.rotated(axis)) * sc)
-	_canvas.draw_colored_polygon(out, col.lightened(0.08))
-	var loop := out.duplicate()
-	loop.append(out[0])
-	_canvas.draw_polyline(loop, col.darkened(0.3), maxf(sc, 1.0))
-
-
-func _org_nucleus(r: Rect2, sc: float, c: Vector2, rad: float, col: Color) -> void:
-	var m := r.position + c * sc
-	_canvas.draw_circle(m, rad * sc, col.darkened(0.55).lerp(Color("#5a3a1a"), 0.5))
-	_canvas.draw_circle(m + Vector2(-rad, -rad) * 0.9 * sc, rad * 0.35 * sc, col.lightened(0.55))
+	var px := sc / FINE
+	var at := r.position + (c * FINE).floor() * px
+	_canvas.draw_set_transform(at, heading, Vector2(px * face, px))
+	var sz := tex.get_size() * scale
+	_canvas.draw_texture_rect(tex, Rect2(Vector2(along * FINE, 0.0) - sz * 0.5, sz), false, Color(1, 1, 1, alpha))
+	_canvas.draw_set_transform(Vector2.ZERO)
 
 
 func _draw_cell_scene() -> void:
@@ -1071,7 +1040,7 @@ func _draw_cell_scene() -> void:
 				var pos := _vent_tops[vi] + Vector2(sin(ph * 0.25 + float(h % 7)) * 6.0 + float(h % 9) - 4.0, -ph - 3.0)
 				if pos.y < 4.0:
 					continue
-				var tex := _sprite("bubble", rad, Color.WHITE)
+				var tex := _bubble_sprite(rad)
 				var sz := Vector2(tex.get_width(), tex.get_height()) * sc
 				_canvas.draw_texture_rect(tex, Rect2(at.call(pos) - sz * 0.5, sz), false, Color(1, 1, 1, clampf(1.5 - ph / life, 0.0, 1.0)))
 	else:
@@ -1092,27 +1061,27 @@ func _draw_cell_scene() -> void:
 			continue
 		var h := _hash(_cell, o[0] * 131 + o[1], 21)
 		var rad := 6 + h % 4
-		var tex := _sprite("org", rad, o[2], o[3])
-		var sz := Vector2(tex.get_width(), tex.get_height()) * sc
 		var px := float(h % (SW - 40)) + 20.0
 		var py: float
 		var ph := float(h % 628) / 100.0
 		var spd := 0.25 + float(h % 50) / 100.0
+		var heading := 0.0
+		var face := 1.0
 		if _scene_ocean:
 			var fl := _floor_y[clampi(int(px), 0, SW - 1)]
 			py = 16.0 + float((h / 13) % 1000) / 1000.0 * (fl - 40.0)
 			px += sin(_time * spd + ph) * 14.0
 			py += cos(_time * spd * 0.8 + ph) * 6.0
+			# Nose first, tail behind, the way it is moving
+			heading = Vector2(cos(_time * spd + ph) * 14.0, -sin(_time * spd * 0.8 + ph) * 4.8).angle()
 		else:
 			px += sin(_time * spd * 0.5 + ph) * 12.0
-			py = _floor_y[clampi(int(px), 0, SW - 1)] - rad + 1.0 - absf(sin(_time * spd * 2.0 + ph)) * 2.0
+			face = 1.0 if cos(_time * spd * 0.5 + ph) >= 0.0 else -1.0
+			py = _floor_y[clampi(int(px), 0, SW - 1)] - CellTypes.EXTENT[int(o[3]) / 50].y * CellTypes.body_radius(o[3], rad) + 1.0 - absf(sin(_time * spd * 2.0 + ph)) * 2.0
 		# Each creature divides on its own cycle: pinches in the middle, then two cells.
 		var period := 16.0 + float((h / 29) % 160) / 10.0
 		var phase := fposmod(_time / period + float((h / 31) % 1000) / 1000.0, 1.0)
-		var axis := float((h / 17) % 628) / 100.0
-		if not _scene_ocean:
-			axis = sin(axis) * 0.3   # On the ground the pair stays roughly side by side
-		_draw_dividing_org(r, sc, Vector2(px, py), float(rad), tex, o[2], phase, axis)
+		_draw_dividing_org(r, sc, Vector2(px, py), rad, o[3], o[2], phase, heading, face)
 		var reach := (rad + 1.0) * sc
 		_hits.append([Rect2(r.position + Vector2(px, py) * sc - Vector2(reach, reach), Vector2(reach, reach) * 2.0), o[0]])
 		if o[0] == focus_species:
