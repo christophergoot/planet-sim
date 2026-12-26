@@ -263,9 +263,17 @@ within a few ticks of the clock. Meanwhile the app also raises the frame budget 
 Ticks over 2 Myr (`FULL_DETAIL_TICKS`) make up for the steps they skip: mutations are
 bigger, migrants move several tiles, and rare events get all the chances they missed.
 They remain an approximation. On the default seed at 1,400 Myr, 2 Myr ticks gave 341
-species and biomass 166; 8 Myr ticks gave 602 species and biomass 106: life spreads more
-slowly and splits more. At 20 Myr/s with only 4 ms per
+species and biomass 166; 8 Myr ticks gave 602 species and biomass 106 (before the limit on
+new species below): life spreads more slowly. At 20 Myr/s with only 4 ms per
 frame, ticks averaged 8-11 Myr and life stayed under 2 seconds of viewing behind.
+
+**New species in long ticks.** A speciation pass stands for all the years since the last
+one, so its new species are dated evenly over those years instead of all branching off the
+family tree at one instant. In ticks over 2 Myr at most `catch_up_split_share_per_myr`
+(1%) of the living species, and always up to `catch_up_split_min_per_myr` (0.5), split off
+per million years; the rest wait for a later pass. On the default seed with fixed 20 Myr
+ticks, that gave 291 species at 1,400 Myr (740 without the limit) and never more than
+134 new ones per tick. Raise the share for a bushier tree at high speed.
 
 Lower `catch_up_max_years_per_tick` to 2e6 for finer evolution that may fall behind.
 From 100,000 years a second, disasters are drawn in batches ten times a second.

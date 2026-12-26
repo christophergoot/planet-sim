@@ -321,6 +321,11 @@ extends Resource
 @export var variant_merge_distance: float = 0.02
 ## Check for speciation every this many ticks.
 @export var speciation_interval_ticks: int = 10
+## In ticks over 2 Myr (taken to catch up with the clock), at most this share of the
+## living species splits off per million years, so they don't arrive hundreds at once ...
+@export var catch_up_split_share_per_myr: float = 0.01
+## ... but always up to this many species per million years.
+@export var catch_up_split_min_per_myr: float = 0.5
 ## Hard cap on living species. At the cap, species closer than
 ## cap_merge_distance are merged; if none are, new species wait.
 @export var max_species: int = 2000
