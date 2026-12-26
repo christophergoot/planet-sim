@@ -111,7 +111,9 @@ Consumers live off the other life on their tile (group **Eating**):
   tile). At 0 they keep dying out.
 
 The headless run prints `eaters` (species living by eating), `animals` (those with
-many-celled bodies) and `eater mass` (their share of all biomass).
+many-celled bodies) and `eater mass` (their share of all biomass; about 5-10% is
+healthy). Grazers thin out the first photosynthesisers, so oxygen builds up more
+slowly than with eating switched off.
 
 ## Photosynthesis and land
 
@@ -199,9 +201,9 @@ them off). These genes take a fixed 15% share of mutations
 (`Genome.FEATURE_MUTATION_SHARE`), so adding more of them doesn't slow down the
 ecological genes.
 
-With the defaults, life stays single-celled or colonial for 1.5 Gyr and never
-leaves the sea, so these genes stay near zero and descriptions stay
-microbial. To see body plans, lower the gate (e.g.
+With the defaults, the first many-celled animals appear after roughly 1.1 to 1.3 Gyr
+and life hardly leaves the sea, so before that these genes stay near zero and
+descriptions stay microbial. To see body plans sooner, lower the gate (e.g.
 `--set body_gate_lo=0.05,body_gate_hi=0.25`) or make size and land easier.
 
 Describing life never changes it: `species_traits.gd` uses no simulation
