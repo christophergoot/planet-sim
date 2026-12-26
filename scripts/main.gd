@@ -105,6 +105,7 @@ var _initial_climate: Dictionary  ## The climate when the planet was locked in
 var _bio_cfg: Resource            ## BiosphereConfig (config/biosphere.tres)
 var _biosphere: Biosphere         ## Life; exists while RUNNING
 var _overlay: BiosphereOverlay
+var _view_clock := 0.0                ## Real seconds, for steadying the overlay
 var _life_panel: LifePanel
 var _flat_view: CrossSectionView  ## 2D side view / world map (F)
 var _index_view: CreatureIndexView  ## Every creature the player has seen
@@ -320,6 +321,7 @@ func _process(delta: float) -> void:
 		_tide_timer = _tide_interval
 		_update_tides()
 
+	_view_clock += delta
 	_readout_timer -= delta
 	if _readout_timer <= 0.0:
 		_readout_timer = READOUT_INTERVAL
@@ -773,7 +775,7 @@ func _update_life_view() -> void:
 	var mode := _life_panel.overlay_mode()
 	var mix := 0.0 if mode == BiosphereOverlay.Mode.OFF else 1.0
 	if mix > 0.0:
-		_overlay.update(_biosphere, mode, _life_panel.limbs_only())
+		_overlay.update(_biosphere, mode, _life_panel.limbs_only(), _view_clock)
 	for mat in [_planet_mat, _ocean.shader_material]:
 		mat.set_shader_parameter("life_mix", mix)
 	var b := _biosphere

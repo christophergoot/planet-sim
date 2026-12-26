@@ -26,6 +26,7 @@ const AnimalArt = preload("res://scripts/life/animal_art.gd")
 const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const ControlPanel = preload("res://scripts/control_panel.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
+const SteadyLife = preload("res://scripts/life/steady_life.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 
 signal creatures_seen(ids: Array)     ## Species in plain sight in the cell scene (sent at every refresh)
@@ -50,9 +51,10 @@ enum Org { ID, SEED, COLOR, TYPE, FORM, LEN, ALPHA, LEFT_AT, LOOK }
 const LAT_STEP := 5.0
 const REFRESH_S := 0.5
 const MAP_REFRESH_S := 1.0  ## Repainting every cell is slower
-const HOLD_S := 4.0       ## A creature must be unwanted this long before it leaves the cell scene
-const LIFE_HOLD_S := 10.0 ## Life must be gone from a cell this long before the map and side view drop it
-const SWAP_S := 2.0       ## ... and a new dominant species in charge this long before it takes over
+const HOLD_S := 8.0       ## A creature must be unwanted this long before it leaves the cell scene
+const CROWD_FALL := 0.06  ## Share of a fall in biomass the cell scene's crowd follows per refresh (of a rise: CROWD_RISE)
+const CROWD_RISE := 0.3
+const MAT_FALL_S := 10.0  ## The vent mat shown withers this slowly (it grows in about a second)
 const FADE_S := 1.5       ## Creatures fade in and out over this long
 const SKY := Color("#10182b")
 const SEA := Color(0.10, 0.32, 0.55, 0.85)
@@ -76,9 +78,10 @@ var _centre := Vector2(0.5, 0.5)      ## Visible centre, 0..1 across the map / l
 var _panning := false
 var _margin_left := 0.0
 var _tiles := PackedInt32Array()      ## Tile under each side-view column
-var _dominant := PackedInt32Array()   ## Dominant species shown on each cell (steadied, see _steady_life)
+var _dominant := PackedInt32Array()   ## Dominant species shown on each cell (steadied, see SteadyLife)
 var _biomass := PackedFloat32Array()  ## Biomass shown on each cell (eased)
-var _changed_at := PackedFloat32Array() ## When each cell's life last began to differ from what is shown (-1: same)
+var _steady := SteadyLife.new()
+var _mat_shown := PackedFloat32Array() ## Vent mat shown on each map cell: grows at once, withers slowly
 var _clock := 0.0                     ## Seconds the view has been open
 var _snap := true                     ## Show the next data as it is, without holding or easing
 var _tile_color := PackedColorArray() ## Map colour of each cell (terrain + life)
@@ -97,6 +100,8 @@ var _floor_y := PackedFloat32Array()  ## Ground height per scene column
 var focus_species := -1               ## Species to point out in the cell scene (from the family tree)
 var _orgs: Array = []                 ## Creatures drawn, each kept from one refresh to the next (see Org)
 var _next_seed := 0                   ## Seed of the next creature: sets where it lives and how it moves
+var _crowd := -1.0                    ## Biomass the scene's crowd stands for (eased; -1: take the cell's)
+var _empty_at := -1.0                 ## When the cell's life was last lost (-1: it has life)
 var _mat := 0.0                       ## Vent mat shown (eased towards the cell's)
 var _mat_tex: ImageTexture            ## The mat's cells on the chimneys, over the backdrop
 var _mat_step := -1                   ## Growth step `_mat_tex` shows (-1: must be redrawn)
@@ -185,7 +190,8 @@ func _process(delta: float) -> void:
 	if mode == Mode.CELL:
 		_time += delta
 		_fade_creatures(delta)
-		_mat = lerpf(_mat, _biosphere.vent_mat[_cell], 1.0 - exp(-delta * 1.5))
+		var mat: float = _biosphere.vent_mat[_cell]
+		_mat = lerpf(_mat, mat, 1.0 - exp(-delta * (1.5 if mat > _mat else 1.0 / MAT_FALL_S)))
 		var on_creature := close_up_species < 0 and _creature_at(_canvas.get_local_mouse_position()) >= 0
 		_canvas.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if on_creature else Control.CURSOR_ARROW
 		_canvas.queue_redraw()
@@ -246,7 +252,7 @@ func open_cell(t := -1) -> void:
 	_hover_cell = -1
 	_hover_clip.queue_redraw()
 	_build_scene()
-	_orgs.clear()
+	_clear_creatures()
 	_next_seed = 0
 	_mat = _biosphere.vent_mat[t]
 	_refresh()
@@ -334,50 +340,28 @@ func _refresh() -> void:
 	_timer = MAP_REFRESH_S if mode == Mode.MAP else REFRESH_S
 	if _biosphere == null:
 		return
-	_steady_life(_biosphere.tile_dominant(_limbs_only), _biosphere.tile_biomass(_limbs_only))
+	_steady.update(_biosphere.tile_dominant(_limbs_only), _biosphere.tile_biomass(_limbs_only), _clock,
+			_snap or not _biosphere.has_life())
+	_dominant = _steady.dominant
+	_biomass = _steady.biomass
 	if mode == Mode.MAP:
 		_paint_cells()
 	elif mode == Mode.CELL:
 		if _snap:
-			_orgs.clear()
+			_clear_creatures()
 		_pick_creatures()
 		_report_seen()
 	_snap = false
 	_canvas.queue_redraw()
 
 
-## Takes over the simulation's life per cell without the flicker: at high speed small
-## populations die and resettle, and rivals trade places, many times a second. New life
-## shows at once; a loss or a change of dominant species only once it has lasted
-## (unless all life has died out).
-func _steady_life(dominant: PackedInt32Array, biomass: PackedFloat32Array) -> void:
-	if _snap or _dominant.size() != dominant.size() or not _biosphere.has_life():
-		_dominant = dominant
-		_biomass = biomass
-		_changed_at.resize(dominant.size())
-		_changed_at.fill(-1.0)
-		return
-	for t in dominant.size():
-		var now := dominant[t]
-		if now >= 0:
-			_biomass[t] = lerpf(_biomass[t], biomass[t], 0.4)
-		if now == _dominant[t]:
-			_changed_at[t] = -1.0
-			continue
-		if _dominant[t] >= 0:
-			if _changed_at[t] < 0.0:
-				_changed_at[t] = _clock
-			if _clock - _changed_at[t] < (LIFE_HOLD_S if now < 0 else SWAP_S):
-				continue
-		_dominant[t] = now
-		_biomass[t] = biomass[t]
-		_changed_at[t] = -1.0
-
-
 func _paint_cells() -> void:
 	var env = _biosphere.env
 	var ease_in: bool = not _snap and _tile_color.size() == env.count
 	_tile_color.resize(env.count)
+	if not ease_in or _mat_shown.size() != env.count:
+		_mat_shown.resize(env.count)
+		_mat_shown.fill(0.0)
 	_terrain_color.resize(env.count)
 	for t in env.count:
 		var e: float = env.elev_km[t]
@@ -391,8 +375,9 @@ func _paint_cells() -> void:
 		_terrain_color[t] = c
 		if t < _dominant.size() and _dominant[t] >= 0:
 			c = c.lerp(_biosphere.reg.color(_dominant[t]), clampf(0.6 + _biomass[t], 0.6, 0.95))
-		if e < 0.0 and _biosphere.vent_mat[t] > 0.05:
-			c = c.lerp(Color("#e08a34"), clampf(_biosphere.vent_mat[t], 0.0, 1.0) * 0.75)   # Vent mat
+		_mat_shown[t] = maxf(_biosphere.vent_mat[t], _mat_shown[t] * 0.9)
+		if e < 0.0 and _mat_shown[t] > 0.05:
+			c = c.lerp(Color("#e08a34"), clampf(_mat_shown[t], 0.0, 1.0) * 0.75)   # Vent mat
 		_tile_color[t] = _tile_color[t].lerp(c, 0.5) if ease_in else c
 
 
@@ -658,13 +643,21 @@ func _build_scene() -> void:
 ## Chooses which creatures to show: the cell's species in proportion to biomass.
 ## Creatures already in the scene stay: when a species gives way to another of the same
 ## kind of body (often its own descendant) they carry on as that one, and only a lasting
-## surplus fades out.
+## surplus fades out. While the cell is briefly without life everyone stays: at high speed
+## its vents and sea floor come and go, and it is resettled within seconds.
 func _pick_creatures() -> void:
 	if _biosphere == null or _cell < 0:
 		return
 	var reg = _biosphere.reg
 	var fresh := _orgs.is_empty()
 	var wanted := _wanted_creatures()
+	if not wanted.is_empty():
+		_empty_at = -1.0
+	elif _biosphere.has_life():
+		if _empty_at < 0.0:
+			_empty_at = _time
+		if _time - _empty_at < SteadyLife.LIFE_HOLD_S:
+			return
 	var crew := {}   # Species id -> its creatures in the scene
 	for o in _orgs:
 		if not crew.has(o[Org.ID]):
@@ -691,6 +684,12 @@ func _pick_creatures() -> void:
 				if s[Org.FORM] == form:
 					o = s
 					break
+			if not o.is_empty() and (o[Org.LEFT_AT] < 0.0 or _time - o[Org.LEFT_AT] < SteadyLife.SWAP_S):
+				# Too soon to take over: its own species may be back in a moment.
+				if o[Org.LEFT_AT] < 0.0:
+					o[Org.LEFT_AT] = _time
+				spare.erase(o)
+				continue
 			if o.is_empty():
 				o = [id, _next_seed, null, 0, form, AnimalArt.scene_len(reg, id), 1.0 if fresh else 0.0, -1.0, []]
 				_next_seed += 1
@@ -713,6 +712,12 @@ func _pick_creatures() -> void:
 		return da > db if da != db else a[Org.SEED] < b[Org.SEED])
 
 
+func _clear_creatures() -> void:
+	_orgs.clear()
+	_crowd = -1.0
+	_empty_at = -1.0
+
+
 ## How many creatures of each species the cell's biomass calls for.
 func _wanted_creatures() -> Dictionary:
 	var bio = _biosphere
@@ -727,7 +732,10 @@ func _wanted_creatures() -> Dictionary:
 	var out := {}
 	if total <= 0.0:
 		return out
-	var density := clampf(log(maxf(total, 0.003) / 0.003) / log(1.0 / 0.003), 0.05, 1.0)
+	# The crowd follows the biomass slowly (on a log scale), most of all downwards.
+	var seen := maxf(total, 0.003)
+	_crowd = seen if _crowd < 0.0 else _crowd * pow(seen / _crowd, CROWD_RISE if seen > _crowd else CROWD_FALL)
+	var density := clampf(log(maxf(_crowd, 0.003) / 0.003) / log(1.0 / 0.003), 0.05, 1.0)
 	var crowd := int(MAX_ORGS * density) + 1
 	var left := MAX_ORGS
 	for sp in amounts:
