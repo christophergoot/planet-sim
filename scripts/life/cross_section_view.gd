@@ -98,6 +98,8 @@ var focus_species := -1               ## Species to point out in the cell scene 
 var _orgs: Array = []                 ## Creatures drawn, each kept from one refresh to the next (see Org)
 var _next_seed := 0                   ## Seed of the next creature: sets where it lives and how it moves
 var _mat := 0.0                       ## Vent mat shown (eased towards the cell's)
+var _mat_tex: ImageTexture            ## The mat's cells on the chimneys, over the backdrop
+var _mat_step := -1                   ## Growth step `_mat_tex` shows (-1: must be redrawn)
 var close_up_species := -1            ## Species shown big in front of the scene (-1: none)
 var _close_up := {}                   ## Its picture: tex, size, labels, rooted
 var _animals := {}                    ## Species id -> FRAMES entries of {tex, origin} (null until drawn)
@@ -390,7 +392,7 @@ func _paint_cells() -> void:
 		if t < _dominant.size() and _dominant[t] >= 0:
 			c = c.lerp(_biosphere.reg.color(_dominant[t]), clampf(0.6 + _biomass[t], 0.6, 0.95))
 		if e < 0.0 and _biosphere.vent_mat[t] > 0.05:
-			c = c.lerp(Color("#5fd15a"), clampf(_biosphere.vent_mat[t], 0.0, 1.0) * 0.5)   # Vent mat
+			c = c.lerp(Color("#e08a34"), clampf(_biosphere.vent_mat[t], 0.0, 1.0) * 0.75)   # Vent mat
 		_tile_color[t] = _tile_color[t].lerp(c, 0.5) if ease_in else c
 
 
@@ -528,7 +530,7 @@ func _draw_map() -> void:
 		_canvas.draw_line(Vector2(r.position.x, ly), Vector2(r.end.x, ly), Color(1, 1, 1, 0.5), 1.0)
 	_canvas.draw_string(font, Vector2(r.position.x, 36), "World map", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
 	_canvas.draw_string(font, Vector2(r.position.x, 56), "Wheel zooms (%.1fx; cell outlines from %.0fx), drag pans, double-click (or Enter) steps inside a cell. F returns to the globe." % [_zoom, OUTLINE_ZOOM], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
-	_canvas.draw_string(font, Vector2(r.position.x, 74), "Colour = dominant species; blue = sea, white = ice and peaks. Green dots mark where life is; greener sea floor has a vent mat. The line marks the side-view slice.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
+	_canvas.draw_string(font, Vector2(r.position.x, 74), "Colour = dominant species; blue = sea, white = ice and peaks. Green dots mark where life is; orange sea floor has a vent mat. The line marks the side-view slice.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
 
 
 static func _hash(a: int, b: int, c: int) -> int:
@@ -556,6 +558,7 @@ func _build_scene() -> void:
 	_vent_tops.clear()
 	_vent_feet.clear()
 	_vent_shape.clear()
+	_mat_step = -1
 	_scene_ocean = env.is_ocean[t] == 1
 	var depth: float = env.depth_km[t]
 	var vent: float = env.vent[t]
@@ -625,8 +628,7 @@ func _build_scene() -> void:
 		for y in range(int(top_y), mini(int(base_y), SH)):
 			if y < 0:
 				continue
-			var rel := (float(y) - top_y) / h
-			var hw := w_top + (w_base - w_top) * pow(rel, 0.8) + 2.6 * sin(rel * h / 7.0 + phase)
+			var hw := _vent_half_width(i, (float(y) - top_y) / h)
 			for x in range(int(cx - hw), int(cx + hw) + 1):
 				if x < 0 or x >= SW:
 					continue
@@ -973,82 +975,89 @@ func _bubble_sprite(r: int) -> ImageTexture:
 	return tex
 
 
-## Where the mat's grazers feed, in scene pixels: a spot over the mat around vent
-## `vi`, wandering with the time.
+## Half the width of chimney `vi` in scene pixels, `rel` of the way down it (0 top, 1 foot).
+func _vent_half_width(vi: int, rel: float) -> float:
+	var sh := _vent_shape[vi]
+	return sh.y + (_vent_feet[vi].z - sh.y) * pow(rel, 0.8) + 2.6 * sin(rel * sh.x / 7.0 + sh.z)
+
+
+## How far down the chimneys the mat reaches, as a share of their height.
+func _mat_reach(mat: float) -> float:
+	return 0.2 + 0.75 * mat
+
+
+## Where the mat's grazers feed, in scene pixels: a spot on the mat covering
+## chimney `vi`, wandering with the time.
 func _mat_spot(vi: int, k: int, t: float, mat: float) -> Vector2:
-	var foot := _vent_feet[vi]
 	var h := _hash(_cell, vi * 53 + k, 31)
-	var span := 16.0 + mat * 56.0
 	var ph := float(h % 628) / 100.0
 	var spd := 0.35 + float(h % 40) / 100.0
-	var x := foot.x + (float((h / 3) % 2001) / 1000.0 - 1.0) * span * 0.7 + sin(t * spd + ph) * 9.0
-	var fl := _floor_y[clampi(int(x), 0, SW - 1)]
-	var y := fl - 5.0 - absf(sin(t * spd * 0.7 + ph)) * (6.0 + mat * 10.0)
-	return Vector2(x, y)
+	var rel := _mat_reach(mat) * (0.05 + 0.85 * float((h / 7) % 1000) / 1000.0)
+	var side := float((h / 3) % 2001) / 1000.0 - 1.0
+	var x := _vent_feet[vi].x + side * (_vent_half_width(vi, rel) + 3.0) + sin(t * spd + ph) * 7.0
+	var y := _vent_tops[vi].y + rel * _vent_shape[vi].x + sin(t * spd * 0.7 + ph) * 5.0
+	x = clampf(x, 8.0, SW - 8.0)
+	return Vector2(x, clampf(y, 6.0, _floor_y[clampi(int(x), 0, SW - 1)] - 5.0))
 
 
-## The vent mat (a living carpet of chemosynthetic microbes, the vent's plants),
+## One cell of the vent mat, MAT_CELL pixels square: a lit middle in a darker rim.
+func _mat_stamp(col: Color) -> Image:
+	var img := Image.create(MAT_CELL, MAT_CELL, false, Image.FORMAT_RGBA8)
+	img.fill(col.darkened(0.45))
+	img.fill_rect(Rect2i(0, 0, MAT_CELL - 1, MAT_CELL - 1), col)
+	img.set_pixel(1, 1, col.lightened(0.35))
+	return img
+
+
+## Paints the vent mat: single cells packed over the chimneys' rock. They crowd
+## round the top, where the vent water pours out, and thin to bare rock at the foot;
+## as the mat grows it fills in and creeps further down.
+func _build_mat(mat: float) -> void:
+	var stamps: Array[Image] = []
+	for c: String in MAT_COLORS:
+		stamps.append(_mat_stamp(Color(c)))
+	var img := Image.create(int(SW * FINE), int(SH * FINE), false, Image.FORMAT_RGBA8)
+	var whole := Rect2i(0, 0, MAT_CELL, MAT_CELL)
+	var size := MAT_CELL / FINE   # In scene pixels
+	var clump := _noise(_cell * 13 + 5, 0.09)
+	for vi in _vent_feet.size():
+		var top_y := _vent_tops[vi].y
+		var tall := _vent_shape[vi].x
+		var reach := _mat_reach(mat)
+		for row in range(maxi(int(top_y / size), 0), int(SH / size)):
+			var y := (row + 0.5) * size
+			var rel := (y - top_y) / tall
+			if rel < 0.0 or rel > 1.0:
+				continue
+			var hw := _vent_half_width(vi, rel)
+			var cx := _vent_feet[vi].x
+			for col in range(maxi(int((cx - hw) / size), 0), mini(int((cx + hw) / size) + 1, int(SW / size))):
+				var x := (col + 0.5) * size
+				if absf(x - cx) > hw:
+					continue
+				# The lower limit is ragged: it runs further down in some places.
+				var patchy := clump.get_noise_2d(x, y)
+				var cover := (0.45 + 0.23 * mat) * smoothstep(0.0, 0.3, reach + patchy * 0.25 - rel) + patchy * 0.3
+				var h := _hash(col, row, _cell + 77)
+				if float(h % 1000) / 1000.0 < cover:
+					img.blit_rect(stamps[(h / 1000) % stamps.size()], whole, Vector2i(col, row) * MAT_CELL)
+	if _mat_tex == null:
+		_mat_tex = ImageTexture.create_from_image(img)
+	else:
+		_mat_tex.update(img)
+
+
+## The vent mat (a crust of chemosynthetic microbes, the vent's plants),
 ## the grazers cropping it and the predators hunting the grazers.
-func _draw_vent_mats(at: Callable, sc: float) -> void:
+func _draw_vent_mats(sc: float) -> void:
 	var mat := _mat
 	if mat < 0.02 or _vent_feet.is_empty():
 		return
-	for vi in _vent_feet.size():
-		var foot := _vent_feet[vi]
-		# The mat also climbs the chimney itself, thickest at the foot and
-		# patchier higher up, hugging the flanks where the vent water seeps out.
-		var sh := _vent_shape[vi]
-		var ch_base := foot.y + 6.0
-		var reach := sh.x * (0.2 + 0.75 * mat)
-		for y in range(int(ch_base - reach), int(ch_base)):
-			if y < 0 or y >= SH:
-				continue
-			var up := (ch_base - float(y)) / reach   # 0 at the foot, 1 at the mat's upper limit
-			var rel := (float(y) - (ch_base - sh.x)) / sh.x
-			var hw := sh.y + (foot.z - sh.y) * pow(rel, 0.8) + 2.6 * sin(rel * sh.x / 7.0 + sh.z)
-			for side: float in [-1.0, 1.0]:
-				for k in 3:
-					var hh := _hash(y * 3 + k, vi * 2 + int(side > 0.0), _cell + 77)
-					if float(hh % 100) / 100.0 > (1.0 - up * 0.8) * (0.75 + 0.25 * mat):
-						continue
-					var px := foot.x + side * (hw - float(k) * 1.5 + float((hh / 100) % 3))
-					var cc: Color = [Color("#6fb54a"), Color("#d77aa5"), Color("#8a3f7a")][(hh / 1000) % 3]
-					if (hh / 17) % 5 == 0:
-						cc = Color("#f2d230")   # Yellow sulphur growth
-					_canvas.draw_rect(Rect2(at.call(Vector2(px, float(y))), Vector2(sc * 2.0, sc)), cc)
-		var span := 16.0 + mat * 56.0
-		for x in range(int(foot.x - span), int(foot.x + span) + 1):
-			if x < 0 or x >= SW:
-				continue
-			var d := absf(float(x) - foot.x) / span
-			var h := _hash(x, vi, _cell + 41)
-			# Thickest at the vent's foot, thinning out to the edge of the patch.
-			if float(h % 100) / 100.0 > (1.0 - d * d) * (0.35 + 0.65 * mat):
-				continue
-			var base_y := _floor_y[x] + 1.0
-			# A layered microbial mat: a lumpy, stromatolite-like mound built of
-			# stacked coloured bands (green phototroph skin over purple and pink
-			# bacteria on a dark anoxic base), highest at the vent's foot.
-			var lump := 0.75 + 0.25 * sin(float(x) * 0.45 + float(vi) * 2.0)
-			var thick := (2.5 + 8.0 * mat * (1.0 - d * d)) * lump
-			var bands := [Color("#2b1d2e"), Color("#8a3f7a"), Color("#d77aa5"), Color("#6fb54a"), Color("#c9e87a")]
-			var nb := bands.size()
-			for b in nb:
-				var y0 := base_y - thick * float(b) / nb
-				var y1 := base_y - thick * float(b + 1) / nb
-				var bc: Color = bands[b]
-				bc = bc.lerp(Color.WHITE, float((h / 100 + b) % 7) / 7.0 * 0.12)   # Grainy texture
-				_canvas.draw_rect(Rect2(at.call(Vector2(x, y1)), Vector2(sc, maxf(y0 - y1, 1.0) * sc)), bc)
-			# Yellow sulphur growth on top of the mat: a crust of patches that
-			# thickens with the mat, and tufts of filaments swaying in the flow.
-			var yellow := Color("#f2d230").lerp(Color("#ffe97a"), float((h / 10000) % 100) / 100.0)
-			if float((h / 13) % 100) / 100.0 < 0.25 + 0.5 * mat:
-				var crust := (1.0 + 2.5 * mat) * (0.6 + float((h / 100) % 50) / 100.0)
-				_canvas.draw_rect(Rect2(at.call(Vector2(x, base_y - thick - crust)), Vector2(sc, crust * sc)), yellow)
-			if (h / 7) % 7 == 0:
-				var sway := sin(_time * 1.6 + float(x) * 0.35) * 2.0
-				var fil := 3.0 + 7.0 * mat
-				_canvas.draw_line(at.call(Vector2(x + 0.5, base_y - thick)), at.call(Vector2(x + 0.5 + sway, base_y - thick - fil)), yellow, sc)
+	var step := ceili(mat * MAT_STEPS)
+	if step != _mat_step:
+		_mat_step = step
+		_build_mat(float(step) / MAT_STEPS)
+	_canvas.draw_texture_rect(_mat_tex, _view_rect(), false)
 	# Grazers crop the mat; predators shadow them. More mat feeds more of each.
 	var grazers := clampi(int(mat * 14.0) + 1, 1, 14)
 	var hunters := clampi(int(mat * grazers / 4.0), 0, 4)
@@ -1067,11 +1076,15 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 		var lag := _mat_spot(prey % nv, prey, _time - 0.9, mat)
 		var ang := _time * 1.7 + float(q) * 2.1
 		var pos := lag + Vector2(cos(ang) * 9.0, sin(ang) * 4.0)
+		pos.x = clampf(pos.x, 10.0, SW - 10.0)
 		pos.y = minf(pos.y, _floor_y[clampi(int(pos.x), 0, SW - 1)] - 5.0)
 		var seen := clampf((mat * grazers / 4.0 - (q + 1)) * 4.0, 0.0, 1.0)
 		_org_sprite(r, sc, ptex, pos, 0.0, 1.0, seen, Vector2(-sin(ang) * 9.0, cos(ang) * 4.0).angle(), 1.0)
 
 
+const MAT_CELL := 4      ## Size of one mat cell, in picture pixels (FINE per scene pixel)
+const MAT_STEPS := 40    ## Growth steps the mat is repainted at
+const MAT_COLORS := ["#d98436", "#e89c48", "#bf6a2c", "#c97530", "#99522c"]
 const GRAZER := 429      ## The vent mat's grazers: slipper-shaped cells with cilia (see CellTypes)
 const HUNTER := 319      ## and the predators chasing them: teardrops with a flagellum
 const DIV_GAP := 0.7     ## How far each daughter drifts off once parted, in radii
@@ -1174,7 +1187,7 @@ func _draw_cell_scene() -> void:
 			var y := float((h / 5) % int(SH * 0.7)) + sin(_time * 0.7 + float(h % 60)) * 4.0
 			_canvas.draw_rect(Rect2(at.call(Vector2(x, y)), Vector2(sc, sc)), Color(1, 1, 0.85, 0.35 + float(h % 40) / 100.0))
 	if _scene_ocean:
-		_draw_vent_mats(at, sc)
+		_draw_vent_mats(sc)
 	# Creatures
 	_hits.clear()
 	_frame_budget = 2
