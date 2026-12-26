@@ -52,6 +52,10 @@ const MAX_MUTATIONS_PER_TICK := 4   ## Mutation events one population can have i
 ## ones, taken only to catch up with the clock, make up for the steps they skip:
 ## mutations are bigger, migrants travel further (see _stretch).
 const FULL_DETAIL_TICKS := 20.0
+## Most a population can grow in a tick, before competition. Fast growers pass it in the
+## longest ticks: uncapped they overflow the 32-bit rates, and the resulting NaN populations
+## differ from every species, so each would become a new one in every pass.
+const MAX_GROWTH := 1.0e30
 const HISTORY_MAX := 1200
 const SEA_LEVEL_STEP_M := 10.0   ## Sea level moves the tiles' coastlines in steps this big
 const VENT_MAT_GROW_YEARS := 3000.0
@@ -140,6 +144,8 @@ var _mean_acc := PackedVector4Array()  ## Mean genomes (GB blocks per species) b
 var _new_ids := PackedInt32Array()
 var _new_founders := PackedVector4Array()  ## Their genomes (GB blocks each)
 var _cap_merge_done := false
+var _spec_from := 0.0         ## Year of the speciation pass before this one: new species date from between the two
+var _spec_quota := INF        ## Most species this pass may split off
 # Atmosphere: per-slot scratch for photosynthetic flux, flux accumulated since
 # the last atmosphere update, and the budget state.
 var _oxy := PackedFloat32Array()     ## Oxygen released per unit biomass, per slot
@@ -561,6 +567,10 @@ func _set_phase(p: int) -> void:
 		_new_ids.clear()
 		_new_founders.clear()
 		_cap_merge_done = false
+		_spec_quota = INF
+		if _stretch > 1.0:
+			_spec_quota = maxf(reg.living.size() * bio.catch_up_split_share_per_myr, bio.catch_up_split_min_per_myr) \
+					* (year - _spec_from) / 1.0e6
 
 
 ## Runs the current phase (and the ones after it) until the tick is done or
@@ -605,6 +615,7 @@ func _run_phase(deadline: int) -> void:
 					_cursor = end
 					if Time.get_ticks_usec() >= deadline:
 						return
+				_spec_from = year
 				_set_phase(Phase.CENSUS)
 			Phase.CENSUS:
 				_census()
@@ -1368,7 +1379,7 @@ func _grow(t0: int, t1: int) -> void:
 				# Rates are per reference tick: convert to this tick's length.
 				if cap[s] <= 1.0e-6:
 					decay[s] = pow(0.5 * (1.0 - r0), f)   # Only the dying need it (pass B)
-				r0 = pow(1.0 + r0, f) - 1.0
+				r0 = minf(pow(1.0 + r0, f) - 1.0, MAX_GROWTH)
 			rate[s] = r0
 			wgt[s] = weight
 			# Niche = what it consumes and where in the tile it lives: the energy
@@ -1630,6 +1641,10 @@ func _finish_means() -> void:
 ## SPECIATE for tiles t0..t1-1: populations that drifted far from their
 ## species' mean become new species (geographic or ecological separation
 ## makes this happen); near-identical variants of a species on a tile merge.
+## The pass stands for all the years since the last one, so the new species are
+## dated evenly over them as the tiles go by, not all to the same instant. In long
+## catch-up ticks their number is limited too, handed out as evenly over the planet;
+## populations past the limit stay in their species and can split in a later pass.
 func _speciate(t0: int, t1: int) -> void:
 	var K := slots
 	var sp := slot_species
@@ -1699,13 +1714,17 @@ func _speciate(t0: int, t1: int) -> void:
 					join = nid
 					break
 			if join < 0:
+				var done := float(i + 1) / float(grid.count * K)   # Share of the pass behind us
+				if _new_ids.size() >= _spec_quota * done:
+					continue
 				if reg.living.size() >= bio.max_species and not _cap_merge_done:
 					_cap_merge_done = true
 					_merge_similar_species()
 					id = sp[i]
 				if reg.living.size() >= bio.max_species:
 					continue
-				join = reg.add(id, year, gn, o, rng)
+				var born := maxf(lerpf(_spec_from, year, done), reg.origin_year[id])
+				join = reg.add(id, born, gn, o, rng)
 				_record_birth(join, t)
 				_new_ids.append(join)
 				_new_founders.append_array(gb.slice(bo, bo + GB))
