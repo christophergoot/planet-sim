@@ -20,6 +20,8 @@ const PLATE_COLORS := [Color("#338ced"), Color("#e76624"), Color("#00a888"), Col
 
 const ClimateZones = preload("res://scripts/life/climate_zones.gd")
 
+const SteadyLife = preload("res://scripts/life/steady_life.gd")
+
 const W := 256
 const H := 128
 ## Sequential orange ramp, light (little biomass) -> dark (a lot).
@@ -33,6 +35,10 @@ var _texel_tile := PackedInt32Array()
 var _img: Image
 var _tile_rgba := PackedByteArray()
 var _data := PackedByteArray()
+var _steady := SteadyLife.new()     ## Life as shown: without the blinking of small populations
+var _steady_for := []               ## Biosphere and filter it was taken from
+var _steady_at := -99.0             ## Clock at its last update
+var _shown_mode := -1
 
 
 func _init(grid) -> void:
@@ -49,20 +55,31 @@ func _init(grid) -> void:
 	texture = ImageTexture.create_from_image(_img)
 
 
-## Repaints from the biosphere's current state.
-func update(biosphere, mode: int, limbs_only := false) -> void:
+## Repaints from the biosphere's current state. `clock`: seconds of real time, any origin.
+func update(biosphere, mode: int, limbs_only: bool, clock: float) -> void:
+	var before := _tile_rgba.duplicate()
+	var life := mode == Mode.BIOMASS or mode == Mode.DOMINANT
+	var ease_in := false
+	if life:
+		var fresh: bool = _steady_for != [biosphere, limbs_only] or clock - _steady_at > 2.0
+		ease_in = not fresh and mode == _shown_mode
+		_steady.update(biosphere.tile_dominant(limbs_only), biosphere.tile_biomass(limbs_only), clock,
+				fresh or not biosphere.has_life())
+		_steady_for = [biosphere, limbs_only]
+		_steady_at = clock
+	_shown_mode = mode
 	_tile_rgba.fill(0)
 	if mode == Mode.BIOMASS:
-		var tb: PackedFloat32Array = biosphere.tile_biomass(limbs_only)
+		var tb := _steady.biomass
 		var span := log(BIOMASS_HIGH / BIOMASS_LOW)
 		for t in tb.size():
-			if tb[t] <= 0.0:
+			if _steady.dominant[t] < 0:
 				continue
 			var v := clampf(log(maxf(tb[t], BIOMASS_LOW) / BIOMASS_LOW) / span, 0.0, 1.0)
 			_put(t, ramp(v), 0.55 + 0.4 * v)
 	elif mode == Mode.DOMINANT:
-		var dom: PackedInt32Array = biosphere.tile_dominant(limbs_only)
-		var tb: PackedFloat32Array = biosphere.tile_biomass(limbs_only)
+		var dom := _steady.dominant
+		var tb := _steady.biomass
 		for t in dom.size():
 			if dom[t] >= 0:
 				_put(t, biosphere.reg.color(dom[t]), clampf(0.6 + tb[t], 0.6, 0.95))
@@ -83,6 +100,8 @@ func update(biosphere, mode: int, limbs_only := false) -> void:
 		for t in zones.size():
 			if zones[t] > 0:
 				_put(t, ClimateZones.zone_color(zones[t]), 0.75)
+	if ease_in:
+		_ease_from(before)
 	var tr := _tile_rgba
 	var data := _data
 	var tt := _texel_tile
@@ -95,6 +114,26 @@ func update(biosphere, mode: int, limbs_only := false) -> void:
 		data[d + 3] = tr[s + 3]
 	_img.set_data(W, H, false, Image.FORMAT_RGBA8, data)
 	texture.update(_img)
+
+
+## Moves the new tile colours only part of the way from the old ones, so changes glide.
+func _ease_from(old: PackedByteArray) -> void:
+	for o in range(0, old.size(), 4):
+		var a0 := old[o + 3]
+		var a1 := _tile_rgba[o + 3]
+		if a0 == 0 and a1 == 0:
+			continue
+		for k in 3:
+			if a1 == 0:
+				_tile_rgba[o + k] = old[o + k]   # Fading out in its own colour
+			elif a0 > 0:
+				_tile_rgba[o + k] = _toward(old[o + k], _tile_rgba[o + k])
+		_tile_rgba[o + 3] = _toward(a0, a1)
+
+
+static func _toward(from: int, to: int) -> int:
+	var d := to - from
+	return to if absi(d) < 3 else from + int(d * 0.4)
 
 
 static func ramp(v: float) -> Color:
