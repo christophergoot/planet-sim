@@ -47,7 +47,7 @@ func _planet(planet: int, moons: int, tries: int) -> void:
 	bio.origin_chance_per_myr = 1.0e9
 	bio.frame_budget_ms = 1.0e9
 	bio.max_ticks_per_frame = 1 << 30
-	var elev: PackedFloat32Array = PlanetGenerator.build_planet(cfg, 6.371, 1000.0)["elev"]
+	var elev: PackedFloat32Array = PlanetGenerator.generate_elevation(cfg)
 	var b := Biosphere.new(cfg, bio, elev)
 	var in_pool := 0
 	var started := 0

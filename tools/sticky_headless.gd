@@ -20,7 +20,7 @@ func _init() -> void:
 	bio.origin_chance_per_myr = 1.0e6
 	bio.frame_budget_ms = 1.0e9
 	bio.sticky_delay_years = (float(a[0]) if a.size() > 0 else 80.0) * 1.0e6
-	var b := Biosphere.new(cfg, bio, PlanetGenerator.build_planet(cfg, 6.371, 1000.0)["elev"])
+	var b := Biosphere.new(cfg, bio, PlanetGenerator.generate_elevation(cfg))
 	var bad := 0
 	var first := -1.0
 	while b.year < bio.sticky_delay_years + 100.0e6:

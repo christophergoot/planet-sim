@@ -27,8 +27,8 @@ func _init() -> void:
 	bio.frame_budget_ms = 1.0e9
 	bio.max_ticks_per_frame = 1 << 30
 	bio.rng_seed = int(args.get("seed", "1"))
-	var built := PlanetGenerator.build_planet(cfg, 6.371, 1000.0)
-	var b := Biosphere.new(cfg, bio, built["elev"])
+	var elev := PlanetGenerator.generate_elevation(cfg)
+	var b := Biosphere.new(cfg, bio, elev)
 	for k in int(args.get("ticks", "40")):
 		b.advance(bio.years_per_tick)
 	var hz: Hazards = b.hazards

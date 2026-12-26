@@ -3,7 +3,7 @@ extends RefCounted
 ## ~200,000 km² on an Earth-sized planet), with 5 or 6 neighbours each.
 ## Plate tectonics uses the same class at subdivision 5 (the terrain vertices).
 ##
-## The terrain mesh is a subdivision-5 icosphere built by the same code, whose
+## The simulated terrain is a subdivision-5 icosphere built by the same code, whose
 ## first 2,562 vertices are exactly these tiles, so tile i reads the terrain
 ## elevation of vertex i. Neighbours are stored in CSR form (nbr_start/nbr)
 ## for flat, cache-friendly loops.

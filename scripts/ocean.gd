@@ -11,8 +11,7 @@ extends MeshInstance3D
 
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 const PlanetConfig = preload("res://scripts/planet_config.gd")
-const SUBDIV := PlanetGenerator.PLANET_SUBDIV  ## As fine as the terrain: a round horizon, exact coasts
-const WAVE_TEX_WIDTH := 128     ## The shader finds vertex i at (i % width, i / width)
+const SurfaceMesh = preload("res://scripts/surface_mesh.gd")  ## Same triangles as the terrain: a round horizon, exact coasts
 const WAVE_TINT_FULL := 0.0064  ## Wave height (display units) drawn fully tinted
 
 const OCEAN_SHADER := """
@@ -27,14 +26,10 @@ uniform bool has_wave = false;
 uniform float wave_tint_full = 1.0;
 uniform highp sampler2D wave_tex : filter_nearest, repeat_disable;
 varying flat vec2 wave_tint;  // Crest, trough
+varying flat float latitude;  // Degrees
 %s
 %s
-float wave_at(float index) {
-	int i = int(index + 0.5);
-	int w = textureSize(wave_tex, 0).x;
-	return texelFetch(wave_tex, ivec2(i %% w, i / w), 0).r;
-}
-
+%s
 void vertex() {
 	life_dir = VERTEX;
 	float h = 0.0;
@@ -44,10 +39,14 @@ void vertex() {
 	}
 	wave_tint = vec2(0.0);
 	if (has_wave) {
-		h += wave_at(UV2.x);
-		float w = (wave_at(CUSTOM0.x) + wave_at(CUSTOM0.y) + wave_at(CUSTOM0.z)) / 3.0;
+		vec3 waves = vec3(vertex_value(wave_tex, CUSTOM0.x).r, vertex_value(wave_tex, CUSTOM0.y).r,
+				vertex_value(wave_tex, CUSTOM0.z).r);
+		h += dot(waves, unpack_weights(CUSTOM0.w));
+		float w = dot(waves, unpack_weights(CUSTOM1.w));
 		wave_tint = clamp(vec2(w, -w) / wave_tint_full, 0.0, 1.0);
 	}
+	latitude = degrees(asin(clamp(CUSTOM1.y, -1.0, 1.0)));
+	NORMAL = CUSTOM1.xyz;   // One normal per triangle
 	VERTEX *= base_radius + h;
 }
 
@@ -57,7 +56,7 @@ void fragment() {
 		vec3 n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 		NORMAL = dot(n, NORMAL) < 0.0 ? -n : n;
 	}
-	float ice = frozen(temp_at(UV.x));
+	float ice = frozen(temp_at(latitude));
 	ALBEDO = mix(water.rgb, ice_color, ice);
 	// A tsunami passing: crests glow pale, troughs darken.
 	ALBEDO = mix(ALBEDO, vec3(0.75, 0.92, 1.0), wave_tint.x * 0.85);
@@ -74,75 +73,42 @@ void fragment() {
 """
 
 var shader_material: ShaderMaterial
-var _count := 0                     ## Vertices of the sea shell
+var _count := 0                     ## Simulated vertices, each with its own wave height
 var _wave_tex: ImageTexture         ## Height per vertex, made when the first wave comes
 
 
-func _init() -> void:
-	var ico := PlanetGenerator.icosphere(SUBDIV)
-	var unit: PackedVector3Array = ico["verts"]
-	var tris: PackedInt32Array = ico["tris"]
-	_count = unit.size()
-	mesh = _build_mesh(unit, tris)
+## surface: SurfaceMesh.build(), shared with the terrain.
+func _init(surface: ArrayMesh) -> void:
+	mesh = surface
+	_count = PlanetGenerator.icosphere(PlanetGenerator.PLANET_SUBDIV)["verts"].size()
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var sh := Shader.new()
 	sh.code = OCEAN_SHADER % [PlanetConfig.MAX_MOONS, PlanetConfig.MAX_MOONS, PlanetGenerator.TEMP_AT_GLSL,
-			PlanetGenerator.LIFE_GLSL]
+			PlanetGenerator.LIFE_GLSL, SurfaceMesh.glsl()]
 	shader_material = ShaderMaterial.new()
 	shader_material.shader = sh
 	shader_material.set_shader_parameter("wave_tint_full", WAVE_TINT_FULL)
 	material_override = shader_material
 
 
-## The unit sphere. Every corner carries its own vertex index (UV2.x) and those
-## of its whole face (CUSTOM0), so the shader can look up the wave heights.
-static func _build_mesh(unit: PackedVector3Array, tris: PackedInt32Array) -> ArrayMesh:
-	var arrays := PlanetGenerator.flat_arrays(unit, tris, PackedColorArray(),
-			PlanetGenerator.face_latitudes(unit, tris))
-	var own := PackedVector2Array()
-	own.resize(tris.size())
-	var face := PackedFloat32Array()
-	face.resize(tris.size() * 3)
-	for i in tris.size():
-		own[i] = Vector2(tris[i], 0.0)
-		var first := i - i % 3
-		for k in 3:
-			face[i * 3 + k] = tris[first + k]
-	arrays[Mesh.ARRAY_TEX_UV2] = own
-	arrays[Mesh.ARRAY_CUSTOM0] = face
-	var out := ArrayMesh.new()
-	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
-			Mesh.ARRAY_CUSTOM_RGB_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
-	return out
-
-
 func set_base_radius(radius: float) -> void:
 	shader_material.set_shader_parameter("base_radius", radius)
-	# The shader swells the unit sphere, so tell the renderer its real size.
-	var r := radius * 1.1
-	custom_aabb = AABB(Vector3(-r, -r, -r), Vector3(r, r, r) * 2.0)
+	custom_aabb = SurfaceMesh.bounds(radius * 1.1)
 	update_tides([])
 
 
-## A tsunami's water height per ocean vertex (display units), or an empty array for none.
+## A tsunami's water height per simulated vertex (display units), or an empty array for none.
 func set_waves(heights: PackedFloat32Array) -> void:
 	var on := heights.size() == _count
 	shader_material.set_shader_parameter("has_wave", on)
 	if not on:
 		return
-	var rows := ceili(float(_count) / WAVE_TEX_WIDTH)
-	var data := heights.duplicate()
-	data.resize(WAVE_TEX_WIDTH * rows)
-	var img := Image.create_from_data(WAVE_TEX_WIDTH, rows, false, Image.FORMAT_RF, data.to_byte_array())
-	if _wave_tex == null:
-		_wave_tex = ImageTexture.create_from_image(img)
-		shader_material.set_shader_parameter("wave_tex", _wave_tex)
-	else:
-		_wave_tex.update(img)
+	_wave_tex = SurfaceMesh.to_texture(heights, Image.FORMAT_RF, _wave_tex)
+	shader_material.set_shader_parameter("wave_tex", _wave_tex)
 
 
-## Number of vertices of the sea shell (the size set_waves wants).
+## Number of simulated vertices (the size set_waves wants).
 func vertex_count() -> int:
 	return _count
 
