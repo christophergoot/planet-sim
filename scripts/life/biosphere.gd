@@ -249,9 +249,8 @@ func _plate_interval() -> float:
 
 
 ## Feeds `years` of planet time and simulates for up to the frame budget.
-## Returns how many years were accepted: when evolution can't keep up, the
-## caller should advance the planet clock by this amount only, so the planet
-## and its life stay in step.
+## Returns how many years were accepted: when evolution can't keep up, the rest
+## is skipped and life falls behind the planet clock (which never waits for it).
 ## years_per_second: how fast the planet clock is running (years per real
 ## second). With adaptive_step on, ticks get shorter at slow speeds so
 ## evolution follows the clock closely, and longer (up to max_years_per_tick)
@@ -280,6 +279,9 @@ func advance(years: float, years_per_second: float = 0.0) -> float:
 	# Keep at most two ticks of backlog (one may be in progress); refuse the rest.
 	var refused := maxf(_pending - 2.0 * maxf(_dt, dt), 0.0)
 	_pending -= refused
+	if hazards != null and years > 0.0:
+		hazards.life_share = 1.0 if refused <= 0.0 and hazards.life_share > 0.999 \
+				else lerpf(hazards.life_share, (years - refused) / years, 0.1)
 	return years - refused
 
 
@@ -292,8 +294,8 @@ func _next_tick_years(years_per_second: float) -> float:
 	return clampf(years_per_second * bio.target_tick_seconds, lo, hi)
 
 
-## Years of evolution accepted but not simulated yet (how far the clock leads
-## the life on the planet; always under two ticks).
+## Years of evolution accepted but not simulated yet (always under two ticks).
+## Years that advance() refused are not counted.
 func lag_years() -> float:
 	return _pending
 
@@ -770,9 +772,16 @@ func _try_engulfing() -> void:
 	_record_birth(id, h / slots)
 	slot_species[target] = id
 	slot_biomass[target] = minf(slot_biomass[h] * 0.5, 0.05)
+	_count_newcomer(id, slot_biomass[target])
 	if not _milestones.has("eaters"):
 		_milestones["eaters"] = true
 		_events.append("The first eater: a complex cell stopped making its own food and lives by swallowing others (%s)." % reg.name_of(id))
+
+
+## A one-population species shows its true size until the next census counts it.
+func _count_newcomer(id: int, amount: float) -> void:
+	reg.biomass[id] = amount
+	reg.tiles[id] = 1
 
 
 ## A slot on tile t for a new species: a free one, or the smallest population's
@@ -848,6 +857,7 @@ func _try_endosymbiosis() -> void:
 	_record_birth(id, t)   # Trait sheet and birth conditions, like every other new species
 	slot_species[target] = id
 	slot_biomass[target] = minf(slot_biomass[h], 0.05)
+	_count_newcomer(id, slot_biomass[target])
 	_endosymbioses += 1
 	if _endosymbioses == 1:
 		_events.append("Endosymbiosis: a complex cell has swallowed an oxygen-producing microbe and kept it as a chloroplast, the first alga (%s)." % reg.name_of(id))
@@ -881,6 +891,8 @@ func _try_origin() -> void:
 	_record_birth(id, t)
 	slot_species[i] = id
 	slot_biomass[i] = 0.05
+	total_biomass = 0.05
+	_count_newcomer(id, 0.05)
 	origins += 1
 	var where := "a hydrothermal vent" if env.vent[t] >= bio.origin_min_vent else "a shallow sea"
 	var lat := grid.lat_deg[t]
@@ -1550,6 +1562,13 @@ func _merge_similar_species() -> void:
 					break
 	if merged == 0:
 		return
+	# A species that took others in may itself have merged later: follow the chain to
+	# the one that is left, or populations would belong to a dead species.
+	for id in living:
+		var last := remap[id]
+		while remap[last] != last:
+			last = remap[last]
+		remap[id] = last
 	var sp := slot_species
 	for i in sp.size():
 		if sp[i] >= 0:

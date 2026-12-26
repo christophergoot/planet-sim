@@ -247,7 +247,7 @@ func _build() -> void:
 	_slider(box, "Diameter", 2000, 50000, 100, cfg, "diameter_km", false,
 			_fmt_km, "terrain_moons")
 	_slider(box, "Rotation", 0.00005, 0.05, 0.000001, cfg, "rotation_rpm", true,
-			_fmt_rpm, "")
+			_fmt_rpm, "climate")  # The spin sets the wind and rain belts
 	_slider(box, "Axial tilt (seasons)", 0, 90, 0.5, cfg, "axial_tilt_deg", false,
 			_fmt_deg, "climate")
 
@@ -360,6 +360,7 @@ func _build_running() -> void:
 	_speed_slider.max_value = log(MAX_SPEED) / log(10.0)
 	_speed_slider.step = 0.01
 	_speed_slider.focus_mode = Control.FOCUS_NONE
+	_speed_slider.scrollable = false
 	_speed_slider.value_changed.connect(func(v: float) -> void:
 		speed_changed.emit(minf(pow(10.0, v), MAX_SPEED))
 	)
@@ -439,7 +440,9 @@ func _build_running() -> void:
 	new_btn.text = "New planet…"
 	new_btn.focus_mode = Control.FOCUS_NONE
 	new_btn.pressed.connect(func() -> void: _confirm.popup_centered())
-	box.add_child(new_btn)
+	# Pinned below the scrolling part, where the changing event log can't push it around.
+	_footer.add_child(HSeparator.new())
+	_footer.add_child(new_btn)
 
 	_confirm = ConfirmationDialog.new()
 	_confirm.title = "Start a new planet?"
@@ -511,6 +514,7 @@ func _disaster_controls(box: VBoxContainer) -> void:
 	rate.step = 1
 	rate.value = 2
 	rate.focus_mode = Control.FOCUS_NONE
+	rate.scrollable = false
 	rate.tooltip_text = "How often volcanoes erupt, asteroids hit, great earthquakes strike and fires, storms, floods, droughts, blizzards and landslides happen by themselves."
 	rate.value_changed.connect(func(v: float) -> void:
 		rate_val.text = HAZARD_RATE_NAMES[int(v)]
@@ -629,6 +633,7 @@ func _slider(parent: Control, title: String, min_v: float, max_v: float, step: f
 	s.max_value = max_v
 	s.step = step
 	s.exp_edit = exp_edit
+	s.scrollable = false  # The wheel scrolls the panel instead of changing the planet
 	s.value = float(_get_val(target, key))
 	val_l.text = fmt.call(s.value)
 	s.value_changed.connect(func(v: float) -> void:

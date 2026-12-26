@@ -46,6 +46,7 @@ var _head := PackedInt32Array()       ## First particle per vertex
 var _free := PackedInt32Array()
 var _rng := RandomNumberGenerator.new()
 
+const DROWNED_KM := 0.15   ## Shallowest crust of an ocean planet: below the sea even at an ice age's lowest (Glacial.SEA_LEVEL_DROP_M)
 const CONTINENT_BASE_KM := 0.4        ## Erosion stops here: continents float
 const IMPACT_INFILL_PER_MYR := 0.03   ## Share of a crater's depth filled in per Myr
 
@@ -326,20 +327,35 @@ func step(dt: float) -> void:
 
 
 ## Shifts all crust so exactly the planet's share of vertices is below sea level.
+## A planet with no water keeps all its ground above it, an ocean planet all below.
 func _solve_sea_level() -> void:
 	var n := grid.count
 	if _water <= 0.0 or _water >= 1.0:
+		for v in n:
+			elev[v] = _wet_or_dry(elev[v])
+		for k in _p_elev.size():
+			_p_elev[k] = _wet_or_dry(_p_elev[k])
 		return
 	var sorted := elev.duplicate()
 	sorted.sort()
 	var sea := sorted[int(_water * (n - 1))]
 	if absf(sea) < 1.0e-4:
 		return
+	# The sea floor has a limit (as in add_relief): without it, crust that never rises
+	# back sinks a little further with every shift.
+	var deepest := -_depth * 1.1
 	for v in n:
-		elev[v] -= sea
+		elev[v] = maxf(elev[v] - sea, deepest)
 	for k in _p_elev.size():
 		if _p_plate[k] >= 0:
-			_p_elev[k] -= sea
+			_p_elev[k] = maxf(_p_elev[k] - sea, deepest)
+
+
+## Keeps an elevation on the only side of sea level a waterless (or landless) planet has.
+func _wet_or_dry(e: float) -> float:
+	if _water <= 0.0:
+		return maxf(e, 0.0)
+	return minf(e, -DROWNED_KM) if _water >= 1.0 else e
 
 
 ## Vent energy per life tile (the first 2,562 terrain vertices): the strongest
@@ -369,10 +385,10 @@ func add_relief(v: int, dkm: float, scar := 0.0) -> void:
 	var k := _head[v]
 	if k < 0 or _p_plate[k] < 0 or dkm == 0.0:
 		return
-	var e := clampf(_p_elev[k] + dkm, -_depth * 1.1, _peak * 1.3)
+	var e := _wet_or_dry(clampf(_p_elev[k] + dkm, -_depth * 1.1, _peak * 1.3))
 	var applied := e - _p_elev[k]
 	_p_elev[k] = e
-	elev[v] += applied
+	elev[v] = _wet_or_dry(elev[v] + applied)
 	if _p_elev[k] > 0.0:
 		_p_cont[k] = 1
 	if scar > 0.0 and applied < 0.0:

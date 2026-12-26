@@ -859,6 +859,7 @@ func _mat_spot(vi: int, k: int, t: float, mat: float) -> Vector2:
 	var ph := float(h % 628) / 100.0
 	var spd := 0.35 + float(h % 40) / 100.0
 	var x := foot.x + (float((h / 3) % 2001) / 1000.0 - 1.0) * span * 0.7 + sin(t * spd + ph) * 9.0
+	x = clampf(x, 8.0, SW - 8.0)   # Inside the frame
 	var fl := _floor_y[clampi(int(x), 0, SW - 1)]
 	var y := fl - 5.0 - absf(sin(t * spd * 0.7 + ph)) * (6.0 + mat * 10.0)
 	return Vector2(x, y)
@@ -889,6 +890,8 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 					if float(hh % 100) / 100.0 > (1.0 - up * 0.8) * (0.75 + 0.25 * mat):
 						continue
 					var px := foot.x + side * (hw - float(k) * 1.5 + float((hh / 100) % 3))
+					if px < 0.0 or px + 2.0 > SW:
+						continue
 					var cc: Color = [Color("#6fb54a"), Color("#d77aa5"), Color("#8a3f7a")][(hh / 1000) % 3]
 					if (hh / 17) % 5 == 0:
 						cc = Color("#f2d230")   # Yellow sulphur growth
@@ -943,6 +946,7 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 		var lag := _mat_spot(prey % nv, prey, _time - 0.9, mat)
 		var ang := _time * 1.7 + float(q) * 2.1
 		var pos := lag + Vector2(cos(ang) * 9.0, sin(ang) * 4.0)
+		pos.x = clampf(pos.x, 10.0, SW - 10.0)
 		pos.y = minf(pos.y, _floor_y[clampi(int(pos.x), 0, SW - 1)] - 5.0)
 		_org_sprite(r, sc, ptex, pos, 0.0, 1.0, 1.0, Vector2(-sin(ang) * 9.0, cos(ang) * 4.0).angle(), 1.0)
 

@@ -37,6 +37,7 @@ const READOUT_INTERVAL := 0.25
 const CAMERA_TILT_DEG := 12.0      ## Default view: just above the equator, poles up
 const MIN_ZOOM := 1.4
 const MAX_ZOOM := 120.0
+const START_ZOOM := 3.2
 const PREVIEW_SPEED := 4.0 * 3600.0    ## Setup preview: 4 simulated hours per second
 const START_SPEED := 3600.0            ## Clock speed when a planet is locked in
 ## Fastest on-screen turning (rad/s) for the spin and each orbit. Faster than
@@ -46,6 +47,8 @@ const DRAG_SENSITIVITY := 0.005    ## Radians of view rotation per pixel dragged
 ## Where the year starts: the star 20° before the spring equinox, which puts it
 ## to the right of and slightly in front of the planet in the default view.
 const START_SUN_LONGITUDE_DEG := -20.0
+
+const LIFE_LAG_NOTE_YR := 1.0e7        ## Say so when life is this far behind the clock (or 2%)
 
 ## Tsunamis: waves are played in their own time (a crossing of the ocean takes
 ## about WAVE_CROSSING_S real seconds, whatever the planet clock does). Natural
@@ -96,8 +99,6 @@ var _overlay: BiosphereOverlay
 var _life_panel: LifePanel
 var _flat_view: CrossSectionView  ## 2D side view / world map (F)
 var _terrain_elev := PackedFloat32Array()  ## Elevation (km) of every terrain vertex
-var _life_throttled := false      ## Evolution held the clock back this frame
-var _effective_speed := 0.0       ## Smoothed sim seconds per real second
 var _terrain_shown := -1          ## Biosphere terrain_version drawn on the mesh
 var _terrain_cooldown := 0.0      ## Seconds until the mesh may be rebuilt again
 
@@ -117,7 +118,7 @@ var _mouse_on_planet := false     ## The pointer is over the 3D view, not a pane
 var _regen_countdown := -1.0
 var _tide_timer := 0.0
 var _readout_timer := 0.0
-var _zoom := 3.2                   ## Camera distance in planet radii
+var _zoom := START_ZOOM            ## Camera distance in planet radii
 var _land_fraction := 0.0
 var _tide_interval := TIDE_INTERVAL
 
@@ -227,7 +228,7 @@ func _ready() -> void:
 	_panel.hazard_rate_changed.connect(func(m: float) -> void:
 		_hazard_rate = m
 		if _biosphere != null and _biosphere.hazards != null:
-			_biosphere.hazards.rate_mult = m
+			_biosphere.hazards.rate_mult = m * _bio_cfg.hazard_rate_scale
 	)
 
 	_bio_cfg = load(BIOSPHERE_CONFIG)
@@ -264,9 +265,6 @@ func _process(delta: float) -> void:
 			# Evolution runs in fixed ticks within a frame budget. The planet
 			# clock never waits for it: if it can't keep up, life skips ahead.
 			_biosphere.advance(dt_sim / PlanetConfig.YEAR_S, _time_scale / PlanetConfig.YEAR_S)
-			_life_throttled = false
-		if delta > 0.0:
-			_effective_speed = lerpf(_effective_speed, dt_sim / delta, 0.1)
 		_sim_time += dt_sim
 		_evolve(dt_sim)
 		if _biosphere != null:
@@ -300,8 +298,6 @@ func _process(delta: float) -> void:
 			var note := ""
 			if _paused:
 				note = "Paused"
-			elif _life_throttled:
-				note = "Evolution can't keep up at this speed, so the clock runs at about %s." % TimeFormat.speed(_effective_speed)
 			elif _motion_slowed:
 				note = "Spin and orbits are too fast to show at this speed, so they're drawn slowed down. The physics runs at full speed."
 			_panel.set_clock(TimeFormat.clock(_sim_time), note)
@@ -361,6 +357,7 @@ func _lock_in() -> void:
 	_sim_time = 0.0
 	_paused = false
 	_time_scale = START_SPEED
+	_hazard_rate = 1.0  # Where the new panel's slider starts
 	_events.clear()
 	_panel.show_running(_initial, _time_scale, _paused)
 	_log_event("Planet locked in. Day length %s, average temperature %s. Climate: %s." % [
@@ -381,6 +378,7 @@ func _new_planet() -> void:
 		m.queue_free()
 	_moons.clear()
 	_reset_year()
+	_zoom = START_ZOOM
 	_panel.show_setup(cfg)
 	_regenerate_planet()
 
@@ -429,7 +427,9 @@ func _input(event: InputEvent) -> void:
 		return
 	match event.keycode:
 		KEY_ESCAPE:
-			if _flat_view.visible and _hazard_armed.is_empty():
+			if _hazard_armed.is_empty() and _life_panel.close_top():
+				pass  # A card, picture or tree lies over everything else
+			elif _flat_view.visible and _hazard_armed.is_empty():
 				if _flat_view.close_up_species >= 0:
 					_flat_view.show_close_up(-1)
 				elif _flat_view.mode == CrossSectionView.Mode.CELL:
@@ -583,6 +583,11 @@ func _update_climate(fresh: bool) -> void:
 	var glacial = _biosphere.glacial if (_biosphere != null and _phase == Phase.RUNNING) else null
 	if glacial != null:
 		glacial.apply(cfg)
+	if _biosphere != null and _phase == Phase.RUNNING:
+		# Life, rocks and volcanoes change the air.
+		cfg.o2_percent = _biosphere.o2_percent
+		cfg.co2_percent = _biosphere.co2_percent
+		cfg.ch4_ppm = _biosphere.ch4_ppm
 	if fresh or _insolation.is_empty() or glacial != null:
 		_insolation = Climate.insolation_table(cfg)
 	var prev := -1.0 if (fresh or _climate.is_empty()) else float(_climate["t_global"])
@@ -632,7 +637,7 @@ func _start_life() -> void:
 		mat.set_shader_parameter("life_tex", _overlay.texture)
 	_life_panel.visible = true
 	if _biosphere.hazards != null:
-		_biosphere.hazards.rate_mult = _hazard_rate
+		_biosphere.hazards.rate_mult = _hazard_rate * _bio_cfg.hazard_rate_scale
 	_terrain_shown = _biosphere.terrain_version
 	if _biosphere.plates != null:
 		_log_event("%d tectonic plates drift at %.0f–%.0f cm per year." % [_biosphere.plates.plate_count,
@@ -661,8 +666,8 @@ func _stop_life() -> void:
 	cfg.aerosol_tau = 0.0
 	cfg.glacial_ice = 0.0
 	_disarm_hazard()
-	_life_throttled = false
-	_life_panel.set_tree_visible(false)
+	_tsunami = null  # Built for this planet's size and gravity
+	_life_panel.reset()
 	_life_panel.visible = false
 	for mat in [_planet_mat, _ocean.shader_material]:
 		mat.set_shader_parameter("life_mix", 0.0)
@@ -723,8 +728,6 @@ func _update_life_view() -> void:
 	var b := _biosphere
 	var status: String
 	if b.has_life():
-		# One clock only: the panel clock (_sim_time) is the evolution time, kept
-		# within two ticks of the life on the planet (Biosphere.lag_years()).
 		status = "%d living species." % b.living_species()
 	elif b.origins > 0:
 		status = "All life is extinct."
@@ -734,8 +737,10 @@ func _update_life_view() -> void:
 	else:
 		status = "Lifeless, waiting for life to start at a vent in liquid water."
 	var note := ""
-	if _life_throttled:
-		note = "Evolution sets the pace: the clock is held back to about %s." % TimeFormat.speed(_effective_speed)
+	var behind := _sim_time / PlanetConfig.YEAR_S - b.year
+	if behind > maxf(LIFE_LAG_NOTE_YR, 0.02 * b.year):
+		note = "Evolution can't keep up with the clock: life is %s behind it. A slower speed skips less." % TimeFormat.duration(
+				behind * PlanetConfig.YEAR_S)
 	var stats := "Species ever: %d (%d extinct)\nTotal biomass: %.2f\nOrigins of life: %d" % [
 			b.reg.count, b.reg.count - b.living_species(), b.total_biomass, b.origins]
 	_life_panel.set_status(status, note, stats)
@@ -758,6 +763,9 @@ func _haze_now() -> float:
 func _arm_hazard(kind: String, level: int) -> void:
 	if _phase != Phase.RUNNING or _biosphere == null or _biosphere.hazards == null:
 		return
+	# The click has to land on the globe: clear away what covers it.
+	_flat_view.close()
+	_life_panel.set_tree_visible(false)
 	_hazard_armed = {"kind": kind, "level": level}
 	var what := {"impact": "an asteroid to hit", "volcano": "a volcano to erupt", "tsunami": "an earthquake to start a tsunami",
 			"wildfire": "a wildfire to start", "hurricane": "a hurricane to form (on the sea) or strike (on land)",

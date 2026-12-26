@@ -165,7 +165,7 @@ extinctions.
 **Time.** Evolution runs in ticks (100,000 years when headless; in the app 1,000 years to
 2 Myr depending on the clock speed), separate from the frame rate, within `frame_budget_ms` per frame (a tick can
 pause mid-way and resume next frame). When it can't keep up with the chosen
-speed, the clock slows to match and the panel says so: at full speed expect
+speed, the clock runs on, life falls behind it and the Life panel says by how much. Expect
 roughly 0.3–2 million years per second depending on how much life there is
 and the machine (slower in the browser). Runs are reproducible: the same
 planet, config and `rng_seed` give the same history.

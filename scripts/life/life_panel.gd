@@ -195,13 +195,14 @@ func _build_tree_popup() -> void:
 	var title := Label.new()
 	title.text = "Family tree of life"
 	title.add_theme_font_size_override("font_size", 18)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(title)
 	var hint := Label.new()
-	hint.text = "   time ↑   ·   faded: extinct   ·   wheel: zoom, drag: pan, click: details & rename, double-click: see it in 2D, double-click a 3D picture: enlarge"
+	hint.text = "time ↑   ·   faded: extinct   ·   wheel: zoom, drag: pan, click: details & rename, double-click: see it in 2D, double-click a 3D picture: enlarge"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.55)
-	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar.add_child(hint)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # Or it stretches the tree over the right panel
+	col.add_child(hint)
 	var close := Button.new()
 	close.text = "Close"
 	close.focus_mode = Control.FOCUS_NONE
@@ -444,6 +445,28 @@ func set_tree_visible(on: bool) -> void:
 	if on and _b != null:
 		_tree.refresh(_b)
 		_tree_age = 0.0
+
+
+## Closes whatever is open on top (species card, 3D picture, family tree), one per
+## call. Returns false if nothing was.
+func close_top() -> bool:
+	if _rename_box.visible:
+		close_rename()
+	elif _viewer.visible:
+		_viewer.close_viewer()
+	elif _tree_popup.visible:
+		set_tree_visible(false)
+	else:
+		return false
+	return true
+
+
+## For a new planet: closes everything and drops the limbs filter, which would hide
+## all of its (limbless) early life.
+func reset() -> void:
+	set_tree_visible(false)
+	_limbs_btn.set_pressed_no_signal(false)
+	_limbs_btn.visible = false
 
 
 func _process(delta: float) -> void:
