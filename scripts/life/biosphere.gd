@@ -57,6 +57,7 @@ const FULL_DETAIL_TICKS := 20.0
 ## differ from every species, so each would become a new one in every pass.
 const MAX_GROWTH := 1.0e30
 const HISTORY_MAX := 1200
+const LEAP_TILES := 12           ## Tiles a lineage helped to limbs starts on (see leap_to_limbs)
 const SEA_LEVEL_STEP_M := 10.0   ## Sea level moves the tiles' coastlines in steps this big
 const VENT_MAT_GROW_YEARS := 3000.0
 const VENT_MAT_FADE_YEARS := 15000.0
@@ -350,6 +351,16 @@ func _next_tick_years(years_per_second: float) -> float:
 ## How far life is behind the planet clock (years), counting the tick in progress.
 func lag_years() -> float:
 	return _pending
+
+
+## Whether no tick is half done (life can be read or changed safely).
+func is_idle() -> bool:
+	return _phase == Phase.IDLE
+
+
+## Life owes the clock only the years up to clock_year: drops any further backlog.
+func sync_to(clock_year: float) -> void:
+	_pending = maxf(clock_year - year, 0.0) + (0.0 if is_idle() else _dt)
 
 
 ## Events since the last call (plain sentences), oldest first.
@@ -894,6 +905,85 @@ func _try_engulfing() -> void:
 	if not _milestones.has("eaters"):
 		_milestones["eaters"] = true
 		_events.append("The first eater: a complex cell stopped making its own food and lives by swallowing others (%s)." % reg.name_of(id))
+
+
+## The most abundant living animal with a body and limbs, or -1.
+func limbed_animal() -> int:
+	var best := -1
+	for id in reg.living:
+		if SpeciesTraits.is_limbed_animal(reg.traits[id]["tiers"]) \
+				and (best < 0 or reg.biomass[id] > reg.biomass[best]) and slot_species.has(id):
+			best = id
+	return best
+
+
+## Not natural evolution: a living lineage grows a many-celled body with limbs in a single
+## leap. Only for the player's "skip to creatures with limbs", when evolution takes too long.
+## It starts where its parent lives with the most to eat. Returns the new species, or -1
+## if there is nothing alive to start from. Call only when is_idle().
+func leap_to_limbs() -> int:
+	var host := -1
+	var host_score := 0.0
+	var foods := PackedFloat32Array()   # Per slot: what an eater there would find
+	foods.resize(slot_species.size())
+	var totals := {}                    # Species -> how well its populations would do
+	for t in grid.count:
+		var food := 0.0
+		for i in range(t * slots, (t + 1) * slots):
+			if slot_species[i] >= 0:
+				food += slot_biomass[i] * (1.0 - Genome.metabolism_shares(slot_genome, i * G).z)
+		for i in range(t * slots, (t + 1) * slots):
+			var id := slot_species[i]
+			if id < 0 or slot_genome[i * G + Genome.PLASTID] > 0.5:
+				continue
+			foods[i] = food
+			# Complex cells and those that already live by eating are the closest.
+			var near := 0.2 + slot_genome[i * G + Genome.EUKARYOTE] + Genome.metabolism_shares(slot_genome, i * G).z
+			totals[id] = float(totals.get(id, 0.0)) + food * near
+			if totals[id] > host_score:
+				host_score = totals[id]
+				host = id
+	if host < 0:
+		return -1
+	var homes: Array = []
+	for i in slot_species.size():
+		if slot_species[i] == host and foods[i] > 0.0:
+			homes.append(i)
+	homes.sort_custom(func(a: int, b: int) -> bool: return foods[a] > foods[b])
+	var new_id := -1
+	var used := {}
+	for h: int in homes:
+		var t := h / slots
+		if used.has(t):
+			continue
+		var target := _slot_for_newcomer(t, h, -1)
+		if target < 0:
+			continue
+		used[t] = true
+		var o := target * G
+		Genome.copy(slot_genome, h * G, slot_genome, o)
+		Genome.stick(slot_genome, o)
+		slot_genome[o + Genome.HETERO] = 0.9
+		slot_genome[o + Genome.CHEMO] = 0.0
+		slot_genome[o + Genome.PHOTO] = 0.0
+		slot_genome[o + Genome.OXYGENIC] = 0.0
+		slot_genome[o + Genome.DIET] = 0.05
+		slot_genome[o + Genome.EUKARYOTE] = maxf(slot_genome[o + Genome.EUKARYOTE], 0.8)
+		slot_genome[o + Genome.BODY_SIZE] = 0.72
+		slot_genome[o + Genome.SYMMETRY] = 0.9
+		slot_genome[o + Genome.LIMBS] = 0.75
+		if new_id < 0:
+			new_id = reg.add(host, year, slot_genome, o, rng)
+			_record_birth(new_id, t)
+			_count_newcomer(new_id, 0.0)
+			reg.tiles[new_id] = 0
+		slot_species[target] = new_id
+		slot_biomass[target] = clampf(foods[h] * 0.1, 0.01, 0.05)
+		reg.biomass[new_id] += slot_biomass[target]
+		reg.tiles[new_id] += 1
+		if used.size() >= LEAP_TILES:
+			break
+	return new_id
 
 
 ## Goes (one per million years) missed since one fell due, at most what this tick covers.

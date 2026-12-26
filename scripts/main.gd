@@ -57,6 +57,12 @@ const LIFE_SLOW_FRAME_S := 0.037       ## Frames longer than this (under ~27 fps
 const LIFE_LAG_NOTE_YR := 1.0e7        ## Say so when life is this far behind the clock (or 2%),
 const LIFE_LAG_NOTE_S := 3.0           ## and more than this many seconds of viewing at the current speed
 
+## "Skip to creatures with limbs": evolution sets the pace of the clock, in long ticks.
+const SKIP_AHEAD_YR := 1.0e7           ## Years evolution is given at a time (ticks are half of it or less)
+const SKIP_BUDGET_MS := 80.0           ## Evolution's share of each frame
+const SKIP_HELP_S := 45.0              ## Real seconds before evolution is helped to limbs
+const SKIP_GIVE_UP_S := 240.0          ## ... and before a planet where nothing lives is given up
+
 ## Tsunamis: waves are played in their own time (a crossing of the ocean takes
 ## about WAVE_CROSSING_S real seconds, whatever the planet clock does). Natural
 ## tsunamis are only started when the clock is slow enough to watch them.
@@ -99,6 +105,9 @@ var _life_ms := 0.0               ## Evolution's time budget this frame (ms), se
 var _was_slow := false
 var _time_scale := START_SPEED    ## Simulated seconds per real second
 var _paused := false
+var _skipping := false            ## Skipping ahead to creatures with limbs
+var _skip_s := 0.0                ## Real seconds since the skip began
+var _speed_before_skip := START_SPEED
 var _sim_time := 0.0
 var _spin_angle := 0.0            ## Planet rotation (kept in double precision)
 var _motion_slowed := false
@@ -258,9 +267,12 @@ func _ready() -> void:
 	_panel.new_planet_requested.connect(_new_planet)
 	_panel.speed_changed.connect(_set_speed)
 	_panel.speed_stepped.connect(_step_speed)
-	_panel.pause_toggled.connect(func(p: bool) -> void:
-		_paused = p
-		_panel.set_time_state(_time_scale, _paused)
+	_panel.pause_toggled.connect(_set_paused)
+	_panel.skip_toggled.connect(func(on: bool) -> void:
+		if on:
+			_start_skip()
+		else:
+			_stop_skip()
 	)
 	_panel.view_reset.connect(func() -> void: _view_basis = _default_view())
 	_panel.follow_toggled.connect(_set_follow)
@@ -316,12 +328,19 @@ func _process(delta: float) -> void:
 			# Evolution runs in ticks within a frame budget. The planet clock
 			# never waits for it: ticks get as long as this machine needs to keep up.
 			var speed := _time_scale / PlanetConfig.YEAR_S
-			_biosphere.advance(dt_sim / PlanetConfig.YEAR_S, speed, _life_budget(delta, speed))
+			if _skipping:
+				# The clock goes as far as life gets, instead of life following the clock.
+				_biosphere.advance(maxf(SKIP_AHEAD_YR - _biosphere.lag_years(), 0.0), speed, SKIP_BUDGET_MS)
+				dt_sim = maxf(_biosphere.year * PlanetConfig.YEAR_S - _sim_time, 0.0)
+			else:
+				_biosphere.advance(dt_sim / PlanetConfig.YEAR_S, speed, _life_budget(delta, speed))
 		_sim_time += dt_sim
 		_evolve(dt_sim)
 		if _biosphere != null:
 			for e in _biosphere.take_events():
 				_log_event(e)
+		if _skipping:
+			_check_skip(delta)
 	_update_hazards(delta)
 	_terrain_cooldown -= delta
 	if _biosphere != null and _biosphere.plates != null \
@@ -351,6 +370,8 @@ func _process(delta: float) -> void:
 			var note := ""
 			if _paused:
 				note = "Paused"
+			elif _skipping:
+				note = "Skipping ahead until an animal with a body and limbs lives…"
 			elif _motion_slowed:
 				note = "Spin and orbits are too fast to show at this speed, so they're drawn slowed down. The physics runs at full speed."
 			_panel.set_clock(TimeFormat.clock(_sim_time), note)
@@ -425,6 +446,7 @@ func _lock_in() -> void:
 	_phase = Phase.RUNNING
 	_sim_time = 0.0
 	_paused = false
+	_skipping = false
 	_time_scale = START_SPEED
 	_hazard_rate = 1.0  # Where the new panel's slider starts
 	_events.clear()
@@ -452,7 +474,61 @@ func _new_planet() -> void:
 	_regenerate_planet()
 
 
+func _set_paused(on: bool) -> void:
+	_stop_skip()
+	_paused = on
+	_panel.set_time_state(_time_scale, _paused)
+
+
+## Runs ahead to the first animal with a body and limbs (or shows it, if one lives already).
+func _start_skip() -> void:
+	if _phase != Phase.RUNNING or _biosphere == null or _skipping:
+		return
+	_skipping = true
+	_skip_s = 0.0
+	_speed_before_skip = _time_scale
+	_time_scale = ControlPanel.MAX_SPEED
+	_paused = false
+	_panel.set_skipping(true)
+	_panel.set_time_state(_time_scale, _paused)
+	_check_skip(0.0)
+
+
+## Back to the speed from before the skip.
+func _stop_skip() -> void:
+	if not _skipping:
+		return
+	_skipping = false
+	_time_scale = _speed_before_skip
+	if _biosphere != null:
+		_biosphere.sync_to(_sim_time / PlanetConfig.YEAR_S)
+	_panel.set_skipping(false)
+	_panel.set_time_state(_time_scale, _paused)
+
+
+## Ends the skip once there is a creature with limbs, helping evolution after a while.
+func _check_skip(delta: float) -> void:
+	_skip_s += delta
+	if not _biosphere.is_idle():
+		return
+	var id := _biosphere.limbed_animal()
+	if id < 0 and _skip_s >= SKIP_HELP_S:
+		id = _biosphere.leap_to_limbs()
+		if id >= 0:
+			_log_event("Evolution got a helping hand from the skip: %s grew a body and limbs in a single leap, which nature would have taken far longer over." % _biosphere.reg.name_of(id))
+	if id >= 0:
+		_log_event("Skipped to a creature with a body and limbs: %s." % _biosphere.reg.name_of(id))
+		_set_paused(true)
+		_index_view.close_index()
+		_life_panel.set_tree_visible(false)
+		_show_species_2d(id)
+	elif _skip_s >= SKIP_GIVE_UP_S:
+		_log_event("Stopped skipping: nothing lives on this planet that could grow limbs.")
+		_set_paused(true)
+
+
 func _set_speed(v: float) -> void:
+	_stop_skip()
 	_time_scale = clampf(v, 1.0, ControlPanel.MAX_SPEED)
 	_panel.set_time_state(_time_scale, _paused)
 
@@ -510,8 +586,7 @@ func _input(event: InputEvent) -> void:
 			else:
 				_disarm_hazard()
 		KEY_SPACE:
-			_paused = not _paused
-			_panel.set_time_state(_time_scale, _paused)
+			_set_paused(not _paused)
 		KEY_F when not _index_view.visible:   # (it covers the views)
 			_cycle_flat_view()
 		KEY_ENTER, KEY_KP_ENTER:
@@ -753,6 +828,7 @@ func _show_drifted_terrain() -> void:
 
 
 func _stop_life() -> void:
+	_stop_skip()
 	if _flat_view != null:
 		_flat_view.close()
 	_end_tsunami(true)
@@ -916,7 +992,7 @@ func _update_hazards(delta: float) -> void:
 	hz.clock_year = _sim_time / PlanetConfig.YEAR_S
 	if _paused:
 		_drain_biosphere_events()
-	hz.visual_ok = _time_scale <= TSUNAMI_MAX_CLOCK and not _tsunami_live and not _paused
+	hz.visual_ok = _time_scale <= TSUNAMI_MAX_CLOCK and not _tsunami_live and not _paused and not _skipping
 	for f in hz.flashes:
 		var fx := HazardFlash.new()
 		_planet_pivot.add_child(fx)

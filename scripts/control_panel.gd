@@ -11,6 +11,7 @@ signal new_planet_requested
 signal speed_changed(sim_seconds_per_second: float)
 signal pause_toggled(paused: bool)
 signal speed_stepped(direction: int)  ## -1 slower preset, +1 faster preset
+signal skip_toggled(on: bool)          ## Skip ahead to the first creatures with limbs, or stop skipping
 signal view_reset
 signal follow_toggled(on: bool)
 signal hazard_requested(kind: String, level: int)  ## "impact", "volcano", "tsunami", "wildfire", "hurricane", "flood", "drought", "blizzard" or "landslide": then click the planet
@@ -52,6 +53,7 @@ var _speed_label: Label
 var _speed_slider: HSlider
 var _preset_buttons: Array = []
 var _pause_btn: Button
+var _skip_btn: Button
 const IMPACT_SIZES := ["Small, 100 m", "City-killer, 500 m", "Large, 2 km", "Dinosaur-killer, 10 km", "Giant, 50 km"]
 const VOLCANO_SIZES := ["VEI 4 (Eyjafjallajökull)", "VEI 5 (Mount St Helens)", "VEI 6 (Pinatubo)",
 		"VEI 7 (Tambora)", "VEI 8 (Toba supervolcano)", "Flood basalt (Siberian Traps)"]
@@ -111,6 +113,12 @@ func set_time_state(speed: float, paused: bool) -> void:
 		_preset_buttons[i].set_pressed_no_signal(on)
 	_pause_btn.set_pressed_no_signal(paused)
 	_pause_btn.text = "Resume" if paused else "Pause"
+
+
+func set_skipping(on: bool) -> void:
+	if is_instance_valid(_skip_btn):
+		_skip_btn.set_pressed_no_signal(on)
+		_skip_btn.text = "Stop skipping" if on else "Skip to creatures with limbs »"
 
 
 ## lines: newest last.
@@ -411,6 +419,14 @@ func _build_running() -> void:
 	faster.pressed.connect(func() -> void: speed_stepped.emit(1))
 	transport.add_child(faster)
 	box.add_child(transport)
+
+	_skip_btn = Button.new()
+	_skip_btn.toggle_mode = true
+	_skip_btn.focus_mode = Control.FOCUS_NONE
+	_skip_btn.tooltip_text = "Runs evolution as fast as this machine can until an animal with a body and limbs lives, then pauses and shows it.\nIf that takes too long, evolution gets a helping hand (the event log says so)."
+	_skip_btn.toggled.connect(func(on: bool) -> void: skip_toggled.emit(on))
+	box.add_child(_skip_btn)
+	set_skipping(false)
 
 	_note_label = Label.new()
 	_note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

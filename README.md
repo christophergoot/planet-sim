@@ -81,6 +81,12 @@ evolution*).
   climate and, once it exists, evolution) sets the top speed: at 20 Myr/s
   evolution takes fewer, longer steps when the machine needs it, so life stays within a second or
   two of the clock; the clock itself is never held back.
+- **Skip to creatures with limbs »** (under the speed buttons) runs evolution as fast
+  as the machine can until an animal with a body and limbs lives, then pauses and
+  opens the 2D scene of the cell it lives in, with it ringed. Such animals are rare and can
+  take billions of years, so after 45 seconds evolution gets a **helping hand**: a living
+  lineage grows a body and limbs in one leap (the event log says when that happened).
+  **Stop skipping**, pausing or picking a speed ends the skip early.
 - **« Hide panel** at the top of the left panel tucks it away to give the planet more
   room; the **»** button in the corner brings it back.
 - **Events** logs what happened and when: moons torn apart, tidal lock.
@@ -654,6 +660,13 @@ godot --headless -s tools/scene_smoke.gd
 ```
 
 runs the real scene at top speed with life starting at once.
+
+```bash
+godot --headless -s tools/skip_check.gd -- 1 15
+```
+
+skips to creatures with limbs on random planet 1 (helping evolution after 15 s) and fails unless
+it ends paused on a living one.
 
 ```bash
 godot --headless -s tools/cell_sheet.gd -- cell_sheet.png 8 2
