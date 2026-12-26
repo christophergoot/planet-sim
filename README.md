@@ -75,7 +75,7 @@ evolution*).
   second**, plus a log slider for anything in between, and pause.
   **F** (once the planet is running) cycles the globe, a 2D side view (a slice
   through the planet at one latitude, moved with Up/Down, showing
-  sea floor, land, sea level and the life on each cell) and a flat 2D world map. In both 2D views the mouse wheel zooms and dragging pans, down to single cells (the map draws every cell as its own polygon, outlined once zoomed in). Double-click a map cell (or press **Enter** over it) to step inside: a side-on pixel-art scene of that cell, with sea floor or land, hydrothermal vents with glowing lava veins and bubbles in the sea, and its creatures drifting about as round cells (more biomass, more of them). Once life exists, active vents grow a **mat** of chemosynthetic microbes (the vent's plants; it spreads over a few thousand years and withers as the vent fades). The scene shows it as green strands around the chimneys, with small grazers cropping it and larger predators chasing the grazers (more mat, more of both); the map tints mat-covered sea floor green. **Esc** steps back out (cell, then map, then globe).
+  sea floor, land, sea level and the life on each cell) and a flat 2D world map. In both 2D views the mouse wheel zooms and dragging pans, down to single cells (the map draws every cell as its own polygon, outlined once zoomed in). Double-click a map cell (or press **Enter** over it) to step inside: a side-on pixel-art scene of that cell, with sea floor or land, hydrothermal vents with glowing lava veins and bubbles in the sea, and its creatures moving about (more biomass, more of them). Single-celled species are round cells; as lineages evolve bodies they turn into pixel-art colonies, worms, jellies, swimmers, walkers, tube worms and plants, wearing the features they have evolved. **Click a creature** for a big cutaway with its insides labelled (click again or **Esc** to close). Once life exists, active vents grow a **mat** of chemosynthetic microbes (the vent's plants; it spreads over a few thousand years and withers as the vent fades). The scene shows it as green strands around the chimneys, with small grazers cropping it and larger predators chasing the grazers (more mat, more of both); the map tints mat-covered sea floor green. **Esc** steps back out (cell, then map, then globe).
   Keyboard: **Space** pauses, **[** / **]** (or **−** / **+**) step to the next
   slower or faster preset. The living-planet simulation (plate tectonics,
   climate and, once it exists, evolution) sets the top speed: 20 Myr/s is about
@@ -207,9 +207,15 @@ planet, config and `rng_seed` give the same history.
   capacity, UV tolerance costs energy, and photosynthesis competes with
   chemosynthesis for the same energy budget.
 
+**Eating.** Species can also live off the other life on their tile (the
+heterotrophy gene): grazers off whatever makes its own food, hunters (the diet
+gene) off the eaters. An eater can never outweigh its food, it does better with
+oxygen, size, a front end and limbs, and what it eats becomes scarcer unless it
+has grown a shell or spikes. Eaters with many-celled bodies are the sim's
+animals; the event log notes the first ones.
+
 Life changes the air (O2, CO2, CH4: see *Chemistry* below). Not modelled yet
-(planned): consumers and food webs, multicellularity, individual creatures, and biome
-colours from pigments.
+(planned): individual creatures, and biome colours from pigments.
 
 ### Plate tectonics
 

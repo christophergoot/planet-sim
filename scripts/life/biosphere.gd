@@ -137,6 +137,10 @@ var _co2_ref := 0.0
 var _t_ref := -1.0
 var _land_ref := 0.0
 var _next_endo_year := 0.0
+var _next_engulf_year := 0.0
+## Genes a body-plan jump can reset (see BiosphereConfig.body_plan_jump).
+## Symmetry is listed twice: a front end is the commonest jump.
+const BODY_PLAN := [Genome.SYMMETRY, Genome.SYMMETRY, Genome.SEGMENTS, Genome.LIMBS]
 var _tau_applied := 0.0       ## Haze (optical depth) the current climate was solved with
 var _hit_mark := PackedInt32Array()   ## Scratch for disturb(): tiles already reached
 var _hit_id := 0
@@ -732,6 +736,62 @@ static func _ppm_text(v: float) -> String:
 	return "%d" % roundi(v) if v >= 10.0 else "%.2f" % v
 
 
+## Rare: a complex cell gives up making its own food and lives by engulfing its
+## neighbours, founding the eaters (grazers first; hunters and animals evolve from
+## them). Small steps cannot get there: half an eater does worse than either way of life.
+func _try_engulfing() -> void:
+	if year < _next_engulf_year:
+		return
+	_next_engulf_year = year + 1.0e6
+	if rng.randf() >= bio.engulfing_chance_per_myr:
+		return
+	var hosts := PackedInt32Array()
+	for i in slot_species.size():
+		if slot_species[i] >= 0 and slot_biomass[i] >= bio.engulfing_min_biomass:
+			var ho := i * G
+			if slot_genome[ho + Genome.EUKARYOTE] >= bio.engulfing_host_eukaryote \
+					and slot_genome[ho + Genome.PLASTID] <= 0.5 \
+					and Genome.metabolism_shares(slot_genome, ho).z < 0.5:
+				hosts.append(i)
+	if hosts.is_empty():
+		return
+	var h := hosts[rng.randi() % hosts.size()]
+	var target := _slot_for_newcomer(h / slots, h, -1)
+	if target < 0:
+		return
+	var o := target * G
+	Genome.copy(slot_genome, h * G, slot_genome, o)
+	slot_genome[o + Genome.HETERO] = 0.9
+	slot_genome[o + Genome.CHEMO] = 0.0
+	slot_genome[o + Genome.PHOTO] = 0.0
+	slot_genome[o + Genome.OXYGENIC] = 0.0
+	slot_genome[o + Genome.DIET] = 0.05
+	var id := reg.add(slot_species[h], year, slot_genome, o, rng)
+	_record_birth(id, h / slots)
+	slot_species[target] = id
+	slot_biomass[target] = minf(slot_biomass[h] * 0.5, 0.05)
+	if not _milestones.has("eaters"):
+		_milestones["eaters"] = true
+		_events.append("The first eater: a complex cell stopped making its own food and lives by swallowing others (%s)." % reg.name_of(id))
+
+
+## A slot on tile t for a new species: a free one, or the smallest population's
+## (never those of a or b). -1 if there is none.
+func _slot_for_newcomer(t: int, a: int, b: int) -> int:
+	var target := -1
+	var smallest := INF
+	for u in slots:
+		var j := t * slots + u
+		if j == a or j == b:
+			continue
+		if slot_species[j] < 0:
+			return j
+		if slot_biomass[j] < smallest:
+			smallest = slot_biomass[j]
+			target = j
+	return target
+
+
 ## Rare: a complex aerobic cell swallows an oxygen-producing microbe on a
 ## shared tile and keeps it as a chloroplast, founding the algae.
 func _try_endosymbiosis() -> void:
@@ -771,20 +831,8 @@ func _try_endosymbiosis() -> void:
 	var h := cands[pick]
 	var m := cands[pick + 1]
 	var t := h / K
-	var base := t * K
 	# A slot for the newcomer: a free one, or displace the smallest that is not the partners.
-	var target := -1
-	var smallest := INF
-	for u in K:
-		var j := base + u
-		if j == h or j == m:
-			continue
-		if slot_species[j] < 0:
-			target = j
-			break
-		if slot_biomass[j] < smallest:
-			smallest = slot_biomass[j]
-			target = j
+	var target := _slot_for_newcomer(t, h, m)
 	if target < 0:
 		return
 	var o := target * G
@@ -920,6 +968,24 @@ func _grow(t0: int, t1: int) -> void:
 	var p_thr: float = bio.photo_threshold
 	var p_span: float = maxf(bio.photo_full - p_thr, 1.0e-3)
 	var a_bonus: float = bio.aerobic_bonus
+	var h_yield: float = bio.hetero_yield
+	var h_thr: float = bio.hetero_threshold
+	var h_span: float = maxf(bio.hetero_full - h_thr, 1.0e-3)
+	var h_hunt: float = bio.hunt_yield
+	var h_press: float = bio.grazing_pressure
+	var h_def: float = bio.grazing_defence
+	var h_size: float = bio.hetero_size_bonus
+	var h_mob: float = bio.hetero_mobility_bonus
+	var h_rare: float = bio.eater_rarity
+	var plan_jump: float = bio.body_plan_jump
+	var plan_size: float = SpeciesTraits.THR["scale"][SpeciesTraits.MULTICELLULAR - 1]
+	var plan_sym: float = SpeciesTraits.THR["symmetry"][0]
+	var eat_s := PackedFloat32Array()     # Per slot: share of its living it makes by eating,
+	var diet_s := PackedFloat32Array()    # and how much of that is meat
+	var guard_s := PackedFloat32Array()   # Per slot: protection by shell or spikes
+	eat_s.resize(K)
+	diet_s.resize(K)
+	guard_s.resize(K)
 	var o2a := clampf(env.o2_percent / maxf(bio.aerobic_o2_full, 1.0e-6), 0.0, 1.0)
 	var o2t: float = clampf(env.o2_percent / maxf(bio.o2_toxic_full, 1.0e-6), 0.0, 1.0) * bio.o2_toxicity
 	var anoxy: float = bio.anoxygenic_yield
@@ -977,6 +1043,26 @@ func _grow(t0: int, t1: int) -> void:
 		var shore_zone := exp(-pow((H - 0.5) / 0.2, 2.0))
 		var h_slack := tidal_slack * shore_zone   # habitat mismatch forgiven across the shore band
 		var ph_k := 1.0 - acid_loss if e_ocean[t] == 1 else 1.0
+		# The food here: growers (plants, microbes) and the eaters themselves (meat).
+		var growers := 0.0
+		var meat := 0.0
+		var graze_m := 0.0   # Biomass of eaters, by what they eat
+		var hunt_m := 0.0
+		for s in K:
+			eat_s[s] = 0.0
+			if sp[base + s] < 0:
+				continue
+			var fo := (base + s) * G
+			var gh := gn[fo + Genome.HETERO]
+			var es := gh / maxf(gn[fo + Genome.CHEMO] + gn[fo + Genome.PHOTO] + gh, 1.0e-6) * clampf((gh - h_thr) / h_span, 0.0, 1.0)
+			var fd := gn[fo + Genome.DIET]
+			var fb := bm[base + s]
+			eat_s[s] = es
+			diet_s[s] = fd
+			growers += fb * (1.0 - es)
+			meat += fb * es
+			graze_m += fb * es * (1.0 - fd)
+			hunt_m += fb * es * fd
 		# Pass A: fitness -> capacity, growth rate, competitive weight, niche position.
 		for s in K:
 			var i := base + s
@@ -1039,7 +1125,8 @@ func _grow(t0: int, t1: int) -> void:
 			var g_euk := gn[o + Genome.EUKARYOTE]
 			var g_rep := gn[o + Genome.REPRO]
 			var g_size := minf(gn[o + Genome.BODY_SIZE], size_cap0 + (1.0 - size_cap0) * g_euk)
-			energy *= (1.0 + a_bonus * (1.0 + euk_boost * g_euk) * ga * o2a) * (1.0 - ga * (1.0 - o2a)) \
+			guard_s[s] = h_def * gate * maxf(f_shl, f_spk)
+			var worth := (1.0 + a_bonus * (1.0 + euk_boost * g_euk) * ga * o2a) * (1.0 - ga * (1.0 - o2a)) \
 					* (1.0 - o2t * (1.0 - ga)) \
 					* (1.0 - euk_cost * g_euk) * (1.0 - pl_cost * g_plast) * (1.0 - vas_c * g_vasc) \
 					* (1.0 - uv_c * g_uv) * (1.0 - rep_c * g_rep) \
@@ -1048,6 +1135,20 @@ func _grow(t0: int, t1: int) -> void:
 					* (1.0 - f_upkeep * gate * (f_spk + f_wng + f_fng + f_nck + f_shl + f_hrn + f_tal + f_coat) / 8.0) \
 					* (1.0 + f_fang_e * f_fng * gate * hetero_share) \
 					* (1.0 - f_coat_h * f_coat * gate * warm)
+			energy *= worth
+			if eat_s[s] > 0.0:
+				# Eating: grazers live off the growers, hunters off the other eaters (not their own
+				# kind). Better eaters catch more, with diminishing returns: never more than the food.
+				var es := eat_s[s]
+				var own := bm[i]
+				var fd := diet_s[s]
+				var food := (1.0 - fd) * maxf(growers - own * (1.0 - es), 0.0) + fd * h_hunt * maxf(meat - own * es, 0.0)
+				# A front end helps catch food from the first many-celled bodies on, well
+				# before the rest of the body plan matters.
+				var chase := smoothstep(gate_lo, plan_size + 0.05, g_size)
+				var skill := h_yield * worth * (1.0 + h_size * g_size) * (1.0 + h_mob * chase * (0.6 * g_sym + 0.4 * g_limb)) \
+						* maxf(1.0 + fx[BodyFeatures.E] + fx[BodyFeatures.H] * hetero_share, 0.05)
+				energy += es * food * skill / (1.0 + skill)
 			# Oxygen released per unit biomass: the oxygenic share of the light energy used.
 			oxy_s[s] = (gp * LN * p_eff * g_oxy / gsum) if g_oxy > 0.5 else 0.0
 			plant_s[s] = 1.0 if (g_plast > 0.5 and e_ocean[t] == 0) else 0.0
@@ -1064,6 +1165,13 @@ func _grow(t0: int, t1: int) -> void:
 						+ fx[BodyFeatures.DRY] * clampf(1.0 - M, 0.0, 1.0), 0.05)
 				cap[s] = ph_k * limbs * (1.0 + shore_bonus * shore_zone) * capscale * energy * exp(-0.5 * (dT * dT + dM * dM + dS * dS + dH * dH) - 3.0 * uv_dmg) \
 						/ ((1.0 + tol_c * g_ttol) * (1.0 + tol_c * g_mtol) * (1.0 + tol_c * g_htol))
+				# Being eaten: worse the more eaters there are for the food.
+				if graze_m + hunt_m > 0.0:
+					var es := eat_s[s]
+					var lost := (1.0 - es) * graze_m / (graze_m + growers + 1.0e-6)
+					var hunters := maxf(hunt_m - bm[i] * es * diet_s[s], 0.0)
+					lost += es * hunters / (hunters + meat + 1.0e-6)
+					cap[s] *= 1.0 - clampf(2.0 * h_press * lost * (1.0 - guard_s[s]), 0.0, 0.95)
 			else:
 				cap[s] = 0.0
 			var r0 := gr * (0.25 + 0.75 * g_rep) * (1.0 - size_gc * g_size * (1.0 - seg_rel * g_seg * gate)) * (1.0 - f_shell_gc * f_shl * gate) * maxf(1.0 + fx[BodyFeatures.G], 0.1)
@@ -1079,7 +1187,7 @@ func _grow(t0: int, t1: int) -> void:
 			# source shares and the habitat zone. Populations that eat the same
 			# thing compete fully, whatever their temperature preferences.
 			var q := s * 4
-			nic[q] = gc / gsum
+			nic[q] = gc / gsum - eat_s[s] * diet_s[s]   # Grazers and hunters do not compete
 			nic[q + 1] = gp / gsum
 			nic[q + 2] = gn[o + Genome.HABITAT_OPT]
 			nic[q + 3] = gn[o + Genome.HETERO] / gsum
@@ -1132,7 +1240,7 @@ func _grow(t0: int, t1: int) -> void:
 			# long steps (rate * years / 1e6 > 1), so allow several (same single draw
 			# as before while it stays under one, so the reference step is unchanged).
 			var events := 0
-			if B > mut_min:
+			if B * (1.0 + h_rare * eat_s[s]) > mut_min:
 				var mp := mut_p * (0.5 + gn[o + Genome.REPRO])
 				events = int(mp)
 				if rng.randf() < mp - events:
@@ -1150,12 +1258,18 @@ func _grow(t0: int, t1: int) -> void:
 						target = j
 						break
 					var bj: float = bm[j] if u < s or (born >> u) & 1 else nxt[u]
+					bj *= 1.0 + h_rare * eat_s[u]   # Few, but at home: eaters are not crowded out for being few
 					if bj < wmin:
 						wmin = bj
 						target = j
 				if target >= 0:
 					Genome.copy(gn, o, gn, target * G)
 					Genome.mutate(gn, target * G, rng, mut_size)
+					if eat_s[s] > 0.5 and gn[target * G + Genome.BODY_SIZE] > plan_size and rng.randf() < plan_jump:
+						# A new body plan in one step (a front end, segments or limbs); selection decides.
+						var part: int = BODY_PLAN[rng.randi() % BODY_PLAN.size()]
+						# Symmetry only ever gains: to radial or two-sided, evenly.
+						gn[target * G + part] = maxf(rng.randf_range(plan_sym, 1.0), gn[target * G + part]) if part == Genome.SYMMETRY else rng.randf()
 					if land_bias > 0.0 and H > 0.25:
 						# Aim at the most landward neighbour (or this tile if it is the shore's top).
 						var lt := t
@@ -1175,7 +1289,7 @@ func _grow(t0: int, t1: int) -> void:
 			if scaled:
 				out_p = 1.0 - pow(1.0 - out_p, f)
 			var out := B * out_p
-			if out >= min_mig:
+			if out * (1.0 + h_rare * eat_s[s]) >= min_mig:
 				var m := _mig_count
 				_mig_count += 1
 				mg_sp[m] = sp[i]
@@ -1224,6 +1338,7 @@ func _migrate(m0: int, m1: int) -> void:
 	var e_salt := env.salinity
 	var min_mig := _min_mig
 	var slack: float = bio.tidal_habitat_slack
+	var rare: float = bio.eater_rarity if bio.hetero_yield > 0.0 else 0.0
 	for m in range(m0, m1):
 		var dest := _mig_tile[m]
 		var mo := m * G
@@ -1232,7 +1347,8 @@ func _migrate(m0: int, m1: int) -> void:
 				/ (0.03 + 0.35 * mg[mo + Genome.HABITAT_TOL])
 		var dS := (e_salt[dest] - mg[mo + Genome.SALT_OPT]) / SALT_WIDTH
 		var amt := _mig_amount[m] * exp(-0.5 * (dH * dH + dS * dS))
-		if amt < min_mig:
+		var clout := 1.0 + rare * Genome.metabolism_shares(mg, mo).z   # Eaters are few; size them by their food
+		if amt * clout < min_mig:
 			continue
 		var id := _mig_species[m]
 		var base := dest * K
@@ -1249,9 +1365,11 @@ func _migrate(m0: int, m1: int) -> void:
 			if sj < 0:
 				if free < 0:
 					free = j
-			elif bm[j] < wmin:
-				wmin = bm[j]
-				weakest = j
+			else:
+				var bj := bm[j] * (1.0 + rare * Genome.metabolism_shares(gn, j * G).z)
+				if bj < wmin:
+					wmin = bj
+					weakest = j
 		if found >= 0:
 			# Gene flow: blend the migrants into the resident population.
 			var go := found * G
@@ -1261,7 +1379,7 @@ func _migrate(m0: int, m1: int) -> void:
 			bm[found] += amt
 			continue
 		var target := free
-		if target < 0 and wmin < amt:
+		if target < 0 and wmin < amt * clout:
 			target = weakest
 		if target < 0:
 			continue
@@ -1475,6 +1593,8 @@ func _census() -> void:
 		_events.append("Life died out: every species is extinct.")
 	if bio.atmosphere_feedback:
 		_try_endosymbiosis()
+	if bio.hetero_yield > 0.0:
+		_try_engulfing()
 	_record_history()
 	_check_milestones(land)
 
@@ -1488,11 +1608,16 @@ func _check_milestones(land_biomass: float) -> void:
 	var photo_bm := 0.0
 	var aerobic_bm := 0.0
 	var land_species_bm := 0.0
+	var animal := -1
 	for id in reg.living:
 		var o := id * G
 		var sh := Genome.metabolism_shares(reg.mean_genome, o)
 		if sh.y > 0.5:
 			photo_bm += reg.biomass[id]
+		elif sh.z > 0.5:
+			if animal < 0 and int(reg.traits[id]["tiers"]["scale"]) >= SpeciesTraits.MULTICELLULAR \
+					and int(reg.traits[id]["tiers"]["trophic"]) == 2:
+				animal = id
 		if reg.mean_genome[o + Genome.AEROBIC] > 0.5:
 			aerobic_bm += reg.biomass[id]
 		if reg.mean_genome[o + Genome.HABITAT_OPT] > 0.55:
@@ -1503,6 +1628,9 @@ func _check_milestones(land_biomass: float) -> void:
 	if aerobic_bm > 0.05 * total_biomass and not _milestones.has("aerobic"):
 		_milestones["aerobic"] = true
 		_events.append("Aerobic life: microbes now burn oxygen for energy.")
+	if animal >= 0 and not _milestones.has("animals"):
+		_milestones["animals"] = true
+		_events.append("The first animals: %s has a many-celled body and lives by eating other life." % reg.name_of(animal))
 	# Land: species adapted to land (not sea life stranded on new coast).
 	if land_biomass > 1.0 and land_species_bm > 1.0 and not _milestones.has("land"):
 		_milestones["land"] = true

@@ -86,6 +86,39 @@ Reference results with the defaults (one tick = 100,000 years):
   weakens that edge.
 - Lower **`dispersal_rate`**. Isolation gives local species time to diverge.
 
+## Eating and animals
+
+Consumers live off the other life on their tile (group **Eating**):
+
+- **`hetero_yield`**: how good a plain eater is at it. With skill *s* it supports
+  *s / (1 + s)* times its food's biomass, so eaters never outweigh their food.
+  Oxygen multiplies the skill. 0 switches eating off.
+- **`hetero_threshold`** / **`hetero_full`**: the heterotrophy gene at which
+  eating starts to work and works fully. Raise them to make eaters appear later.
+- **`hunt_yield`**: how well meat feeds a hunter (diet gene 1) compared with
+  grazing (diet gene 0). Hunters need grazers to live on.
+- **`grazing_pressure`**: how much being eaten costs the prey;
+  **`grazing_defence`**: how much of that a full shell or spikes prevent.
+- **`hetero_size_bonus`** / **`hetero_mobility_bonus`**: extra skill for big
+  complex-celled bodies, and for a front end and limbs. These push eaters toward
+  animal bodies. The front-end bonus works from the first many-celled bodies on
+  (a few mm), which is what makes worms common.
+
+- **`engulfing_chance_per_myr`**, **`engulfing_host_eukaryote`**: how often, and in how
+  complex a cell, eaters arise. It takes a jump: a half-eater does worse than
+  either way of life, so small mutations rarely get there.
+- **`body_plan_jump`**: share of a many-celled eater's mutants whose symmetry
+  rises, or whose segments or limbs change, in one step. This is what turns blobs into jellies,
+  worms and swimmers in good time; selection keeps what works.
+- **`eater_rarity`**: eaters are few by nature, so their numbers count for more when
+  populations are compared by size (being crowded out, mutating, settling on a full
+  tile). At 0 they keep dying out.
+
+The headless run prints `eaters` (species living by eating), `animals` (those with
+many-celled bodies) and `eater mass` (their share of all biomass; about 5-10% is
+healthy). Grazers thin out the first photosynthesisers, so oxygen builds up more
+slowly than with eating switched off.
+
 ## Photosynthesis and land
 
 - **`photo_threshold`** / **`photo_full`** set how much light photosynthesis
@@ -172,9 +205,9 @@ them off). These genes take a fixed 15% share of mutations
 (`Genome.FEATURE_MUTATION_SHARE`), so adding more of them doesn't slow down the
 ecological genes.
 
-With the defaults, life stays single-celled or colonial for 1.5 Gyr and never
-leaves the sea, so these genes stay near zero and descriptions stay
-microbial. To see body plans, lower the gate (e.g.
+With the defaults, the first many-celled animals appear after roughly 1.1 to 1.8 Gyr
+and life hardly leaves the sea, so before that these genes stay near zero and
+descriptions stay microbial. To see body plans sooner, lower the gate (e.g.
 `--set body_gate_lo=0.05,body_gate_hi=0.25`) or make size and land easier.
 
 Describing life never changes it: `species_traits.gd` uses no simulation

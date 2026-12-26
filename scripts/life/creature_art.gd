@@ -12,11 +12,13 @@ const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
 const Genome = preload("res://scripts/life/genome.gd")
 const BodyFeatures = preload("res://scripts/life/body_features.gd")
 const CellTypes = preload("res://scripts/life/cell_types.gd")
+const AnimalArt = preload("res://scripts/life/animal_art.gd")
 
 const OUTLINE := Color(0.03, 0.04, 0.07)
 
 
 static var _cell_sprites := {}
+static var _animal_sprites := {}
 
 
 ## The pixel-art cell sprite the 2D cell view draws for a species (shaded ball with
@@ -50,8 +52,19 @@ static func cell_sprite(r: int, col: Color, type := -1) -> ImageTexture:
 	return tex
 
 
-## Draws that sprite centred at c, filling radius r, in the species' colour.
+## Draws the 2D cell view's picture of a species (its cell, or its animal once it has
+## evolved a body) centred at c, filling radius r.
 static func draw_cell(ci: CanvasItem, reg, id: int, c: Vector2, r: float, alpha := 1.0) -> void:
+	if AnimalArt.form_of(reg, id) != AnimalArt.Form.CELL:
+		var key := "%d|%d" % [reg.get_instance_id(), id]
+		if not _animal_sprites.has(key):
+			if _animal_sprites.size() > 200:
+				_animal_sprites.clear()
+			_animal_sprites[key] = ImageTexture.create_from_image(AnimalArt.render(reg, id, 30.0)["img"])
+		var pic: ImageTexture = _animal_sprites[key]
+		var sz := pic.get_size() * 2.0 * r / maxf(pic.get_width(), pic.get_height())
+		ci.draw_texture_rect(pic, Rect2(c - sz * 0.5, sz), false, Color(1, 1, 1, alpha))
+		return
 	var tex := cell_sprite(8, reg.color(id), CellTypes.type_for(reg, id))
 	ci.draw_texture_rect(tex, Rect2(c - Vector2(r, r) * 1.0, Vector2(r, r) * 2.0), false, Color(1, 1, 1, alpha))
 

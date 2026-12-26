@@ -427,7 +427,9 @@ func _input(event: InputEvent) -> void:
 	match event.keycode:
 		KEY_ESCAPE:
 			if _flat_view.visible and _hazard_armed.is_empty():
-				if _flat_view.mode == CrossSectionView.Mode.CELL:
+				if _flat_view.close_up_species >= 0:
+					_flat_view.show_close_up(-1)
+				elif _flat_view.mode == CrossSectionView.Mode.CELL:
 					_flat_view.leave_cell()
 				else:
 					_flat_view.close()
