@@ -84,7 +84,9 @@ var env                                   ## TileEnvironment (climate per tile);
 var tiles                                 ## TileGrid of the biosphere tiles
 var fuel := Callable()                    ## () -> PackedFloat32Array: plant biomass per tile (invalid = fuel everywhere)
 
-var _hz                                   ## The owning Hazards
+var _hz_ref: WeakRef                      ## Weak, as Hazards holds this object: two strong links would never be freed
+var _hz:                                  ## The owning Hazards
+	get: return _hz_ref.get_ref()
 var _cfg                                  ## PlanetConfig
 var _rng := RandomNumberGenerator.new()
 var _radius_m := 6.371e6
@@ -104,7 +106,7 @@ var _droughts: Array = []                 ## {"dir","r","end","name","log"}: dro
 
 
 func _init(owner, planet_cfg, seed_value: int) -> void:
-	_hz = owner
+	_hz_ref = weakref(owner)
 	_cfg = planet_cfg
 	_radius_m = planet_cfg.radius_m()
 	_rot = clampf(planet_cfg.omega() / EARTH_OMEGA, 0.0, 3.0)

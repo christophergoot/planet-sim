@@ -44,12 +44,12 @@ const SIZE := FEATURE_FIRST + BodyFeatures.COUNT
 
 const NAMES := [
 	"Optimal temperature", "Temperature tolerance", "Moisture preference", "Moisture tolerance",
-	"Salinity preference", "Habitat (ocean → land)", "Habitat tolerance", "UV tolerance",
+	"Salinity preference", "Habitat (ocean to land)", "Habitat tolerance", "UV tolerance",
 	"Chemosynthesis", "Photosynthesis", "Heterotrophy", "Aerobic",
 	"Body size", "Reproduction rate", "Dispersal", "Diet",
 	"Symmetry", "Segments", "Limbs", "Pigment density",
 	"Oxygenic photosynthesis", "Eukaryote", "Chloroplast", "Vascular",
-	"Spikes", "Wings", "Fangs", "Neck length", "Shell", "Horns", "Tail", "Insulation (scales → feathers → fur)",
+	"Spikes", "Wings", "Fangs", "Neck length", "Shell", "Horns", "Tail", "Insulation (scales to feathers to fur)",
 ]
 
 ## Display name of gene i (the table-driven features take theirs from BodyFeatures).

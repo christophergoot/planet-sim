@@ -62,7 +62,7 @@ const FLOOD_SIZES := ["River flood, 150 km", "Great flood, 500 km", "Megaflood, 
 const DROUGHT_SIZES := ["Drought, 2 years", "Megadrought, 30 years"]
 const BLIZZARD_SIZES := ["Blizzard, 400 km", "Great blizzard, 1,000 km", "Polar outbreak, 2,500 km"]
 const LANDSLIDE_SIZES := ["Landslide, 0.05 km³", "Rock avalanche, 1 km³", "Sector collapse, 30 km³",
-		"Submarine megaslide, 1,500 km³"]
+		"Undersea slide, 1,500 km³"]
 const HAZARD_RATES := [0.0, 0.3, 1.0, 3.0, 10.0]
 const HAZARD_RATE_NAMES := ["Off", "Rare", "Earth's rate", "Frequent", "Extreme"]
 
@@ -177,7 +177,11 @@ func _make_panel() -> VBoxContainer:
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 6)
-	scroll.add_child(box)
+	var gutter := MarginContainer.new()   # Keeps the scrollbar off the values
+	gutter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gutter.add_theme_constant_override("margin_right", 6)
+	scroll.add_child(gutter)
+	gutter.add_child(box)
 
 	var title := Label.new()
 	title.text = "Planet Simulator"
@@ -254,7 +258,7 @@ func _build() -> void:
 	_slider(box, "Diameter", 2000, 50000, 100, cfg, "diameter_km", false,
 			_fmt_km, "terrain_moons")
 	_slider(box, "Rotation", 0.00005, 0.05, 0.000001, cfg, "rotation_rpm", true,
-			_fmt_rpm, "")
+			_fmt_rpm, "climate")  # The spin sets the wind and rain belts
 	_slider(box, "Axial tilt (seasons)", 0, 90, 0.5, cfg, "axial_tilt_deg", false,
 			_fmt_deg, "climate")
 
@@ -367,6 +371,7 @@ func _build_running() -> void:
 	_speed_slider.max_value = log(MAX_SPEED) / log(10.0)
 	_speed_slider.step = 0.01
 	_speed_slider.focus_mode = Control.FOCUS_NONE
+	_speed_slider.scrollable = false
 	_speed_slider.value_changed.connect(func(v: float) -> void:
 		speed_changed.emit(minf(pow(10.0, v), MAX_SPEED))
 	)
@@ -446,7 +451,9 @@ func _build_running() -> void:
 	new_btn.text = "New planet…"
 	new_btn.focus_mode = Control.FOCUS_NONE
 	new_btn.pressed.connect(func() -> void: _confirm.popup_centered())
-	box.add_child(new_btn)
+	# Pinned below the scrolling part, where the changing event log can't push it around.
+	_footer.add_child(HSeparator.new())
+	_footer.add_child(new_btn)
 
 	_confirm = ConfirmationDialog.new()
 	_confirm.title = "Start a new planet?"
@@ -518,6 +525,7 @@ func _disaster_controls(box: VBoxContainer) -> void:
 	rate.step = 1
 	rate.value = 2
 	rate.focus_mode = Control.FOCUS_NONE
+	rate.scrollable = false
 	rate.tooltip_text = "How often volcanoes erupt, asteroids hit, great earthquakes strike and fires, storms, floods, droughts, blizzards and landslides happen by themselves."
 	rate.value_changed.connect(func(v: float) -> void:
 		rate_val.text = HAZARD_RATE_NAMES[int(v)]
@@ -535,6 +543,7 @@ func _hazard_row(box: VBoxContainer, title: String, kind: String, sizes: Array, 
 	pick.focus_mode = Control.FOCUS_NONE
 	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pick.clip_text = true
+	pick.add_theme_font_size_override("font_size", 13)   # The longest size name must fit
 	row.add_child(pick)
 	var go := Button.new()
 	go.text = title
@@ -636,6 +645,7 @@ func _slider(parent: Control, title: String, min_v: float, max_v: float, step: f
 	s.max_value = max_v
 	s.step = step
 	s.exp_edit = exp_edit
+	s.scrollable = false  # The wheel scrolls the panel instead of changing the planet
 	s.value = float(_get_val(target, key))
 	val_l.text = fmt.call(s.value)
 	s.value_changed.connect(func(v: float) -> void:

@@ -114,14 +114,27 @@ func playback_rate(crossing_real_s: float) -> float:
 ## energy (short impact waves lose it fast, long earthquake waves slowly).
 func start(elev_km: PackedFloat32Array, damping: float, max_hours: float) -> void:
 	_damp_base = damping
+	eta.fill(0.0)
+	eta_max.fill(0.0)
+	_u.fill(0.0)
+	set_sea_floor(elev_km)
+	elapsed_s = 0.0
+	duration_s = max_hours * 3600.0
+	_steps = 0
+	peak_m = 0.0
+	active = true
+
+
+## The ground has moved under a running wave: carries on over the new sea floor.
+## Water left on what is now land is gone, and the highest-water marks start again.
+func set_sea_floor(elev_km: PackedFloat32Array) -> void:
 	_max_depth = 1.0
 	for v in count:
 		var d := maxf(-elev_km[v] * 1000.0, 0.0)
 		depth_m[v] = d
 		_max_depth = maxf(_max_depth, d)
-	eta.fill(0.0)
-	eta_max.fill(0.0)
-	_u.fill(0.0)
+		eta[v] = clampf(eta[v], -0.9 * d, 4.0 * d)
+		eta_max[v] = maxf(eta[v], 0.0)
 	for v in count:
 		for k in range(_ns[v], _ns[v + 1]):
 			var w := _nb[k]
@@ -130,16 +143,12 @@ func start(elev_km: PackedFloat32Array, damping: float, max_hours: float) -> voi
 			if a <= 0.0 or b <= 0.0:
 				_hl[k] = 0.0
 				_gam[k] = 0.0
+				_u[k] = 0.0
 			else:
 				var h := maxf(0.5 * (a + b), MIN_DEPTH_M)
 				_hl[k] = h * _width[k]
 				_gam[k] = _damp_base + SHALLOW_DAMP * exp(-h / SHALLOW_DEPTH_M)
 	dt_s = CFL * _min_dist / sqrt(_g * _max_depth)
-	elapsed_s = 0.0
-	duration_s = max_hours * 3600.0
-	_steps = 0
-	peak_m = 0.0
-	active = true
 
 
 ## Keeps the simulation going for at least max_hours more (a new source joined in).
