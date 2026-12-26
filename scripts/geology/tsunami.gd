@@ -27,7 +27,7 @@ const CFL := 0.4
 const MIN_DEPTH_M := 5.0
 const SHALLOW_DAMP := 4.0e-4        ## Extra damping (1/s) in water a few metres deep
 const SHALLOW_DEPTH_M := 40.0
-const RUNUP_FACTOR := 2.0           ## Run-up on shore vs the wave height at the coast cell
+const RUNUP_FACTOR := 5.0           ## Run-up on shore vs the wave height at the coast cell
 const RUNUP_PER_HOP := 0.35         ## Run-up left one cell further inland (friction)
 
 var grid: TileGrid
@@ -142,6 +142,11 @@ func start(elev_km: PackedFloat32Array, damping: float, max_hours: float) -> voi
 	active = true
 
 
+## Keeps the simulation going for at least max_hours more (a new source joined in).
+func extend(max_hours: float) -> void:
+	duration_s = maxf(duration_s, elapsed_s + max_hours * 3600.0)
+
+
 ## Adds a disturbance of the water surface.
 ## dir: unit vector to the centre; amp_m: height at the centre; radius_km: its
 ## size; kind: "uplift" (a hump, e.g. seafloor thrust) or "crater" (a hollow
@@ -229,7 +234,7 @@ func _check_finished() -> void:
 
 ## Flooding on land from the highest water seen at the coast, in metres per
 ## vertex (0 = dry). A land cell next to the sea is flooded if the run-up
-## (about twice the wave at the coast) tops the ground there; the ground a
+## (RUNUP_FACTOR times the wave at the coast, as bays and slopes pile it up) tops the ground there; the ground a
 ## coastal plain stands on is lower than its cell's average height, so only a
 ## tenth of the average counts. Two cells further inland get a shrinking share.
 func flood_depths(elev_km: PackedFloat32Array) -> PackedFloat32Array:

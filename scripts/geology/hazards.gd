@@ -36,6 +36,13 @@ extends RefCounted
 ## Wildfires, hurricanes, floods, droughts and blizzards live in
 ## climate_hazards.gd (they need the climate): see there.
 ##
+## Major disasters. With a viewer (`paced`), natural disasters take turns: one
+## becomes a major disaster only when the scene has room for it (`stage_open`),
+## the rest pass in the background with the effects described above. A major
+## disaster, or one started by hand, hits everything within the area it is
+## drawn over, kills far more of it, visibly reshapes the land, leaves a mark on
+## the ground (hazard_scars.gd) and is logged with its death toll.
+##
 ## At high clock speeds a tick spans many events. Small classes are then
 ## sampled as a few weighted "swarms" (the terrain and haze statistics stay
 ## right) and only the individual large events are logged.
@@ -55,6 +62,10 @@ const MAX_SAMPLES := 24              ## Largest number of sampled events per cla
 const LOG_LAMBDA := 0.15             ## Log single events of a kind only if fewer than this many happen per second of viewing
 const DUST_DECAY_YR := 2.0
 const SULPHATE_DECAY_YR := 1.5
+const MAJOR_REACH := 1.5             ## Major disasters: how much further they kill
+const MAJOR_MIN_ANGLE := 0.09        ## ... and the least they reach (radians, about 570 km on Earth)
+const MAJOR_MIN_MORT := 0.35         ## ... and the least share they kill at the centre
+const CONE_KM := {4: 0.4, 5: 0.8, 6: 1.2, 7: 1.8, 8: 2.6}   ## Height a major eruption builds, by VEI
 const QUAKE_MIN_MW := 7.5
 const QUAKE_MAX_MW := 9.6
 
@@ -89,6 +100,10 @@ var flashes: Array = []               ## {"dir","kind","size"}: where to draw a 
 var major_change := false             ## A large change to the terrain: the biosphere should rebuild its tiles
 var co2_pulse := 0.0                  ## % of the air to add (drained by the biosphere)
 var disturbance := Callable()         ## (dir, radius_km, mortality, land, sea): kills life
+var census := Callable()              ## () -> what is alive, and
+var toll_since := Callable()          ## (census) -> what has died since (see Biosphere)
+var paced := false                    ## Someone is watching: natural disasters take turns
+var stage_open := false               ## There is room for a natural major disaster now (set every frame)
 var counts := {"volcano": 0, "impact": 0, "quake": 0, "landslide": 0, "wildfire": 0, "hurricane": 0,
 		"flood": 0, "drought": 0, "blizzard": 0}   ## Events so far (sampled "swarms" count once)
 var climate: ClimateHazards           ## Fires, storms, floods, droughts, blizzards (need attach_climate)
@@ -120,6 +135,7 @@ var _year := 0.0
 var _ref_ready := false
 var _hot_years := 0.0
 var _show_events := false             ## The class being sampled is rare enough to draw each event
+var _manual := false                  ## The event was started by hand
 var _step_dt := 0.0                   ## Length (years) of the step being drawn; 0 for manual events
 
 
@@ -173,7 +189,7 @@ func step(dt_years: float, now: float) -> void:
 		_sample_class(rate * dt_years, func(w: float, single: bool) -> void:
 			_slide_random(c, w, single, rate * horizon <= LOG_LAMBDA))
 	climate.step(dt_years, now, scale, horizon)
-	if visual_ok and tsunami_requests.is_empty():
+	if visual_ok and tsunami_requests.is_empty() and (stage_open or not paced):
 		_natural_quakes(dt_years, scale)
 
 
@@ -214,6 +230,12 @@ func _eruption(v: int, c: Dictionary, w: float, log_it: bool, single: bool, manu
 	var dir := _grid.dirs[v]
 	var depth_km := maxf(-plates.elev[v], 0.0)
 	var volume: float = float(c["vol"]) * w
+	var major := take_stage(single, log_it or (_show_events and vei >= 5))
+	var before := begin_toll(major)
+	log_it = major or (log_it and (not paced or vei >= 8))
+	if major and vei < 9:
+		_build_cone(v, CONE_KM[vei])
+		major_change = true
 	if vei >= 9:
 		_flood_basalt(v, volume)
 		major_change = true
@@ -229,7 +251,7 @@ func _eruption(v: int, c: Dictionary, w: float, log_it: bool, single: bool, manu
 		co2_pulse += CO2_PERCENT_PER_KM3 * volume
 	if single and disturbance.is_valid():
 		var mort := 0.9 if vei < 9 else 0.8
-		disturbance.call(dir, float(c["ash"]), mort, 1.0, 0.25)
+		strike(dir, float(c["ash"]), mort, 1.0, 0.25, major)
 	counts["volcano"] += 1
 	if depth_km < 2.5 and vei >= 6 and single and (manual or visual_ok):
 		# Krakatoa: an eruption or caldera collapse in or beside the sea.
@@ -249,8 +271,8 @@ func _eruption(v: int, c: Dictionary, w: float, log_it: bool, single: bool, manu
 			line += ", a haze that will cool the planet for years."
 		else:
 			line += "."
-		events.append(line)
-	if single and (log_it or (_show_events and vei >= 5)):
+		events.append(line + toll_text(before))
+	if major or (not paced and single and (log_it or (_show_events and vei >= 5))):
 		_flash(dir, "volcano", clampf(float(vei) / 9.0, 0.1, 1.0), _angle(minf(float(c["ash"]), 1200.0) * 0.8))
 
 
@@ -279,12 +301,21 @@ func set_year(y: float) -> void:
 func erupt_at(dir: Vector3, vei: int) -> void:
 	_step_dt = 0.0
 	_show_events = true
+	_manual = true
 	var v := _grid.nearest(dir)
 	for c in VOLCANO_CLASSES:
 		if c["vei"] == vei:
 			_year = maxf(_year, 0.0)
 			_eruption(v, c, 1.0, true, true, true)
-			return
+			break
+	_manual = false
+
+
+## A major eruption's mountain: height_km at the vent, sloping down over the cells around it.
+func _build_cone(v: int, height_km: float) -> void:
+	var r := 1.4 * _spacing_km
+	for u in _disk(v, r):
+		plates.add_relief(u, height_km * (1.0 - _dist_km(_grid.dirs[v], _grid.dirs[u]) / r))
 
 
 func _vei_name(vei: int) -> String:
@@ -355,7 +386,10 @@ func impact(dir: Vector3, d_km: float, speed_kms := -1.0, angle_deg := -1.0, log
 		depth_f = 0.294 * pow(d_f / 1000.0, 0.301) * 1000.0
 	var d_f_km := d_f / 1000.0
 	var depth_f_km := depth_f / 1000.0
-	major_change = major_change or d_f_km >= 20.0
+	var major := take_stage(true, log_it or _show_events)
+	var before := begin_toll(major)
+	log_it = major or (log_it and (not paced or d_km >= 5.0))
+	major_change = major_change or major or d_f_km >= 20.0
 
 	var v := _grid.nearest(dir)
 	var sea_m := maxf(-plates.elev[v] * 1000.0, 0.0)
@@ -365,7 +399,7 @@ func impact(dir: Vector3, d_km: float, speed_kms := -1.0, angle_deg := -1.0, log
 	if ocean:
 		floor_hit = clampf((1.2 - sea_m / maxf(d_tc, 1.0)), 0.0, 1.0)
 	if floor_hit > 0.0:
-		_dig(v, dir, d_f_km, depth_f_km * floor_hit)
+		_dig(v, dir, d_f_km, depth_f_km * floor_hit, major)
 	if d_f_km >= 30.0 and floor_hit > 0.0:
 		for u in _disk(v, d_f_km * 0.5):
 			plates.heat(u, 0.85)    # Melt sheet and fractured rock: a hydrothermal system
@@ -377,7 +411,7 @@ func impact(dir: Vector3, d_km: float, speed_kms := -1.0, angle_deg := -1.0, log
 	if e_mt > 1.0e6:
 		global_land = clampf(0.1 + 0.2 * log(e_mt / 1.0e6) / log(10.0), 0.0, 0.97)
 	if disturbance.is_valid():
-		disturbance.call(dir, kill_km, 1.0, 1.0, 0.5 if not ocean else 1.0)
+		strike(dir, kill_km, 1.0, 1.0, 0.5 if not ocean else 1.0, major)
 		if global_land > 0.0:
 			disturbance.call(dir, -1.0, global_land, 1.0, 0.5)
 
@@ -405,8 +439,8 @@ func impact(dir: Vector3, d_km: float, speed_kms := -1.0, angle_deg := -1.0, log
 			line += " The sky goes dark; about %d%% of life on land is lost." % roundi(global_land * 100.0)
 		elif tau >= 0.3:
 			line += " Dust dims the sun for years."
-		events.append(line)
-	if log_it or _show_events:
+		events.append(line + toll_text(before))
+	if major or (not paced and (log_it or _show_events)):
 		_flash(dir, "impact", clampf(0.25 + log(maxf(d_km, 0.01) / 0.1) / log(10.0) * 0.25, 0.2, 1.0),
 				_angle(clampf(d_f_km * 2.5, 150.0, 4000.0)))
 	return {"crater_km": d_f_km, "energy_mt": e_mt, "tau": tau, "speed_kms": speed / 1000.0,
@@ -416,7 +450,8 @@ func impact(dir: Vector3, d_km: float, speed_kms := -1.0, angle_deg := -1.0, log
 ## Digs a crater: the excavated volume leaves the terrain around the impact
 ## (with the middle deepest), and 40% of it is thrown out over the ground
 ## within four crater radii (falling off as 1/r^3, the ejecta blanket).
-func _dig(v: int, dir: Vector3, d_km: float, depth_km: float) -> void:
+## A major impact digs its cell at least to the crater's own depth and a half.
+func _dig(v: int, dir: Vector3, d_km: float, depth_km: float, major := false) -> void:
 	var r_km := maxf(d_km * 0.5, 0.5)
 	var excavated := PI / 8.0 * d_km * d_km * depth_km          # km3 (paraboloid)
 	var r_cells := maxf(r_km, _spacing_km * 0.6)
@@ -428,6 +463,8 @@ func _dig(v: int, dir: Vector3, d_km: float, depth_km: float) -> void:
 		var wt := maxf(1.0 - rr * rr, 0.05)
 		weights.append(wt)
 		wsum += wt
+	if major:   # The middle cell (weight 1) drops by excavated / wsum / cell area
+		excavated = maxf(excavated, 1.5 * depth_km * wsum * _cell_km2)
 	for i in pit.size():
 		var drop := excavated * weights[i] / wsum / _cell_km2
 		plates.add_relief(pit[i], -drop, drop)
@@ -450,7 +487,10 @@ func _dig(v: int, dir: Vector3, d_km: float, depth_km: float) -> void:
 func impact_at(dir: Vector3, d_km: float) -> Dictionary:
 	_step_dt = 0.0
 	_show_events = true
-	return impact(dir, d_km, -1.0, -1.0, true, true)
+	_manual = true
+	var r := impact(dir, d_km, -1.0, -1.0, true, true)
+	_manual = false
+	return r
 
 
 # --- Earthquakes and tsunamis ----------------------------------------------------
@@ -471,6 +511,7 @@ func _natural_quakes(dt_years: float, scale: float) -> void:
 ## One earthquake of moment magnitude mw near vertex v (pass -1 to find it).
 ## The seafloor moves if the rupture is under the sea: a tsunami.
 func quake(dir: Vector3, mw: float, v := -1, exact := false) -> void:
+	_manual = exact
 	if v < 0:
 		v = _grid.nearest(dir)
 	# The great thrust is on the sea side: move to the deepest water around
@@ -484,6 +525,10 @@ func quake(dir: Vector3, mw: float, v := -1, exact := false) -> void:
 			best = w
 	var epicentre := _grid.dirs[best]
 	counts["quake"] += 1
+	var major := take_stage(true, true)
+	var before := begin_toll(major)
+	if major:
+		_fault(best, 0.1 + 0.2 * maxf(mw - QUAKE_MIN_MW, 0.0))
 	var length_km := pow(10.0, 0.5 * mw - 1.8)               # rupture length
 	if best_depth > 0.05:
 		var uplift := 1.2 * pow(10.0, 0.8 * (mw - 8.0))        # m of seafloor lift
@@ -493,10 +538,19 @@ func quake(dir: Vector3, mw: float, v := -1, exact := false) -> void:
 		_flash(epicentre, "quake", clampf((mw - 7.0) / 3.0, 0.2, 1.0), _angle(length_km * 1.2))
 		_quake_slides(best, mw, exact)
 	elif disturbance.is_valid():
-		events.append("Earthquake Mw %.1f %s on land." % [mw, _where(epicentre)])
-		disturbance.call(epicentre, length_km * 0.7, 0.15 * clampf(mw - 7.0, 0.0, 2.5), 1.0, 0.0)
+		strike(epicentre, length_km * 0.7, 0.15 * clampf(mw - 7.0, 0.0, 2.5), 1.0, 0.0, major)
+		events.append("Earthquake Mw %.1f %s on land.%s" % [mw, _where(epicentre), toll_text(before)])
 		_flash(epicentre, "quake", clampf((mw - 7.0) / 3.0, 0.2, 1.0), _angle(length_km * 1.2))
 		_quake_slides(best, mw, exact)
+	_manual = false
+
+
+## A major quake throws the ground up on one side of the fault and drops the other.
+func _fault(v: int, throw_km: float) -> void:
+	plates.add_relief(v, throw_km)
+	for k in range(_grid.nbr_start[v], mini(_grid.nbr_start[v] + 2, _grid.nbr_start[v + 1])):
+		plates.add_relief(_grid.nbr[k], -throw_km * 0.5)
+	major_change = true
 
 
 ## Great quakes shake slopes loose: a rock avalanche, or for the greatest a sector collapse.
@@ -534,28 +588,33 @@ func _slide(v: int, c: Dictionary, w: float, single: bool, loggable: bool, manua
 		return
 	var vol: float = float(c["vol"]) * w
 	var dir := _grid.dirs[v]
-	if vol >= 1.0:
+	var major := take_stage(single, loggable or _show_events)
+	var before := begin_toll(major)
+	var logged := major or (loggable and not paced)
+	if major or vol >= 1.0:
 		var low := v
 		for k in range(_grid.nbr_start[v], _grid.nbr_start[v + 1]):
 			if plates.elev[_grid.nbr[k]] < plates.elev[low]:
 				low = _grid.nbr[k]
 		var drop := vol / _cell_km2
+		if major:   # A visible bite, but never so much that the slope turns round
+			drop = maxf(drop, minf(0.25 * pow(vol / 0.05, 0.2), 0.45 * (plates.elev[v] - plates.elev[low])))
 		plates.add_relief(v, -drop, drop)
 		if low != v:
 			plates.add_relief(low, drop)
-		major_change = major_change or vol >= 100.0
+		major_change = major_change or major or vol >= 100.0
 	if disturbance.is_valid():
-		disturbance.call(dir, float(c["run"]), 0.9, 1.0, 0.5)
+		strike(dir, float(c["run"]), 0.9, 1.0, 0.5, major)
 	var tsunami := false
 	if vol >= 5.0 and (manual or visual_ok) and (plates.elev[v] < 0.0 or _near_sea(v)):
 		_request_tsunami(dir, minf(3.0 * pow(vol, 0.35), 60.0), 8.0 * pow(vol, 0.3), "uplift", "", 3.0e-6)
 		tsunami = true
-	if loggable:
+	if logged:
 		var line := "%s %s: %s of rock lets go" % [c["name"], _where(dir),
 				"%.2f km³" % vol if vol < 1.0 else _fmt_km3(vol)]
 		line += " and falls into the sea, starting a tsunami." if tsunami else "."
-		events.append(line)
-	if loggable or _show_events:
+		events.append(line + toll_text(before))
+	if major or (not paced and (loggable or _show_events)):
 		_flash(dir, "landslide", clampf(0.15 + 0.12 * log(maxf(vol, 0.05) / 0.05) / log(10.0), 0.15, 0.9),
 				_angle(maxf(float(c["run"]) * 2.0, 250.0)))
 
@@ -566,10 +625,12 @@ func _slide(v: int, c: Dictionary, w: float, single: bool, loggable: bool, manua
 func trigger_at(kind: String, dir: Vector3, level: int) -> void:
 	_step_dt = 0.0
 	_show_events = true
+	_manual = true
 	if kind == "landslide":
 		_slide(_grid.nearest(dir), SLIDE_CLASSES[clampi(level, 0, SLIDE_CLASSES.size() - 1)], 1.0, true, true, true)
 	else:
 		climate.trigger(kind, dir, level)
+	_manual = false
 
 
 ## Gives the weather hazards the climate they need: tile_env (TileEnvironment),
@@ -646,6 +707,54 @@ static func _haze_mean(list: Array, now: float, window: float) -> float:
 		var from := maxf(a, t)
 		sum += float(e["area"]) * (exp(-(from - t) / decay) - exp(-(now - t) / decay))
 	return sum / w
+
+
+# --- Major disasters ---------------------------------------------------------------
+
+## Whether this event is a major disaster (see the top of the file). Natural ones
+## need `visible` (rare enough to watch) and take the free place on the stage.
+func take_stage(single: bool, visible: bool) -> bool:
+	if _manual:
+		return true
+	if not (paced and stage_open and single and visible):
+		return false
+	stage_open = false
+	return true
+
+
+## Kills life around dir; a major disaster reaches further and kills more.
+func strike(dir: Vector3, radius_km: float, mortality: float, land: float, sea: float, major: bool) -> void:
+	if not disturbance.is_valid():
+		return
+	if major:
+		radius_km = minf(maxf(radius_km * MAJOR_REACH, MAJOR_MIN_ANGLE * _radius_m / 1000.0), PI * _radius_m / 1000.0)
+		mortality = maxf(1.0 - pow(1.0 - clampf(mortality, 0.0, 1.0), 3.0), MAJOR_MIN_MORT)
+	disturbance.call(dir, radius_km, mortality, land, sea)
+
+
+## Counts what is alive before a major disaster ({} for any other).
+func begin_toll(major: bool) -> Dictionary:
+	return census.call() if major and census.is_valid() else {}
+
+
+## A sentence on what the disaster killed ("" if it wasn't counted or nothing was alive).
+func toll_text(before: Dictionary) -> String:
+	if before.is_empty() or not toll_since.is_valid():
+		return ""
+	return toll_sentence(toll_since.call(before))
+
+
+static func toll_sentence(toll: Dictionary) -> String:
+	if not toll["alive"]:
+		return ""
+	var pct: float = 100.0 * float(toll["share"])
+	var gone: int = toll["species"]
+	if pct < 0.01 and gone == 0:
+		return " Almost nothing lived there to be harmed."
+	var line := " It kills %s of all life" % ("less than 0.1%" if pct < 0.1 else "%.1f%%" % pct if pct < 10.0 else "%.0f%%" % pct)
+	if gone > 0:
+		line += " and wipes out %d species" % gone
+	return line + "."
 
 
 # --- Plumbing ----------------------------------------------------------------------
@@ -740,7 +849,8 @@ func _near_sea(v: int) -> bool:
 ## 0 = from size), path = directions a moving event (a storm) travels through.
 func _flash(dir: Vector3, kind: String, size: float, angle := 0.0, path: Array = []) -> void:
 	if flashes.size() < 8:
-		flashes.append({"dir": dir, "kind": kind, "size": size, "angle": angle, "path": path})
+		flashes.append({"dir": dir, "kind": kind, "size": size, "angle": angle, "path": path,
+				"manual": _manual})
 
 
 func _angle(km: float) -> float:
