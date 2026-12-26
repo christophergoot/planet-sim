@@ -51,6 +51,7 @@ const DRAG_SENSITIVITY := 0.005    ## Radians of view rotation per pixel dragged
 ## to the right of and slightly in front of the planet in the default view.
 const START_SUN_LONGITUDE_DEG := -20.0
 
+const LIFE_SLOW_FRAME_S := 0.037       ## Frames longer than this (under ~27 fps) don't get more evolution
 const LIFE_LAG_NOTE_YR := 1.0e7        ## Say so when life is this far behind the clock (or 2%)
 
 ## Tsunamis: waves are played in their own time (a crossing of the ocean takes
@@ -88,6 +89,8 @@ var _panel: ControlPanel
 
 var _phase := Phase.SETUP
 var _initial: PlanetConfig        ## The planet as it was locked in
+var _life_ms := 0.0               ## Evolution's time budget this frame (ms), see _life_budget
+var _was_slow := false
 var _time_scale := START_SPEED    ## Simulated seconds per real second
 var _paused := false
 var _sim_time := 0.0
@@ -295,9 +298,10 @@ func _process(delta: float) -> void:
 			if _biosphere.hazards != null:
 				_biosphere.hazards.clock_year = (_sim_time + dt_sim) / PlanetConfig.YEAR_S
 				_biosphere.hazards.years_per_second = _time_scale / PlanetConfig.YEAR_S
-			# Evolution runs in fixed ticks within a frame budget. The planet
-			# clock never waits for it: if it can't keep up, life skips ahead.
-			_biosphere.advance(dt_sim / PlanetConfig.YEAR_S, _time_scale / PlanetConfig.YEAR_S)
+			# Evolution runs in ticks within a frame budget. The planet clock
+			# never waits for it: if it can't keep up, life catches up later.
+			var speed := _time_scale / PlanetConfig.YEAR_S
+			_biosphere.advance(dt_sim / PlanetConfig.YEAR_S, speed, _life_budget(delta, speed))
 		_sim_time += dt_sim
 		_evolve(dt_sim)
 		if _biosphere != null:
@@ -336,6 +340,22 @@ func _process(delta: float) -> void:
 				note = "Spin and orbits are too fast to show at this speed, so they're drawn slowed down. The physics runs at full speed."
 			_panel.set_clock(TimeFormat.clock(_sim_time), note)
 			_update_life_view()
+
+
+## Milliseconds evolution may use this frame: more while life is behind the clock,
+## but only as long as frames stay short. One slow frame is ignored (some steps of a
+## tick can't be split), two in a row lower the budget.
+func _life_budget(delta: float, years_per_s: float) -> float:
+	var base: float = _bio_cfg.frame_budget_ms
+	var slow := delta > LIFE_SLOW_FRAME_S
+	if not _biosphere.is_catching_up(years_per_s):
+		_life_ms = base
+	elif slow and _was_slow:
+		_life_ms = maxf(_life_ms - 4.0, base)
+	elif not slow:
+		_life_ms = clampf(_life_ms + 0.25, base, maxf(_bio_cfg.catch_up_budget_ms, base))
+	_was_slow = slow
+	return _life_ms
 
 
 ## Turns the planet, moves the moons and the planet along its year, capping
@@ -792,7 +812,7 @@ func _update_life_view() -> void:
 	var note := ""
 	var behind := _sim_time / PlanetConfig.YEAR_S - b.year
 	if behind > maxf(LIFE_LAG_NOTE_YR, 0.02 * b.year):
-		note = "Evolution can't keep up with the clock: life is %s behind it. A slower speed skips less." % TimeFormat.duration(
+		note = "Evolution can't keep up with the clock: life is %s behind it. It catches up at a slower speed." % TimeFormat.duration(
 				behind * PlanetConfig.YEAR_S)
 	var stats := "Species ever: %d (%d extinct)\nTotal biomass: %.2f\nOrigins of life: %d" % [
 			b.reg.count, b.reg.count - b.living_species(), b.total_biomass, b.origins]
