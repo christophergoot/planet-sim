@@ -49,7 +49,8 @@ static func form_of(reg, id: int) -> Form:
 			return Form.BLOB
 		1:
 			return Form.STAR if int(t["limbs"]) > 0 or int(t["medium"]) >= 2 else Form.JELLY
-	return Form.WORM if scale == 2 or (int(t["limbs"]) == 0 and int(t["segments"]) > 0) else Form.BEAST
+	# Two-sided: worms while tiny, or limbless and either small or segmented.
+	return Form.WORM if scale == 2 or (int(t["limbs"]) == 0 and (scale == 3 or int(t["segments"]) > 0)) else Form.BEAST
 
 
 ## Rooted to the ground: its picture's origin is its foot.

@@ -104,7 +104,7 @@ extends Resource
 ## Share of a many-celled eater's mutants that get a new body plan at once: its
 ## symmetry, segments or limbs take a random value, and selection decides. 0 = off
 ## (body plans then change only in small steps, which takes billions of years).
-@export var body_plan_jump: float = 0.1
+@export var body_plan_jump: float = 0.3
 ## Eaters are few for the food they live on. When populations are compared by size
 ## (who is crowded out, who can mutate, who can settle on a full tile) theirs
 ## counts 1 + this many times.
