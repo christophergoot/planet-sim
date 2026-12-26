@@ -2,8 +2,7 @@ extends SceneTree
 ## Counts how often life vanishes and returns within a few seconds on the globe and in
 ## the 2D views while it evolves quickly:
 ##   godot --headless --fixed-fps 60 -s tools/flicker_check.gd -- --view globe|map|cell [--warmup 600 --frames 900 --seed 7]
-## In a cell it also counts every creature that comes or goes, slow fades included, and
-## the ups and downs of the vent mat's grazers.
+## In a cell it also counts every creature that comes or goes, slow fades included.
 
 const SOON := 3.0   ## Seconds: gone for less than this and back again is a blink
 
@@ -17,8 +16,6 @@ var _shown := {}
 var _jumps := 0
 var _came := 0
 var _left := 0
-var _grazers := -1
-var _grazer_steps := 0
 var _crowds := PackedInt32Array()
 var _t := 0.0
 
@@ -80,17 +77,13 @@ func _process(delta: float) -> bool:
 				if not now.has(k) and _shown[k] > 0.2:
 					_jumps += 1
 		_shown = now
-		var g := clampi(int(v._mat * 14.0) + 1, 1, 14) if v._mat >= 0.02 and not v._vent_feet.is_empty() else 0
-		if _grazers >= 0:
-			_grazer_steps += absi(g - _grazers)
-		_grazers = g
 		if _n % 150 == 0:
 			_crowds.append(now.size())
 	if _n == warm + span:
 		print("year %.0f, %d living species, %d creatures drawn" % [_main._biosphere.year, _main._biosphere.living_species(), v._orgs.size()])
 		print("%s: %d blinks or sudden changes" % [view, _blinks + _jumps])
 		if view == "cell":
-			print("cell: %d creatures came, %d left, %d grazer changes; crowd every 2.5 s: %s" % [_came, _left, _grazer_steps, _crowds])
+			print("cell: %d creatures came, %d left; crowd every 2.5 s: %s" % [_came, _left, _crowds])
 		quit()
 	return false
 
