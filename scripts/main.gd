@@ -237,6 +237,9 @@ func _ready() -> void:
 	_flat_view = CrossSectionView.new()
 	_flat_view.left_panel = _panel
 	add_child(_flat_view)
+	_panel.collapsed_changed.connect(func() -> void:
+		_life_panel.set_left_width(_panel.occupied_width())
+	)
 	_life_panel.overlay_mode_changed.connect(func(_m: int) -> void: _update_life_view())
 	_life_panel.species_view_requested.connect(_show_species_2d)
 
@@ -879,7 +882,7 @@ func _update_camera() -> void:
 	if view_size.x > 0.0 and view_size.y > 0.0:
 		var half_w_world := dist * tan(deg_to_rad(_camera.fov) * 0.5) * view_size.x / view_size.y
 		var right := LifePanel.PANEL_WIDTH if (_life_panel != null and _life_panel.visible) else 0.0
-		_camera.h_offset = -((ControlPanel.PANEL_WIDTH - right) * 0.5) / (view_size.x * 0.5) * half_w_world
+		_camera.h_offset = -((_panel.occupied_width() - right) * 0.5) / (view_size.x * 0.5) * half_w_world
 	# The ocean shell doesn't turn with the planet: tell its shader the spin,
 	# so life drawn on the sea stays on its tiles.
 	if _ocean != null:

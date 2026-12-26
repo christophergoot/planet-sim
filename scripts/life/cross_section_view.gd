@@ -55,7 +55,7 @@ const BOTTOM := 70.0    ## Space below it for labels and the readout
 
 var lat_deg := 0.0
 var mode := Mode.SIDE
-var left_panel: CanvasLayer           ## Set by main.gd: its width is the left margin
+var left_panel: ControlPanel          ## Set by main.gd: its width is the left margin
 
 var _canvas: Control                  ## The view itself (redrawn when something changes)
 var _hover_clip: Control
@@ -247,11 +247,7 @@ func _clamp_centre() -> void:
 # --- Layout -------------------------------------------------------------------
 
 func _left_margin() -> float:
-	var w := ControlPanel.PANEL_WIDTH
-	if left_panel != null:
-		for c in left_panel.get_children():
-			if c is Control and c.visible and not c.is_queued_for_deletion():
-				w = maxf(w, (c as Control).size.x)
+	var w: float = left_panel.occupied_width() if left_panel != null else ControlPanel.PANEL_WIDTH
 	return w + 24.0
 
 

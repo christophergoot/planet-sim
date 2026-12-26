@@ -81,6 +81,8 @@ evolution*).
   climate and, once it exists, evolution) sets the top speed: 20 Myr/s is about
   what evolution can follow on a desktop. On a slower machine life may fall behind
   the clock at the fastest presets; the clock itself is never held back.
+- **« Hide** at the top of the left panel tucks it away to give the planet more
+  room; the **»** button in the corner brings it back.
 - **Events** logs what happened and when: moons torn apart, tidal lock.
 - **Physics (live)** shows the current day length, moon orbits, star brightness
   and average temperature next to their starting values, and how fast they are
