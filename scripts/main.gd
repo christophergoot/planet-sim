@@ -21,8 +21,10 @@ const SunBody = preload("res://scripts/sun_body.gd")
 const AtmosphereShell = preload("res://scripts/atmosphere_shell.gd")
 const Biosphere = preload("res://scripts/life/biosphere.gd")
 const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
+const Hazards = preload("res://scripts/geology/hazards.gd")
 const Tsunami = preload("res://scripts/geology/tsunami.gd")
 const HazardFlash = preload("res://scripts/hazard_flash.gd")
+const HazardScars = preload("res://scripts/hazard_scars.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
 const CrossSectionView = preload("res://scripts/life/cross_section_view.gd")
 const BIOSPHERE_CONFIG := "res://config/biosphere.tres"
@@ -50,7 +52,12 @@ const START_SUN_LONGITUDE_DEG := -20.0
 ## Tsunamis: waves are played in their own time (a crossing of the ocean takes
 ## about WAVE_CROSSING_S real seconds, whatever the planet clock does). Natural
 ## tsunamis are only started when the clock is slow enough to watch them.
-const WAVE_CROSSING_S := 28.0
+const WAVE_CROSSING_S := 28.0 * HazardFlash.SLOWDOWN
+const FLOOD_INTERVAL_S := 15.0         ## Real seconds between checks of the coasts a wave has reached
+## Natural major disasters take turns: at most this many play at once, with at least
+## this many real seconds between starts (at Earth's rate; the slider changes both).
+const MAX_NATURAL_DISASTERS := 2
+const NATURAL_GAP_S := 60.0
 const WAVE_MAX_STEPS := 3              ## Wave solver steps per frame at most
 const TSUNAMI_MAX_CLOCK := 10.0 * 86400.0
 const WAVE_SHOW_MAX_UNITS := 0.05      ## Tallest drawn wave (display units, 1 = 1,000 km)
@@ -103,7 +110,15 @@ var _terrain_cooldown := 0.0      ## Seconds until the mesh may be rebuilt again
 
 var _tsunami: Tsunami             ## Wave simulation (built when first needed)
 var _tsunami_live := false        ## A tsunami is being played
-var _tsunami_text := ""
+var _wave_time := 0.0             ## Wave seconds owed to the solver (under one step)
+var _wave_from := PackedFloat32Array()   ## Drawn wave heights before the latest solver step
+var _wave_to := PackedFloat32Array()     ## ... and after it: the frames between blend them
+var _flood_timer := 0.0
+var _flood_done := PackedFloat32Array()  ## Flooding already applied to the coasts
+var _flood_toll := {}             ## Life the wave has killed so far
+var _scars := HazardScars.new()   ## Marks disasters left on the ground
+var _playing: Array = []          ## HazardFlash nodes on the globe
+var _hazard_gap := 0.0            ## Real seconds until the next natural major disaster may start
 var _hazard_armed := {}           ## {"kind","level"}: the next click on the planet fires it
 var _hazard_rate := 1.0           ## Natural disaster frequency multiplier
 var _press_pos := Vector2.ZERO
@@ -633,6 +648,7 @@ func _start_life() -> void:
 	_life_panel.visible = true
 	if _biosphere.hazards != null:
 		_biosphere.hazards.rate_mult = _hazard_rate
+		_biosphere.hazards.paced = true
 	_terrain_shown = _biosphere.terrain_version
 	if _biosphere.plates != null:
 		_log_event("%d tectonic plates drift at %.0f–%.0f cm per year." % [_biosphere.plates.plate_count,
@@ -656,8 +672,14 @@ func _show_drifted_terrain() -> void:
 func _stop_life() -> void:
 	if _flat_view != null:
 		_flat_view.close()
-	_end_tsunami()
+	_end_tsunami(true)
 	_biosphere = null
+	for p in _playing:
+		if is_instance_valid(p["node"]):
+			p["node"].queue_free()
+	_playing.clear()
+	_scars.clear(_planet_mat)
+	_hazard_gap = 0.0
 	cfg.aerosol_tau = 0.0
 	cfg.glacial_ice = 0.0
 	_disarm_hazard()
@@ -810,62 +832,157 @@ func _update_hazards(delta: float) -> void:
 		var fx := HazardFlash.new()
 		_planet_pivot.add_child(fx)
 		fx.setup(f["dir"], _vis_radius(), f["kind"], f["size"], f)
+		_playing.append({"node": fx, "manual": f["manual"]})
+		_mark_ground(f, fx.life_s())
+		if not f["manual"]:
+			_hazard_gap = NATURAL_GAP_S / maxf(_hazard_rate, 0.1)
 	hz.flashes.clear()
-	if not _tsunami_live and not hz.tsunami_requests.is_empty():
+	_scars.advance(delta, _planet_mat)
+	_hazard_gap -= delta
+	_playing = _playing.filter(func(p: Dictionary) -> bool: return is_instance_valid(p["node"]))
+	var natural := 0
+	for p in _playing:
+		if not p["manual"]:
+			natural += 1
+	var room := clampi(roundi(MAX_NATURAL_DISASTERS * sqrt(_hazard_rate)), 1, 6)
+	hz.stage_open = natural < room and _hazard_gap <= 0.0 and not _paused
+	if _tsunami_live:
+		for r in hz.tsunami_requests:   # Another source while a wave is running: they mix
+			_tsunami.add_source(r["dir"], r["amp"], r["radius_km"], r["kind"])
+			_tsunami.extend(_wave_hours())
+		hz.tsunami_requests.clear()
+		_play_tsunami(delta)
+	elif not hz.tsunami_requests.is_empty():
 		var best: Dictionary = hz.tsunami_requests[0]
 		for r in hz.tsunami_requests:
 			if float(r["amp"]) * float(r["radius_km"]) > float(best["amp"]) * float(best["radius_km"]):
 				best = r
 		hz.tsunami_requests.clear()
 		_start_tsunami(best)
-	elif _tsunami_live:
-		hz.tsunami_requests.clear()
-		_play_tsunami(delta)
+
+
+## Leaves a disaster's mark on the ground, spreading as the disaster plays out.
+func _mark_ground(f: Dictionary, life_s: float) -> void:
+	var reach := HazardFlash.drawn_reach(f["angle"])
+	if f["kind"] != "storm":
+		_scars.add(f["dir"], reach * 0.9, f["kind"], life_s * 0.7)
+		return
+	# A storm flattens the land it crosses, as it gets there.
+	var path: Array = f["path"]
+	for i in path.size():
+		if _biosphere.env.is_ocean[_biosphere.grid.nearest(path[i])] == 0:
+			_scars.add(path[i], reach * 0.6, "storm", life_s * 0.1,
+					life_s * 0.85 * float(i) / maxf(path.size() - 1, 1.0))
+
+
+func _wave_hours() -> float:
+	return 1.3 * PI * cfg.radius_m() / _tsunami.ocean_speed() / 3600.0
 
 
 func _start_tsunami(req: Dictionary) -> void:
 	var plates = _biosphere.plates
 	if _tsunami == null:
 		_tsunami = Tsunami.new(plates.grid, cfg.radius_m(), cfg.surface_gravity())
-	var hours: float = 1.3 * PI * cfg.radius_m() / _tsunami.ocean_speed() / 3600.0
-	_tsunami.start(plates.elev, req["damping"], hours)
+	_tsunami.start(plates.elev, req["damping"], _wave_hours())
 	_tsunami.add_source(req["dir"], req["amp"], req["radius_km"], req["kind"])
 	_tsunami_live = true
+	_wave_time = 0.0
+	_wave_to = _drawn_waves()
+	_wave_from = PackedFloat32Array()
+	_wave_from.resize(_wave_to.size())
+	_flood_timer = FLOOD_INTERVAL_S
+	_flood_done = PackedFloat32Array()
+	_flood_done.resize(_tsunami.count)
+	_flood_toll = {"share": 0.0, "species": 0, "alive": false}
 
 
 func _play_tsunami(delta: float) -> void:
-	var rate := _tsunami.playback_rate(WAVE_CROSSING_S)
-	_tsunami.advance(delta * rate, WAVE_MAX_STEPS)
-	var n := _ocean.vertex_count()
+	# The wave crosses the sea in minutes, so a solver step lasts many frames: blend between steps.
+	_wave_time += delta * _tsunami.playback_rate(WAVE_CROSSING_S)
+	if _wave_time >= _tsunami.dt_s:
+		_wave_from = _wave_to
+		_wave_time -= _tsunami.advance(_wave_time, WAVE_MAX_STEPS)
+		_wave_time = minf(_wave_time, _tsunami.dt_s)
+		_wave_to = _drawn_waves()
+	var blend := clampf(_wave_time / _tsunami.dt_s, 0.0, 1.0)
 	var shown := PackedFloat32Array()
-	shown.resize(n)
-	var eta := _tsunami.eta
-	for i in n:
-		shown[i] = WAVE_SHOW_MAX_UNITS * tanh(eta[i] / WAVE_SHOW_REF_M)
+	shown.resize(_wave_to.size())
+	for i in shown.size():
+		shown[i] = lerpf(_wave_from[i], _wave_to[i], blend)
 	_ocean.set_waves(shown)
+	_flood_timer -= delta
+	if _flood_timer <= 0.0:
+		_flood_timer = FLOOD_INTERVAL_S
+		_flood_coasts()
 	if not _tsunami.active:
 		_end_tsunami()
 
 
-## The wave is over: flood the coast it reached and report.
-func _end_tsunami() -> void:
+## The wave field as heights to draw (display units).
+func _drawn_waves() -> PackedFloat32Array:
+	var n := _ocean.vertex_count()
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var eta := _tsunami.eta
+	for i in n:
+		out[i] = WAVE_SHOW_MAX_UNITS * tanh(eta[i] / WAVE_SHOW_REF_M)
+	return out
+
+
+## Floods the coasts the wave has reached so far: kills life there and leaves mud.
+## Returns how many places are flooded.
+func _flood_coasts() -> int:
+	var flood := _tsunami.flood_depths(_biosphere.plates.elev)
+	var fresh: Array = []
+	var grew := false
+	for v in flood.size():
+		flood[v] = maxf(flood[v], _flood_done[v])
+		grew = grew or flood[v] > _flood_done[v]
+		if flood[v] > 0.0 and _flood_done[v] <= 0.0:
+			fresh.append(v)
+	if grew:
+		var before := _biosphere.census()
+		_biosphere.apply_flood(flood, _flood_done)
+		var toll := _biosphere.toll_since(before)
+		_flood_toll["share"] = 1.0 - (1.0 - float(_flood_toll["share"])) * (1.0 - float(toll["share"]))
+		_flood_toll["species"] += toll["species"]
+		_flood_toll["alive"] = _flood_toll["alive"] or toll["alive"]
+	# Mud on the deepest-flooded new places, a few cells apart.
+	fresh.sort_custom(func(a: int, b: int) -> bool: return flood[a] > flood[b])
+	var dirs := _biosphere.plates.grid.dirs
+	var marked: Array = []
+	for v in fresh:
+		if marked.size() >= 4:
+			break
+		if marked.all(func(m: int) -> bool: return dirs[m].dot(dirs[v]) < cos(0.08)):
+			marked.append(v)
+			_scars.add(dirs[v], 0.07, "flood", 20.0)
+	_flood_done = flood
+	var places := 0
+	for f in flood:
+		places += int(f > 0.0)
+	return places
+
+
+## The wave is over: report. quiet: the planet is going away, so just stop.
+func _end_tsunami(quiet := false) -> void:
 	if not _tsunami_live:
 		return
 	_tsunami_live = false
 	_ocean.set_waves(PackedFloat32Array())
-	if _biosphere == null or _biosphere.plates == null:
+	if quiet or _biosphere == null or _biosphere.plates == null:
 		return
-	var flood := _tsunami.flood_depths(_biosphere.plates.elev)
-	var worst := 0.0
-	for f in flood:
-		worst = maxf(worst, f)
-	var hit := _biosphere.apply_flood(flood)
-	var high := 0.0
-	for e in _tsunami.eta_max:
-		high = maxf(high, e)
-	if worst > 0.5:
-		_log_event("The tsunami floods %d coastal areas, up to %.0f m deep at the shore." % [hit, worst])
+	var places := _flood_coasts()
+	if places > 0:
+		var worst := 0.0
+		for f in _flood_done:
+			worst = maxf(worst, f)
+		_log_event("The tsunami floods %d coastal areas, up to %.1f m deep at the shore.%s" % [places, worst,
+				Hazards.toll_sentence(_flood_toll)])
 	else:
+		var high := 0.0
+		for e in _tsunami.eta_max:
+			high = maxf(high, e)
 		_log_event("The tsunami fades without flooding the land (highest wave %.1f m)." % high)
 
 

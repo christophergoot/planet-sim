@@ -98,6 +98,8 @@ var _o2_fire := 1.0                       ## Fire activity from the oxygen in th
 var _cum := {}                            ## kind -> cumulative weights over tiles
 var _frac := {}                           ## kind -> prone fraction of the surface
 var _act := {}                            ## kind -> activity compared with Earth (0..4)
+var _major := false                       ## The event being worked out is a major disaster
+var _before := {}                         ## ... and what was alive before it
 var _droughts: Array = []                 ## {"dir","r","end","name","log"}: droughts in force
 
 
@@ -226,8 +228,9 @@ func _fire(c: Dictionary, dir: Vector3, w: float, single: bool, loggable: bool) 
 		_hz.scatter_haze(tau, HAZE_SMOKE_YR, w)
 	if not single:
 		return
+	_begin(loggable)
 	_kill(dir, sqrt(area / PI), float(c["mort"]), 1.0, 0.0)
-	if loggable or _show:
+	if _drawn(loggable):
 		var line := "%s %s: about %s of forest and grass burn." % [c["name"], _hz.place_name(dir), _fmt_area(area)]
 		if tau >= 0.01:
 			line += " Smoke dims the sun for a year."
@@ -254,6 +257,7 @@ func _hurricane(dir: Vector3, cat: int, single: bool, loggable: bool) -> void:
 	_hz.counts["hurricane"] += 1
 	if not single:
 		return
+	_begin(loggable)
 	var power := float(cat)
 	var cur := dir
 	var t: int = tiles.nearest(cur)
@@ -277,7 +281,9 @@ func _hurricane(dir: Vector3, cat: int, single: bool, loggable: bool) -> void:
 		cur = _storm_step(cur)
 		track.append(cur)
 		steps += 1
-	if loggable or _show:
+	if not landed:
+		_before = {}   # It never touched land: no toll to report
+	if _drawn(loggable):
 		var title := "Category %d hurricane" % cat
 		var started_at_sea: bool = env.is_ocean[tiles.nearest(dir)] == 1
 		var line: String
@@ -318,9 +324,10 @@ func _flood(c: Dictionary, dir: Vector3, single: bool, loggable: bool) -> void:
 	_hz.counts["flood"] += 1
 	if not single:
 		return
+	_begin(loggable)
 	var radius: float = c["radius"]
 	_kill(dir, radius, float(c["mort"]), 1.0, 0.0)
-	if loggable or _show:
+	if _drawn(loggable):
 		_announce(loggable, "%s %s: rain swamps about %s of lowland." % [c["name"], _hz.place_name(dir),
 				_fmt_area(PI * radius * radius)], dir, "flood", clampf(radius / 2000.0 + 0.15, 0.15, 0.7), _ang(radius))
 
@@ -329,11 +336,12 @@ func _drought(c: Dictionary, dir: Vector3, single: bool, loggable: bool) -> void
 	_hz.counts["drought"] += 1
 	if not single:
 		return
+	_begin(loggable)
 	var radius: float = c["radius"]
 	var years: float = c["years"]
 	_kill(dir, radius, float(c["mort"]), 1.0, 0.0)
-	_droughts.append({"dir": dir, "r": radius, "end": _year + years, "name": c["name"], "log": loggable})
-	if loggable or _show:
+	_droughts.append({"dir": dir, "r": radius, "end": _year + years, "name": c["name"], "log": _logged(loggable)})
+	if _drawn(loggable):
 		_announce(loggable, "%s %s: no rain for about %d years over %s; plants wither and fires spread." % [
 				c["name"], _hz.place_name(dir), roundi(years), _fmt_area(PI * radius * radius)],
 				dir, "drought", clampf(radius / 2500.0 + 0.15, 0.15, 0.7), _ang(radius))
@@ -343,9 +351,10 @@ func _blizzard(c: Dictionary, dir: Vector3, single: bool, loggable: bool) -> voi
 	_hz.counts["blizzard"] += 1
 	if not single:
 		return
+	_begin(loggable)
 	var radius: float = c["radius"]
 	_kill(dir, radius, float(c["mort"]), 1.0, 0.0)
-	if loggable or _show:
+	if _drawn(loggable):
 		var line := "%s %s: snow and bitter cold over about %s." % [c["name"], _hz.place_name(dir),
 				_fmt_area(PI * radius * radius)]
 		if c["name"] == "Polar outbreak":
@@ -465,9 +474,23 @@ func _tangents(dir: Vector3) -> Array:
 	return [east, north]
 
 
+## A single event starts: is it a major disaster (hazards.gd)?
+func _begin(loggable: bool) -> void:
+	_major = _hz.take_stage(true, loggable or _show)
+	_before = _hz.begin_toll(_major)
+
+
+func _logged(loggable: bool) -> bool:
+	return _major or (loggable and not _hz.paced)
+
+
+func _drawn(loggable: bool) -> bool:
+	return _major or (not _hz.paced and (loggable or _show))
+
+
 ## Draws an event, and logs it too if the clock is slow enough to read the log.
 func _announce(logged: bool, line: String, dir: Vector3, kind: String, size: float, angle: float, path: Array = []) -> void:
-	_hz.report(line if logged else "", dir, kind, size, angle, path)
+	_hz.report(line + _hz.toll_text(_before) if _logged(logged) else "", dir, kind, size, angle, path)
 
 
 func _ang(km: float) -> float:
@@ -475,8 +498,7 @@ func _ang(km: float) -> float:
 
 
 func _kill(dir: Vector3, radius_km: float, mortality: float, land: float, sea: float) -> void:
-	if _hz.disturbance.is_valid():
-		_hz.disturbance.call(dir, radius_km, mortality, land, sea)
+	_hz.strike(dir, radius_km, mortality, land, sea, _major)
 
 
 static func _fmt_area(km2: float) -> String:
