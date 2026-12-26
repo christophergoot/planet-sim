@@ -404,7 +404,12 @@ static func _innovations(reg, id: int, parent: int, changed: Array, ptiers: Dict
 	var o := id * Genome.SIZE
 	var po := parent * Genome.SIZE
 	var cand: Array = []   # [score, phrase]
+	var stuck := g[o + Genome.STICKY] > 0.5 and g[po + Genome.STICKY] < 0.5
+	if stuck:
+		cand.append([INF, "keeps its cells stuck together when they divide, forming a body"])
 	for slot in changed:
+		if stuck and slot == "scale":
+			continue   # Said above
 		var phrase := _tier_phrase(slot, int(ptiers.get(slot, 0)), int(tiers[slot]), reg, id)
 		if phrase == "":
 			continue
@@ -433,7 +438,7 @@ static func _minor_change(g: PackedFloat32Array, o: int, po: int, reg, id: int) 
 	var best := -1
 	var best_s := 0.0
 	# Body-feature genes only count for bodies big enough to carry them.
-	var kmax := Genome.SIZE if int(reg.traits[id]["tiers"]["scale"]) >= MULTICELLULAR else Genome.SPIKES
+	var kmax := Genome.STICKY if int(reg.traits[id]["tiers"]["scale"]) >= MULTICELLULAR else Genome.SPIKES
 	for k in kmax:
 		var d := g[o + k] - g[po + k]
 		var s: float = Genome.DISTANCE_WEIGHTS[k] * d * d
