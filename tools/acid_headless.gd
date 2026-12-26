@@ -25,8 +25,8 @@ func _run(co2: float, penalty: float, ticks: int) -> Dictionary:
 	bio.max_ticks_per_frame = 1 << 30
 	bio.hazards_enabled = false
 	bio.ph_max_penalty = penalty
-	var built := PlanetGenerator.build_planet(cfg, 6.371, 1000.0)
-	var b := Biosphere.new(cfg, bio, built["elev"])
+	var elev := PlanetGenerator.generate_elevation(cfg)
+	var b := Biosphere.new(cfg, bio, elev)
 	for k in ticks:
 		b.advance(bio.years_per_tick)
 	return {"b": b, "ph": b.ocean_ph, "bm": b.total_biomass}

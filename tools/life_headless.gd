@@ -38,9 +38,9 @@ func _init() -> void:
 			var kv := pair.split("=")
 			bio.set(kv[0], str_to_var(kv[1]))
 			print("set %s = %s" % [kv[0], bio.get(kv[0])])
-	var built := PlanetGenerator.build_planet(cfg, 6.371, 1000.0)
+	var elev := PlanetGenerator.generate_elevation(cfg)
 	var t0 := Time.get_ticks_msec()
-	var b := Biosphere.new(cfg, bio, built["elev"])
+	var b := Biosphere.new(cfg, bio, elev)
 	print("setup %d ms; planet seed %d, ocean %.0f%%" % [Time.get_ticks_msec() - t0,
 			cfg.terrain_seed, b.env.ocean_fraction * 100.0])
 	if args.has("clock"):

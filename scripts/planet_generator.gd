@@ -1,12 +1,13 @@
 extends RefCounted
-## Builds low-poly meshes: icospheres, the planet's terrain and rocky moons.
+## Builds icospheres, the planet's terrain and rocky moons.
 ##
 ## All meshes are "flat": every triangle gets its own three vertices and one
-## face normal and colour, which gives the faceted low-poly look.
+## face normal and colour, which gives the faceted look. The planet is drawn with
+## much smaller triangles than the terrain is simulated on (see surface_mesh.gd).
 
 const HazardScars = preload("res://scripts/hazard_scars.gd")
 
-const PLANET_SUBDIV := 5      ## 20,480 triangles
+const PLANET_SUBDIV := 5      ## The simulated terrain: 10,242 vertices, 20,480 cells
 const MOON_SUBDIV := 2        ## 320 triangles
 
 # Terrain colour bands (sRGB).
@@ -85,23 +86,15 @@ static func _midpoint(verts: Array[Vector3], cache: Dictionary, a: int, b: int) 
 
 
 ## Mesh arrays with one vertex per triangle corner and per-face normals.
-## face_colors and face_uv may be empty (channel left out). face_uv puts one
-## value per face into UV (the climate shaders read latitude and elevation).
 static func flat_arrays(positions: PackedVector3Array, tris: PackedInt32Array,
-		face_colors: PackedColorArray, face_uv := PackedVector2Array()) -> Array:
+		face_colors: PackedColorArray) -> Array:
 	var count := tris.size()
 	var out_v := PackedVector3Array()
 	var out_n := PackedVector3Array()
 	out_v.resize(count)
 	out_n.resize(count)
-	var use_colors := not face_colors.is_empty()
 	var out_c := PackedColorArray()
-	if use_colors:
-		out_c.resize(count)
-	var use_uv := not face_uv.is_empty()
-	var out_uv := PackedVector2Array()
-	if use_uv:
-		out_uv.resize(count)
+	out_c.resize(count)
 
 	var face := 0
 	for i in range(0, count, 3):
@@ -117,58 +110,30 @@ static func flat_arrays(positions: PackedVector3Array, tris: PackedInt32Array,
 		out_n[i] = n
 		out_n[i + 1] = n
 		out_n[i + 2] = n
-		if use_colors:
-			var col := face_colors[face]
-			out_c[i] = col
-			out_c[i + 1] = col
-			out_c[i + 2] = col
-		if use_uv:
-			var uv := face_uv[face]
-			out_uv[i] = uv
-			out_uv[i + 1] = uv
-			out_uv[i + 2] = uv
+		var col := face_colors[face]
+		out_c[i] = col
+		out_c[i + 1] = col
+		out_c[i + 2] = col
 		face += 1
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = out_v
 	arrays[Mesh.ARRAY_NORMAL] = out_n
-	if use_colors:
-		arrays[Mesh.ARRAY_COLOR] = out_c
-	if use_uv:
-		arrays[Mesh.ARRAY_TEX_UV] = out_uv
+	arrays[Mesh.ARRAY_COLOR] = out_c
 	return arrays
 
 
 static func flat_mesh(positions: PackedVector3Array, tris: PackedInt32Array,
-		face_colors: PackedColorArray, face_uv := PackedVector2Array()) -> ArrayMesh:
+		face_colors: PackedColorArray) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,
-			flat_arrays(positions, tris, face_colors, face_uv))
+			flat_arrays(positions, tris, face_colors))
 	return mesh
 
 
-## Latitude (degrees) of each face's centre on a unit icosphere, in UV.x.
-static func face_latitudes(unit: PackedVector3Array, tris: PackedInt32Array) -> PackedVector2Array:
-	var out := PackedVector2Array()
-	out.resize(tris.size() / 3)
-	var face := 0
-	for i in range(0, tris.size(), 3):
-		var c := (unit[tris[i]] + unit[tris[i + 1]] + unit[tris[i + 2]]).normalized()
-		out[face] = Vector2(rad_to_deg(asin(clampf(c.y, -1.0, 1.0))), 0.0)
-		face += 1
-	return out
-
-
-## Builds the planet's terrain.
-## cfg is a PlanetConfig. Returns {"mesh": ArrayMesh, "land_fraction": float,
-## "elev": PackedFloat32Array (real elevation in km of every icosphere vertex;
-## the life grid reads the first 2,562)}.
-static func build_planet(cfg, vis_radius: float, km_per_unit: float) -> Dictionary:
-	return build_mesh_from_elevation(cfg, generate_elevation(cfg), vis_radius, km_per_unit)
-
-
-## Real elevation (km) of every vertex of the planet's icosphere, from noise.
+## Makes the planet's terrain from noise. cfg is a PlanetConfig. Returns the real
+## elevation (km) of every icosphere vertex; the life grid reads the first 2,562.
 static func generate_elevation(cfg) -> PackedFloat32Array:
 	var ico := icosphere(PLANET_SUBDIV)
 	var unit: PackedVector3Array = ico["verts"]
@@ -225,70 +190,52 @@ static func generate_elevation(cfg) -> PackedFloat32Array:
 	return elev
 
 
-## The terrain mesh for a given elevation (km per icosphere vertex), e.g.
-## after plates have moved the crust.
-static func build_mesh_from_elevation(cfg, elev: PackedFloat32Array, vis_radius: float,
-		km_per_unit: float) -> Dictionary:
+## Share of the vertices above sea level.
+static func land_fraction(elev: PackedFloat32Array) -> float:
+	var land := 0
+	for e in elev:
+		if e >= 0.0:
+			land += 1
+	return float(land) / float(elev.size())
+
+
+## Terrain for the planet shader: per vertex the slope (km per planet radius, along
+## the surface) and the elevation (km), so the small triangles can follow a smooth
+## surface through the simulated points.
+static func slopes_and_elevation(elev: PackedFloat32Array) -> PackedFloat32Array:
 	var ico := icosphere(PLANET_SUBDIV)
 	var unit: PackedVector3Array = ico["verts"]
 	var tris: PackedInt32Array = ico["tris"]
 	var n := unit.size()
-	var depth: float = cfg.terrain_height_km * 0.55
-	var peak: float = cfg.terrain_height_km * 0.45
-	var height_scale: float = cfg.vertical_exaggeration / km_per_unit
-
-	var positions := PackedVector3Array()
-	positions.resize(n)
-	var land := 0
-	for i in n:
-		var e := elev[i]
-		if e >= 0.0:
-			land += 1
-		positions[i] = unit[i] * (vis_radius + e * height_scale)
-
-	var face_colors := PackedColorArray()
-	face_colors.resize(tris.size() / 3)
-	# Per face: latitude (degrees) and real elevation (km), for snow and ice.
-	var face_uv := face_latitudes(unit, tris)
-	var face := 0
+	var slope := PackedVector3Array()
+	slope.resize(n)
+	var spread := PackedFloat32Array()
+	spread.resize(n)
+	# Going round every triangle visits each vertex's neighbours exactly once.
 	for i in range(0, tris.size(), 3):
-		var avg := (elev[tris[i]] + elev[tris[i + 1]] + elev[tris[i + 2]]) / 3.0
-		face_colors[face] = _jitter(_terrain_color(avg, depth, peak), face)
-		face_uv[face] = Vector2(face_uv[face].x, avg)
-		face += 1
-
-	return {
-		"mesh": flat_mesh(positions, tris, face_colors, face_uv),
-		"land_fraction": float(land) / float(n),
-		"elev": elev,
-	}
-
-
-static func _terrain_color(e: float, depth: float, peak: float) -> Color:
-	if e < 0.0:
-		var t := -e / maxf(depth, 1e-6)
-		if t < 0.06:
-			return C_SEABED_SAND
-		if t < 0.35:
-			return C_SHELF
-		return C_DEEP
-	var h := e / maxf(peak, 1e-6)
-	if h < 0.03:
-		return C_BEACH
-	if h < 0.30:
-		return C_GRASS
-	if h < 0.55:
-		return C_FOREST
-	if h < 0.78:
-		return C_ROCK
-	return C_HIGH_ROCK
-
-
-## Small per-face brightness variation so flat areas still read as faceted.
-static func _jitter(c: Color, face: int) -> Color:
-	var r := fposmod(sin(float(face) * 12.9898) * 43758.5453, 1.0)
-	var k := 0.94 + r * 0.12
-	return Color(c.r * k, c.g * k, c.b * k, 1.0)
+		var a := tris[i]
+		var b := tris[i + 1]
+		var c := tris[i + 2]
+		var ab := unit[b] - unit[a]
+		var bc := unit[c] - unit[b]
+		var ca := unit[a] - unit[c]
+		slope[a] += ab * (elev[b] - elev[a])
+		slope[b] += bc * (elev[c] - elev[b])
+		slope[c] += ca * (elev[a] - elev[c])
+		spread[a] += ab.length_squared()
+		spread[b] += bc.length_squared()
+		spread[c] += ca.length_squared()
+	var out := PackedFloat32Array()
+	out.resize(n * 4)
+	for i in n:
+		var up := unit[i]
+		var g := slope[i] * (2.0 / spread[i])   # Least squares fit of a plane
+		g -= up * g.dot(up)
+		out[i * 4] = g.x
+		out[i * 4 + 1] = g.y
+		out[i * 4 + 2] = g.z
+		out[i * 4 + 3] = elev[i]
+	return out
 
 
 ## A lumpy grey low-poly moon.
@@ -339,8 +286,6 @@ float frozen(float t) {
 }
 """
 
-## Terrain: vertex colours, turned to snow where the climate is below freezing.
-## UV.x = latitude (degrees), UV.y = elevation (km); air cools 6.5 K per km.
 ## Life overlay: an equirectangular texture (latitude/longitude in the
 ## planet's own frame) blended over the surface by life_mix (0 = off).
 ## life_frame turns the mesh's model space into the planet frame (identity
@@ -359,23 +304,86 @@ vec4 life_at(vec3 d) {
 }
 """
 
+## Terrain: lifts the small triangles (surface_mesh.gd) to the simulated elevation plus
+## fine detail, colours each by the elevation of its centre and turns it to snow where
+## the climate is below freezing; air cools 6.5 K per km.
+## The detail never moves a simulated vertex, nor turns a cell's land to sea or back
+## unless the cell has both, so the picture agrees with the simulation.
 const PLANET_SHADER := """
 shader_type spatial;
+uniform highp sampler2D terrain_tex : filter_nearest, repeat_disable;
+uniform float base_radius = 1.0;
+uniform float height_scale = 0.0;   // Display units per km
+uniform float depth_km = 1.0;       // Deepest trench
+uniform float peak_km = 1.0;        // Highest mountain
+uniform float sink = 0.0;           // Display units; keeps the rough shadow caster below the ground
+uniform vec3 land_colors[8];        // Linear
+varying flat vec3 ground_color;
+varying flat vec2 lat_elev;         // Latitude (degrees) and elevation (km)
 uniform float lapse_k_per_km = 6.5;
 uniform vec3 snow_color : source_color = vec3(0.93, 0.95, 0.98);
 %s
 %s
 %s
+%s
+// Elevation (km) at unit vector d inside a cell. Only vertices with a weight count, so
+// a point on an edge comes out the same in both cells.
+float elevation_at(vec3 d, vec3 w, float detail, vec4 pa, vec4 pb, vec4 pc) {
+	vec3 e = vec3(pa.w, pb.w, pc.w);
+	vec3 off = step(w, vec3(0.0));
+	vec3 low = e + off * 1.0e6;
+	vec3 high = e - off * 1.0e6;
+	float lo = min(low.x, min(low.y, low.z));
+	float hi = max(high.x, max(high.y, high.z));
+	float range = hi - lo;
+	// Blend the sloping planes through the three vertices.
+	vec3 s = w * w * (3.0 - 2.0 * w);
+	vec3 planes = e + vec3(dot(pa.xyz, d), dot(pb.xyz, d), dot(pc.xyz, d));
+	float h = (s.x * planes.x + s.y * planes.y + s.z * planes.z) / (s.x + s.y + s.z);
+	h = clamp(h, lo - 0.25 * range, hi + 0.25 * range);
+	float room = 1.0 - (w.x * w.x + w.y * w.y + w.z * w.z);   // 0 at the vertices
+	h += detail * room * (0.45 * range + 0.006 * (depth_km + peak_km));
+	if (lo >= 0.0) {
+		h = max(h, 0.0);
+	} else if (hi < 0.0) {
+		h = min(h, -0.001 * depth_km);
+	}
+	return h;
+}
+
+vec3 color_at(float e) {
+	if (e < 0.0) {
+		float t = -e / max(depth_km, 1.0e-6);
+		return t < 0.06 ? land_colors[2] : (t < 0.35 ? land_colors[1] : land_colors[0]);
+	}
+	float h = e / max(peak_km, 1.0e-6);
+	if (h < 0.03) {
+		return land_colors[3];
+	}
+	return h < 0.30 ? land_colors[4] : (h < 0.55 ? land_colors[5] : (h < 0.78 ? land_colors[6] : land_colors[7]));
+}
+
 void vertex() {
 	life_dir = VERTEX;
+	vec4 pa = vertex_value(terrain_tex, CUSTOM0.x);
+	vec4 pb = vertex_value(terrain_tex, CUSTOM0.y);
+	vec4 pc = vertex_value(terrain_tex, CUSTOM0.z);
+	float centre = elevation_at(CUSTOM1.xyz, unpack_weights(CUSTOM1.w), UV.y, pa, pb, pc);
+	// A little brightness variation, so flat areas still read as faceted.
+	ground_color = color_at(centre) * (0.88 + 0.24 * fract(CUSTOM1.w));
+	lat_elev = vec2(degrees(asin(clamp(CUSTOM1.y, -1.0, 1.0))), centre);
+	float h = elevation_at(VERTEX, unpack_weights(CUSTOM0.w), UV.x, pa, pb, pc);
+	NORMAL = VERTEX;
+	VERTEX *= base_radius + h * height_scale - sink;
 }
 
 void fragment() {
-	vec3 c = COLOR.rgb;
-	c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
-	float t = temp_at(UV.x) - lapse_k_per_km * max(UV.y, 0.0);
+	// One normal per triangle, turned to the viewer.
+	vec3 n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	NORMAL = dot(n, VIEW) < 0.0 ? -n : n;
+	float t = temp_at(lat_elev.x) - lapse_k_per_km * max(lat_elev.y, 0.0);
 	float snow = frozen(t);
-	ALBEDO = mix(c, snow_color, snow);
+	ALBEDO = mix(ground_color, snow_color, snow);
 	ROUGHNESS = mix(0.95, 0.7, snow);
 	if (scar_count > 0) {
 		vec3 ground = ALBEDO;
@@ -392,11 +400,17 @@ void fragment() {
 """
 
 
-static func planet_material() -> ShaderMaterial:
+## surface_glsl: SurfaceMesh.glsl(), which reads the mesh.
+static func planet_material(surface_glsl: String) -> ShaderMaterial:
 	var sh := Shader.new()
-	sh.code = PLANET_SHADER % [TEMP_AT_GLSL, LIFE_GLSL, HazardScars.SCAR_GLSL]
+	sh.code = PLANET_SHADER % [TEMP_AT_GLSL, LIFE_GLSL, HazardScars.SCAR_GLSL, surface_glsl]
 	var mat := ShaderMaterial.new()
 	mat.shader = sh
+	var colors := PackedVector3Array()
+	for c: Color in [C_DEEP, C_SHELF, C_SEABED_SAND, C_BEACH, C_GRASS, C_FOREST, C_ROCK, C_HIGH_ROCK]:
+		var lin := c.srgb_to_linear()   # The hint source_color doesn't convert arrays
+		colors.append(Vector3(lin.r, lin.g, lin.b))
+	mat.set_shader_parameter("land_colors", colors)
 	return mat
 
 

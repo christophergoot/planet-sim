@@ -553,7 +553,8 @@ project.godot
 scenes/main.tscn            # Root node, runs main.gd
 scripts/main.gd             # Scene setup, setup/running phases, timeline, camera, readouts
 scripts/planet_config.gd    # Settings + all physics formulas (planet, moons, star, air)
-scripts/planet_generator.gd # Icosphere, noise terrain, flat-shaded low-poly meshes, snow shader
+scripts/planet_generator.gd # Icosphere, noise terrain, terrain and snow shader, moons
+scripts/surface_mesh.gd     # The 327,680 small triangles the planet and sea are drawn with (SPLIT sets how small)
 scripts/ocean.gd            # Tidal ocean shell, shaped by its shader, sea ice
 scripts/moon_body.gd        # Kepler orbit, tidally locked moon
 scripts/sun_body.gd         # Sunlight and the star's disc in the sky

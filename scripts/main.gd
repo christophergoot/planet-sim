@@ -9,6 +9,7 @@ extends Node3D
 
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
+const SurfaceMesh = preload("res://scripts/surface_mesh.gd")
 const Ocean = preload("res://scripts/ocean.gd")
 const MoonBody = preload("res://scripts/moon_body.gd")
 const ControlPanel = preload("res://scripts/control_panel.gd")
@@ -33,6 +34,7 @@ const BIOSPHERE_CONFIG := "res://config/biosphere.tres"
 enum Phase { SETUP, RUNNING }
 
 const KM_PER_UNIT := 1000.0        ## 1 display unit = 1,000 km
+const SHADOW_SINK := 0.003         ## The shadow caster lies this share of the radius below the ground
 const REGEN_DELAY := 0.2           ## Wait for slider dragging to pause before rebuilding
 const TIDE_INTERVAL := 1.0 / 30.0
 const TIDE_INTERVAL_WEB := 1.0 / 15.0  ## GDScript is slower in WebAssembly
@@ -80,6 +82,9 @@ var cfg: PlanetConfig
 var _planet_pivot: Node3D
 var _planet_mesh: MeshInstance3D
 var _planet_mat: ShaderMaterial
+var _planet_shadow: MeshInstance3D         ## Unseen: casts the planet's shadow
+var _shadow_mat: ShaderMaterial
+var _terrain_tex: ImageTexture             ## Slope and elevation per terrain vertex, for the shaders
 var _ocean: Ocean
 var _atmosphere: AtmosphereShell
 var _sun: SunBody
@@ -209,13 +214,22 @@ func _ready() -> void:
 	_planet_pivot.name = "Planet"
 	add_child(_planet_pivot)
 	_planet_mesh = MeshInstance3D.new()
-	_planet_mat = PlanetGenerator.planet_material()
+	_planet_mat = PlanetGenerator.planet_material(SurfaceMesh.glsl())
+	_planet_mesh.mesh = SurfaceMesh.build()
 	_planet_mesh.material_override = _planet_mat
+	_planet_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_planet_pivot.add_child(_planet_mesh)
+	# Shadows are drawn several times a frame, so a mesh with far fewer triangles casts them.
+	_planet_shadow = MeshInstance3D.new()
+	_shadow_mat = PlanetGenerator.planet_material(SurfaceMesh.glsl())
+	_planet_shadow.mesh = SurfaceMesh.build(1)
+	_planet_shadow.material_override = _shadow_mat
+	_planet_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	_planet_pivot.add_child(_planet_shadow)
 	_clouds = CloudShell.new()
 	_planet_pivot.add_child(_clouds)
 
-	_ocean = Ocean.new()
+	_ocean = Ocean.new(_planet_mesh.mesh)
 	_ocean.name = "Ocean"
 	add_child(_ocean)
 
@@ -597,10 +611,7 @@ func _vis_radius() -> float:
 func _regenerate_planet() -> void:
 	_regen_countdown = -1.0
 	var r := _vis_radius()
-	var result := PlanetGenerator.build_planet(cfg, r, KM_PER_UNIT)
-	_planet_mesh.mesh = result["mesh"]
-	_land_fraction = result["land_fraction"]
-	_terrain_elev = result["elev"]
+	_show_terrain(PlanetGenerator.generate_elevation(cfg))
 	_ocean.set_base_radius(r)
 	_ocean.visible = cfg.water_percent > 0.0
 	# Just above the highest possible peak (terrain is drawn exaggerated).
@@ -609,6 +620,26 @@ func _regenerate_planet() -> void:
 	_clouds.set_radius(r * 1.012 + peak)
 	_update_climate(true)
 	_sync_moons()
+
+
+## Puts terrain (km per terrain vertex) on the planet.
+func _show_terrain(elev: PackedFloat32Array) -> void:
+	_terrain_elev = elev
+	_land_fraction = PlanetGenerator.land_fraction(elev)
+	_terrain_tex = SurfaceMesh.to_texture(PlanetGenerator.slopes_and_elevation(elev),
+			Image.FORMAT_RGBAF, _terrain_tex)
+	var r := _vis_radius()
+	var height_scale := cfg.vertical_exaggeration / KM_PER_UNIT
+	for mat in [_planet_mat, _shadow_mat]:
+		mat.set_shader_parameter("terrain_tex", _terrain_tex)
+		mat.set_shader_parameter("base_radius", r)
+		mat.set_shader_parameter("height_scale", height_scale)
+		mat.set_shader_parameter("depth_km", cfg.terrain_height_km * 0.55)
+		mat.set_shader_parameter("peak_km", cfg.terrain_height_km * 0.45)
+	_shadow_mat.set_shader_parameter("sink", r * SHADOW_SINK)
+	var box := SurfaceMesh.bounds(r * 1.1 + cfg.terrain_height_km * height_scale)
+	_planet_mesh.custom_aabb = box
+	_planet_shadow.custom_aabb = box
 
 
 func _sync_moons() -> void:
@@ -714,15 +745,11 @@ func _start_life() -> void:
 	_update_life_view()
 
 
-## Rebuilds the terrain mesh after the plates have moved (at most every 2 s).
+## Shows the terrain again after the plates have moved (at most every 2 s).
 func _show_drifted_terrain() -> void:
 	_terrain_shown = _biosphere.terrain_version
 	_terrain_cooldown = 2.0
-	var result := PlanetGenerator.build_mesh_from_elevation(cfg, _biosphere.plates.elev,
-			_vis_radius(), KM_PER_UNIT)
-	_planet_mesh.mesh = result["mesh"]
-	_land_fraction = result["land_fraction"]
-	_terrain_elev = result["elev"]
+	_show_terrain(_biosphere.plates.elev)
 
 
 func _stop_life() -> void:
