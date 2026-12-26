@@ -16,6 +16,7 @@ signal follow_toggled(on: bool)
 signal hazard_requested(kind: String, level: int)  ## "impact", "volcano", "tsunami", "wildfire", "hurricane", "flood", "drought", "blizzard" or "landslide": then click the planet
 signal hazard_rate_changed(multiplier: float)      ## How often natural disasters happen (1 = Earth's rate)
 
+signal index_requested     ## Open the creature index
 signal collapsed_changed   ## The panel was hidden or shown again
 
 const PlanetConfig = preload("res://scripts/planet_config.gd")
@@ -159,6 +160,12 @@ func _make_panel() -> VBoxContainer:
 	# Above the scrolling area, so the hide button never scrolls out of reach.
 	_title_row = HBoxContainer.new()
 	outer.add_child(_title_row)
+	var index_btn := Button.new()
+	index_btn.text = "Creature index…"
+	index_btn.focus_mode = Control.FOCUS_NONE
+	index_btn.tooltip_text = "Every creature you have ever seen, on any planet"
+	index_btn.pressed.connect(func() -> void: index_requested.emit())
+	outer.add_child(index_btn)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
