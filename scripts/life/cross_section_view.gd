@@ -994,20 +994,6 @@ func _mat_reach(mat: float) -> float:
 	return 0.2 + 0.75 * mat
 
 
-## Where the mat's grazers feed, in scene pixels: a spot on the mat covering
-## chimney `vi`, wandering with the time.
-func _mat_spot(vi: int, k: int, t: float, mat: float) -> Vector2:
-	var h := _hash(_cell, vi * 53 + k, 31)
-	var ph := float(h % 628) / 100.0
-	var spd := 0.35 + float(h % 40) / 100.0
-	var rel := _mat_reach(mat) * (0.05 + 0.85 * float((h / 7) % 1000) / 1000.0)
-	var side := float((h / 3) % 2001) / 1000.0 - 1.0
-	var x := _vent_feet[vi].x + side * (_vent_half_width(vi, rel) + 3.0) + sin(t * spd + ph) * 7.0
-	var y := _vent_tops[vi].y + rel * _vent_shape[vi].x + sin(t * spd * 0.7 + ph) * 5.0
-	x = clampf(x, 8.0, SW - 8.0)
-	return Vector2(x, clampf(y, 6.0, _floor_y[clampi(int(x), 0, SW - 1)] - 5.0))
-
-
 ## One cell of the vent mat, MAT_CELL pixels square: a lit middle in a darker rim.
 func _mat_stamp(col: Color) -> Image:
 	var img := Image.create(MAT_CELL, MAT_CELL, false, Image.FORMAT_RGBA8)
@@ -1055,9 +1041,8 @@ func _build_mat(mat: float) -> void:
 		_mat_tex.update(img)
 
 
-## The vent mat (a crust of chemosynthetic microbes, the vent's plants),
-## the grazers cropping it and the predators hunting the grazers.
-func _draw_vent_mats(sc: float) -> void:
+## The vent mat: a crust of chemosynthetic microbes, the vent's plants.
+func _draw_vent_mats() -> void:
 	var mat := _mat
 	if mat < 0.02 or _vent_feet.is_empty():
 		return
@@ -1066,35 +1051,11 @@ func _draw_vent_mats(sc: float) -> void:
 		_mat_step = step
 		_build_mat(float(step) / MAT_STEPS)
 	_canvas.draw_texture_rect(_mat_tex, _view_rect(), false)
-	# Grazers crop the mat; predators shadow them. More mat feeds more of each.
-	var grazers := clampi(int(mat * 14.0) + 1, 1, 14)
-	var hunters := clampi(int(mat * grazers / 4.0), 0, 4)
-	var nv := _vent_feet.size()
-	var r := _view_rect()
-	var gtex := CellTypes.sprite(GRAZER, 8, Color("#d9f26a"))
-	for g in grazers:
-		var p := _mat_spot(g % nv, g, _time, mat)
-		var seen := 1.0 if g == 0 else clampf((mat * 14.0 - g) * 4.0, 0.0, 1.0)   # The newest fades in
-		var going := _mat_spot(g % nv, g, _time + 0.1, mat) - p
-		_org_sprite(r, sc, gtex, p, 0.0, 1.0, seen, going.angle(), 1.0)
-	var ptex := CellTypes.sprite(HUNTER, 13, Color("#e8643c"))
-	for q in hunters:
-		# A predator trails its prey, a moment behind, circling as it closes in.
-		var prey := (q * 3) % grazers
-		var lag := _mat_spot(prey % nv, prey, _time - 0.9, mat)
-		var ang := _time * 1.7 + float(q) * 2.1
-		var pos := lag + Vector2(cos(ang) * 9.0, sin(ang) * 4.0)
-		pos.x = clampf(pos.x, 10.0, SW - 10.0)
-		pos.y = minf(pos.y, _floor_y[clampi(int(pos.x), 0, SW - 1)] - 5.0)
-		var seen := clampf((mat * grazers / 4.0 - (q + 1)) * 4.0, 0.0, 1.0)
-		_org_sprite(r, sc, ptex, pos, 0.0, 1.0, seen, Vector2(-sin(ang) * 9.0, cos(ang) * 4.0).angle(), 1.0)
 
 
 const MAT_CELL := 4      ## Size of one mat cell, in picture pixels (FINE per scene pixel)
 const MAT_STEPS := 40    ## Growth steps the mat is repainted at
 const MAT_COLORS := ["#d98436", "#e89c48", "#bf6a2c", "#c97530", "#99522c"]
-const GRAZER := 429      ## The vent mat's grazers: slipper-shaped cells with cilia (see CellTypes)
-const HUNTER := 319      ## and the predators chasing them: teardrops with a flagellum
 const DIV_GAP := 0.7     ## How far each daughter drifts off once parted, in radii
 
 
@@ -1195,7 +1156,7 @@ func _draw_cell_scene() -> void:
 			var y := float((h / 5) % int(SH * 0.7)) + sin(_time * 0.7 + float(h % 60)) * 4.0
 			_canvas.draw_rect(Rect2(at.call(Vector2(x, y)), Vector2(sc, sc)), Color(1, 1, 0.85, 0.35 + float(h % 40) / 100.0))
 	if _scene_ocean:
-		_draw_vent_mats(sc)
+		_draw_vent_mats()
 	# Creatures
 	_hits.clear()
 	_frame_budget = 2
@@ -1252,8 +1213,7 @@ func _draw_cell_scene() -> void:
 	var line := "No life here." if who.is_empty() else "Creatures drawn: " + ", ".join(who) + " (one sprite stands for many)"
 	var mat := _mat
 	if _scene_ocean and mat >= 0.02 and not _vent_feet.is_empty():
-		var grazers := clampi(int(mat * 14.0) + 1, 1, 14)
-		line += "  |  Vent mat %d%% with %d grazers and %d predators" % [int(mat * 100.0), grazers, clampi(int(mat * grazers / 4.0), 0, 4)]
+		line += "  |  Vent mat %d%%" % int(mat * 100.0)
 	_canvas.draw_string(font, Vector2(r.position.x, r.end.y + 24), line, HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 13, Color.WHITE)
 	if not _orgs.is_empty():
 		_canvas.draw_string(font, Vector2(r.position.x, r.end.y + 44), "Click a creature to look inside it.", HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 13, Color(0.55, 0.78, 1.0))
