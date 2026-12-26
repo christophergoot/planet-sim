@@ -158,7 +158,8 @@ extinctions.
 - **Creature index…** (also at the top of the left panel, so it opens during setup
   too): a gallery of every creature you have ever seen, on any planet, newest first.
   A species is added when you meet it inside a map cell, or open its card or 3D
-  picture. Click one for its picture and description, or turn it around in 3D. The
+  picture. Click one for its picture and description, or look around it in 3D: its body, with
+  every feature it has evolved, standing on a dark plain or sea floor at night. The
   index is saved between games (`user://creature_index.dat`; in the browser, in the
   site's data), so creatures stay in it after their planet is gone.
 - **Species personality**: every species has a trait sheet (size, form, body
@@ -587,6 +588,10 @@ scripts/life/               # Life and evolution:
   life_panel.gd             #   right-hand Life panel
   history_graph.gd          #   species / biomass graphs
   family_tree_view.gd       #   family tree of all species
+  creature_viewer.gd        #   the 3D picture of a species: window and camera
+  creature_model.gd         #   its 3D body, from the trait sheet
+  habitat_scene.gd          #   the night scene it stands in
+  low_poly.gd               #   mesh builder and shaders for both
 config/biosphere.tres       # Life and plate tuning parameters
 docs/LIFE_TUNING.md         # Tuning guide: collapse vs monoculture
 tools/                      # Headless checks (see below)
@@ -658,6 +663,13 @@ draws all 500 cell types (`scripts/life/cell_types.gd`: 10 shapes x 5 appendages
 10 interiors) into one sheet and fails if two of them look the same. A species'
 cell type follows its lineage, cell complexity (simple or with a nucleus), trophic mode and medium, in the 2D cell view and the
 family tree.
+
+```bash
+xvfb-run godot -s tools/creature3d_shot.gd -- creatures3d.png 1
+```
+
+draws the 3D picture of 16 made-up species (every body plan, on land and in the sea)
+into one sheet and fails if one is empty.
 
 ```bash
 xvfb-run godot -s tools/screenshot.gd -- --out shot.png --frames 1500 --mode 2
