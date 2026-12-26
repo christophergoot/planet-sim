@@ -979,6 +979,7 @@ func _grow(t0: int, t1: int) -> void:
 	var h_rare: float = bio.eater_rarity
 	var plan_jump: float = bio.body_plan_jump
 	var plan_size: float = SpeciesTraits.THR["scale"][SpeciesTraits.MULTICELLULAR - 1]
+	var plan_sym: float = SpeciesTraits.THR["symmetry"][0]
 	var eat_s := PackedFloat32Array()     # Per slot: share of its living it makes by eating,
 	var diet_s := PackedFloat32Array()    # and how much of that is meat
 	var guard_s := PackedFloat32Array()   # Per slot: protection by shell or spikes
@@ -1142,7 +1143,10 @@ func _grow(t0: int, t1: int) -> void:
 				var own := bm[i]
 				var fd := diet_s[s]
 				var food := (1.0 - fd) * maxf(growers - own * (1.0 - es), 0.0) + fd * h_hunt * maxf(meat - own * es, 0.0)
-				var skill := h_yield * worth * (1.0 + h_size * g_size) * (1.0 + h_mob * gate * (0.6 * g_sym + 0.4 * g_limb)) \
+				# A front end helps catch food from the first many-celled bodies on, well
+				# before the rest of the body plan matters.
+				var chase := smoothstep(gate_lo, plan_size + 0.05, g_size)
+				var skill := h_yield * worth * (1.0 + h_size * g_size) * (1.0 + h_mob * chase * (0.6 * g_sym + 0.4 * g_limb)) \
 						* maxf(1.0 + fx[BodyFeatures.E] + fx[BodyFeatures.H] * hetero_share, 0.05)
 				energy += es * food * skill / (1.0 + skill)
 			# Oxygen released per unit biomass: the oxygenic share of the light energy used.
@@ -1264,8 +1268,8 @@ func _grow(t0: int, t1: int) -> void:
 					if eat_s[s] > 0.5 and gn[target * G + Genome.BODY_SIZE] > plan_size and rng.randf() < plan_jump:
 						# A new body plan in one step (a front end, segments or limbs); selection decides.
 						var part: int = BODY_PLAN[rng.randi() % BODY_PLAN.size()]
-						# Symmetry only ever gains: from none to radial or two-sided.
-						gn[target * G + part] = maxf(rng.randf(), gn[target * G + part]) if part == Genome.SYMMETRY else rng.randf()
+						# Symmetry only ever gains: to radial or two-sided, evenly.
+						gn[target * G + part] = maxf(rng.randf_range(plan_sym, 1.0), gn[target * G + part]) if part == Genome.SYMMETRY else rng.randf()
 					if land_bias > 0.0 and H > 0.25:
 						# Aim at the most landward neighbour (or this tile if it is the shore's top).
 						var lt := t

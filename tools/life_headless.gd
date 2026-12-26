@@ -111,6 +111,7 @@ func _line(b) -> String:
 	var photo := 0
 	var eaters := 0
 	var animals := 0
+	var worms := 0
 	var eater_bm := 0.0
 	for id in b.reg.living:
 		if Genome.metabolism_shares(b.reg.mean_genome, id * Genome.SIZE).z > 0.5:
@@ -118,6 +119,8 @@ func _line(b) -> String:
 			eater_bm += b.reg.biomass[id]
 			if int(b.reg.traits[id]["tiers"]["scale"]) >= 2:
 				animals += 1
+				if AnimalArt.form_of(b.reg, id) == AnimalArt.Form.WORM:
+					worms += 1
 		if Genome.metabolism_shares(b.reg.mean_genome, id * Genome.SIZE).y > 0.5:
 			photo += 1
 	var geo := ""
@@ -138,9 +141,9 @@ func _line(b) -> String:
 		top = maxf(top, share)
 		simpson += share * share
 	geo += "  [CO2 %.3f%%, O2 %.2f%%, CH4 %.1f ppm, sea pH %.2f]" % [b.co2_percent, b.o2_percent, b.ch4_ppm, b.ocean_ph]
-	return "%7.1f Myr  species %3d (ever %4d, eff %5.1f, top %3d%%, photo %3d, eaters %3d, animals %3d, eater mass %4.1f%%)  biomass %7.1f (land %5.1f)  tiles %4d%s" % [
+	return "%7.1f Myr  species %3d (ever %4d, eff %5.1f, top %3d%%, photo %3d, eaters %3d, animals %3d, worms %3d, eater mass %4.1f%%)  biomass %7.1f (land %5.1f)  tiles %4d%s" % [
 			b.year / 1.0e6, b.living_species(), b.reg.count, 1.0 / maxf(simpson, 1.0e-9), roundi(top * 100.0),
-			photo, eaters, animals, 100.0 * eater_bm / maxf(b.total_biomass, 1.0e-9), b.total_biomass, land, occupied, geo]
+			photo, eaters, animals, worms, 100.0 * eater_bm / maxf(b.total_biomass, 1.0e-9), b.total_biomass, land, occupied, geo]
 
 
 ## Biomass-weighted average of each gene over all populations, and tile stats.
