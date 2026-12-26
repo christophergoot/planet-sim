@@ -42,9 +42,16 @@ const MAX_LABELS := 10
 const GLOW := Color("#00e04a")   ## Outline of the creature in the close-up
 const OUTLINE_ZOOM := 2.0  ## Cell outlines appear from this zoom
 const COLUMNS := 360
+## Fields of a creature in `_orgs`. LEN is the scene length its path is laid out for,
+## LEFT_AT when it stopped being wanted (-1: wanted).
+enum Org { ID, SEED, COLOR, TYPE, FORM, LEN, ALPHA, LEFT_AT }
 const LAT_STEP := 5.0
 const REFRESH_S := 0.5
 const MAP_REFRESH_S := 1.0  ## Repainting every cell is slower
+const HOLD_S := 4.0       ## A creature must be unwanted this long before it leaves the cell scene
+const LIFE_HOLD_S := 10.0 ## Life must be gone from a cell this long before the map and side view drop it
+const SWAP_S := 2.0       ## ... and a new dominant species in charge this long before it takes over
+const FADE_S := 1.5       ## Creatures fade in and out over this long
 const SKY := Color("#10182b")
 const SEA := Color(0.10, 0.32, 0.55, 0.85)
 const ROCK := Color("#6b5a48")
@@ -67,8 +74,11 @@ var _centre := Vector2(0.5, 0.5)      ## Visible centre, 0..1 across the map / l
 var _panning := false
 var _margin_left := 0.0
 var _tiles := PackedInt32Array()      ## Tile under each side-view column
-var _dominant := PackedInt32Array()
-var _biomass := PackedFloat32Array()
+var _dominant := PackedInt32Array()   ## Dominant species shown on each cell (steadied, see _steady_life)
+var _biomass := PackedFloat32Array()  ## Biomass shown on each cell (eased)
+var _changed_at := PackedFloat32Array() ## When each cell's life last began to differ from what is shown (-1: same)
+var _clock := 0.0                     ## Seconds the view has been open
+var _snap := true                     ## Show the next data as it is, without holding or easing
 var _tile_color := PackedColorArray() ## Map colour of each cell (terrain + life)
 var _terrain_color := PackedColorArray() ## Terrain only (the backdrop of the pixel view)
 var _limbs_only := false
@@ -83,7 +93,9 @@ var _vent_shape: Array[Vector3] = []   ## Per chimney: height, top half width, w
 var _vent_feet: Array[Vector3] = []   ## Foot of each chimney: x, floor y, half width (scene pixels)
 var _floor_y := PackedFloat32Array()  ## Ground height per scene column
 var focus_species := -1               ## Species to point out in the cell scene (from the family tree)
-var _orgs: Array = []                 ## [species id, index, colour, cell type] per creature drawn
+var _orgs: Array = []                 ## Creatures drawn, each kept from one refresh to the next (see Org)
+var _next_seed := 0                   ## Seed of the next creature: sets where it lives and how it moves
+var _mat := 0.0                       ## Vent mat shown (eased towards the cell's)
 var close_up_species := -1            ## Species shown big in front of the scene (-1: none)
 var _close_up := {}                   ## Its picture: tex, size, labels, rooted
 var _animals := {}                    ## Species id -> FRAMES entries of {tex, origin} (null until drawn)
@@ -120,6 +132,7 @@ func _init() -> void:
 
 func open(biosphere, limbs_only: bool, new_mode := Mode.SIDE) -> void:
 	_biosphere = biosphere
+	_snap = true
 	if new_mode != mode:
 		_zoom = 1.0
 		_centre = Vector2(0.5, 0.5)
@@ -145,6 +158,7 @@ func close() -> void:
 func set_limbs_only(v: bool) -> void:
 	if v != _limbs_only:
 		_limbs_only = v
+		_snap = true
 		_timer = 0.0
 
 
@@ -160,11 +174,14 @@ func _process(delta: float) -> void:
 	var left := _left_margin()
 	if not is_equal_approx(left, _margin_left):
 		_canvas.queue_redraw()
+	_clock += delta
 	_timer -= delta
 	if _timer <= 0.0:
 		_refresh()
 	if mode == Mode.CELL:
 		_time += delta
+		_fade_creatures(delta)
+		_mat = lerpf(_mat, _biosphere.vent_mat[_cell], 1.0 - exp(-delta * 1.5))
 		var on_creature := close_up_species < 0 and _creature_at(_canvas.get_local_mouse_position()) >= 0
 		_canvas.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if on_creature else Control.CURSOR_ARROW
 		_canvas.queue_redraw()
@@ -225,6 +242,9 @@ func open_cell(t := -1) -> void:
 	_hover_cell = -1
 	_hover_clip.queue_redraw()
 	_build_scene()
+	_orgs.clear()
+	_next_seed = 0
+	_mat = _biosphere.vent_mat[t]
 	_refresh()
 
 
@@ -314,17 +334,48 @@ func _refresh() -> void:
 	_timer = MAP_REFRESH_S if mode == Mode.MAP else REFRESH_S
 	if _biosphere == null:
 		return
-	_dominant = _biosphere.tile_dominant(_limbs_only)
-	_biomass = _biosphere.tile_biomass(_limbs_only)
+	_steady_life(_biosphere.tile_dominant(_limbs_only), _biosphere.tile_biomass(_limbs_only))
 	if mode == Mode.MAP:
 		_paint_cells()
 	elif mode == Mode.CELL:
+		if _snap:
+			_orgs.clear()
 		_pick_creatures()
+	_snap = false
 	_canvas.queue_redraw()
+
+
+## Takes over the simulation's life per cell without the flicker: at high speed small
+## populations die and resettle, and rivals trade places, many times a second. New life
+## shows at once; a loss or a change of dominant species only once it has lasted
+## (unless all life has died out).
+func _steady_life(dominant: PackedInt32Array, biomass: PackedFloat32Array) -> void:
+	if _snap or _dominant.size() != dominant.size() or not _biosphere.has_life():
+		_dominant = dominant
+		_biomass = biomass
+		_changed_at.resize(dominant.size())
+		_changed_at.fill(-1.0)
+		return
+	for t in dominant.size():
+		var now := dominant[t]
+		if now >= 0:
+			_biomass[t] = lerpf(_biomass[t], biomass[t], 0.4)
+		if now == _dominant[t]:
+			_changed_at[t] = -1.0
+			continue
+		if _dominant[t] >= 0:
+			if _changed_at[t] < 0.0:
+				_changed_at[t] = _clock
+			if _clock - _changed_at[t] < (LIFE_HOLD_S if now < 0 else SWAP_S):
+				continue
+		_dominant[t] = now
+		_biomass[t] = biomass[t]
+		_changed_at[t] = -1.0
 
 
 func _paint_cells() -> void:
 	var env = _biosphere.env
+	var ease_in: bool = not _snap and _tile_color.size() == env.count
 	_tile_color.resize(env.count)
 	_terrain_color.resize(env.count)
 	for t in env.count:
@@ -341,7 +392,7 @@ func _paint_cells() -> void:
 			c = c.lerp(_biosphere.reg.color(_dominant[t]), clampf(0.6 + _biomass[t], 0.6, 0.95))
 		if e < 0.0 and _biosphere.vent_mat[t] > 0.05:
 			c = c.lerp(Color("#5fd15a"), clampf(_biosphere.vent_mat[t], 0.0, 1.0) * 0.5)   # Vent mat
-		_tile_color[t] = c
+		_tile_color[t] = _tile_color[t].lerp(c, 0.5) if ease_in else c
 
 
 ## Builds each cell's outline: the cell around a grid vertex is bounded by the
@@ -604,38 +655,98 @@ func _build_scene() -> void:
 
 
 ## Chooses which creatures to show: the cell's species in proportion to biomass.
+## Creatures already in the scene stay: when a species gives way to another of the same
+## kind of body (often its own descendant) they carry on as that one, and only a lasting
+## surplus fades out.
 func _pick_creatures() -> void:
-	_orgs.clear()
 	if _biosphere == null or _cell < 0:
 		return
+	var reg = _biosphere.reg
+	var fresh := _orgs.is_empty()
+	var wanted := _wanted_creatures()
+	var crew := {}   # Species id -> its creatures in the scene
+	for o in _orgs:
+		if not crew.has(o[Org.ID]):
+			crew[o[Org.ID]] = []
+		crew[o[Org.ID]].append(o)
+	var spare := []
+	for id in crew:
+		var have: Array = crew[id]
+		var want: int = wanted.get(id, 0)
+		# Small ups and downs in biomass leave the number as it is.
+		if want > 0 and absi(want - have.size()) <= maxi(1, have.size() / 4):
+			want = have.size()
+			wanted[id] = want
+		for q in have.size():
+			if q < want:
+				have[q][Org.LEFT_AT] = -1.0
+			else:
+				spare.append(have[q])
+	for id in wanted:
+		var form := AnimalArt.form_of(reg, id)
+		for q in int(wanted[id]) - (crew[id].size() if crew.has(id) else 0):
+			var o := []
+			for s in spare:
+				if s[Org.FORM] == form:
+					o = s
+					break
+			if o.is_empty():
+				o = [id, _next_seed, null, 0, form, AnimalArt.scene_len(reg, id), 1.0 if fresh else 0.0, -1.0]
+				_next_seed += 1
+				_orgs.append(o)
+			else:
+				spare.erase(o)
+			o[Org.ID] = id
+			o[Org.COLOR] = reg.color(id)
+			o[Org.TYPE] = CellTypes.type_for(reg, id)
+			o[Org.LEFT_AT] = -1.0
+	for o in spare:
+		if o[Org.LEFT_AT] < 0.0:
+			o[Org.LEFT_AT] = _time
+	# Rooted life at the back, then the biggest animals, the smallest in front.
+	var depth := func(o: Array) -> float:
+		return 1000.0 if AnimalArt.is_rooted(o[Org.FORM]) else AnimalArt.scene_len(reg, o[Org.ID])
+	_orgs.sort_custom(func(a: Array, b: Array) -> bool:
+		var da: float = depth.call(a)
+		var db: float = depth.call(b)
+		return da > db if da != db else a[Org.SEED] < b[Org.SEED])
+
+
+## How many creatures of each species the cell's biomass calls for.
+func _wanted_creatures() -> Dictionary:
 	var bio = _biosphere
-	var ids := []
-	var amounts := []
+	var amounts := {}
 	var total := 0.0
 	for k in bio.slots:
 		var si: int = _cell * bio.slots + k
 		var sp: int = bio.slot_species[si]
 		if sp >= 0 and bio.slot_biomass[si] > 0.0 and (sp == focus_species or not _limbs_only or bio.slot_is_limbed_or_plant(si)):
-			ids.append(sp)
-			amounts.append(bio.slot_biomass[si])
+			amounts[sp] = amounts.get(sp, 0.0) + bio.slot_biomass[si]
 			total += bio.slot_biomass[si]
+	var out := {}
 	if total <= 0.0:
-		return
+		return out
 	var density := clampf(log(maxf(total, 0.003) / 0.003) / log(1.0 / 0.003), 0.05, 1.0)
 	var crowd := int(MAX_ORGS * density) + 1
-	for j in ids.size():
-		var cnt := maxi(1, int(round(crowd * amounts[j] / total)))
-		cnt = mini(cnt, MAX_BY_SCALE[clampi(int(AnimalArt.tiers(bio.reg, ids[j]).get("scale", 0)), 0, 5)])
-		for q in cnt:
-			if _orgs.size() < MAX_ORGS:
-				_orgs.append([ids[j], q, bio.reg.color(ids[j]), CellTypes.type_for(bio.reg, ids[j]), AnimalArt.form_of(bio.reg, ids[j])])
-	# Rooted life at the back, then the biggest animals, the smallest in front.
-	var depth := func(o: Array) -> float:
-		return 1000.0 if AnimalArt.is_rooted(o[4]) else AnimalArt.scene_len(bio.reg, o[0])
-	_orgs.sort_custom(func(a: Array, b: Array) -> bool:
-		var da: float = depth.call(a)
-		var db: float = depth.call(b)
-		return da > db if da != db else (a[0] < b[0] if a[0] != b[0] else a[1] < b[1]))
+	var left := MAX_ORGS
+	for sp in amounts:
+		var cnt := maxi(1, int(round(crowd * amounts[sp] / total)))
+		cnt = mini(cnt, MAX_BY_SCALE[clampi(int(AnimalArt.tiers(bio.reg, sp).get("scale", 0)), 0, 5)])
+		cnt = mini(cnt, left)
+		if cnt > 0:
+			out[sp] = cnt
+			left -= cnt
+	return out
+
+
+## Newcomers fade in; creatures unwanted for HOLD_S fade out and are then dropped.
+func _fade_creatures(delta: float) -> void:
+	for i in range(_orgs.size() - 1, -1, -1):
+		var o: Array = _orgs[i]
+		var leaving: bool = o[Org.LEFT_AT] >= 0.0 and _time - o[Org.LEFT_AT] > HOLD_S
+		o[Org.ALPHA] = move_toward(o[Org.ALPHA], 0.0 if leaving else 1.0, delta / FADE_S)
+		if leaving and o[Org.ALPHA] <= 0.0:
+			_orgs.remove_at(i)
 
 
 ## Frame `f` of a species' animation. New frames are drawn a few at a time
@@ -664,10 +775,10 @@ func _animal_frame(id: int, f: int) -> Dictionary:
 
 ## One animal or plant of the scene: where it is now, which way it faces, its frame.
 func _draw_animal(r: Rect2, sc: float, o: Array) -> void:
-	var id: int = o[0]
-	var form: int = o[4]
-	var h := _hash(_cell, id * 131 + o[1], 21)
-	var ln := AnimalArt.scene_len(_biosphere.reg, id)
+	var id: int = o[Org.ID]
+	var form: int = o[Org.FORM]
+	var h := _hash(_cell, o[Org.SEED], 21)
+	var ln: float = o[Org.LEN]
 	var ph := float(h % 628) / 100.0
 	var spd := (0.10 + float(h % 50) / 500.0) * 1.2
 	var x := float((h / 7) % 1000) / 1000.0 * (SW - 40) + 20.0
@@ -710,7 +821,7 @@ func _draw_animal(r: Rect2, sc: float, o: Array) -> void:
 	var px := sc / FINE
 	var at := r.position + (Vector2(x, y) * FINE).floor() * px
 	_canvas.draw_set_transform(at, 0.0, Vector2(px * face, px))
-	_canvas.draw_texture(tex, -origin)
+	_canvas.draw_texture(tex, -origin, Color(1, 1, 1, o[Org.ALPHA]))
 	_canvas.draw_set_transform(Vector2.ZERO)
 	var box := Rect2(at - Vector2(left, origin.y) * px, tex.get_size() * px)
 	_hits.append([box, id])
@@ -884,7 +995,7 @@ func _mat_spot(vi: int, k: int, t: float, mat: float) -> Vector2:
 ## The vent mat (a living carpet of chemosynthetic microbes, the vent's plants),
 ## the grazers cropping it and the predators hunting the grazers.
 func _draw_vent_mats(at: Callable, sc: float) -> void:
-	var mat: float = _biosphere.vent_mat[_cell]
+	var mat := _mat
 	if mat < 0.02 or _vent_feet.is_empty():
 		return
 	for vi in _vent_feet.size():
@@ -951,7 +1062,8 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 	var gsz := Vector2(gtex.get_width(), gtex.get_height()) * sc
 	for g in grazers:
 		var p := _mat_spot(g % nv, g, _time, mat)
-		_canvas.draw_texture_rect(gtex, Rect2(at.call(p) - gsz * 0.5, gsz), false)
+		var seen := 1.0 if g == 0 else clampf((mat * 14.0 - g) * 4.0, 0.0, 1.0)   # The newest fades in
+		_canvas.draw_texture_rect(gtex, Rect2(at.call(p) - gsz * 0.5, gsz), false, Color(1, 1, 1, seen))
 	var ptex := _sprite("org", 4, Color("#e8643c"))
 	var psz := Vector2(ptex.get_width(), ptex.get_height()) * sc
 	for q in hunters:
@@ -961,61 +1073,28 @@ func _draw_vent_mats(at: Callable, sc: float) -> void:
 		var ang := _time * 1.7 + float(q) * 2.1
 		var pos := lag + Vector2(cos(ang) * 9.0, sin(ang) * 4.0)
 		pos.y = minf(pos.y, _floor_y[clampi(int(pos.x), 0, SW - 1)] - 5.0)
-		_canvas.draw_texture_rect(ptex, Rect2(at.call(pos) - psz * 0.5, psz), false)
+		var seen := clampf((mat * grazers / 4.0 - (q + 1)) * 4.0, 0.0, 1.0)
+		_canvas.draw_texture_rect(ptex, Rect2(at.call(pos) - psz * 0.5, psz), false, Color(1, 1, 1, seen))
 
 
 const DIV_LOBE := 0.78   ## Radius of each daughter relative to the mother
 const DIV_SEP := 1.5     ## Daughter centre distance from the middle once apart, in radii
 
 
-## One creature through its division cycle (phase 0..1):
-## 0-0.2 the daughter drifts off and fades while the mother regrows, 0.2-0.6 rest,
-## 0.6-0.8 the body stretches and pinches in the middle, 0.8-1 the two cells part.
+## One creature through its division cycle (phase 0..1): it rests, two cells pull out of
+## the one, then they drift back together and merge. One sprite stands for many, so
+## nothing has to vanish to keep the number steady.
 func _draw_dividing_org(r: Rect2, sc: float, c: Vector2, rad: float, tex: ImageTexture,
-		col: Color, p: float, axis: float) -> void:
-	var dir := Vector2.from_angle(axis)
-	var sep := DIV_SEP * rad
-	if p < 0.6:
-		var q := smoothstep(0.0, 1.0, p / 0.2)
-		if p < 0.2:
-			_org_sprite(r, sc, tex, c - dir * sep * (1.0 - q), lerpf(DIV_LOBE, 1.0, q), 1.0)
-			_org_sprite(r, sc, tex, c + dir * (sep + q * 2.5 * rad), lerpf(DIV_LOBE, 0.9, q), 1.0 - q)
-		else:
-			_org_sprite(r, sc, tex, c, 1.0, 1.0)
+		cycle: float, axis: float, alpha: float) -> void:
+	# 0 whole, 1 apart; out and back again.
+	var apart := minf(smoothstep(0.4, 0.65, cycle), 1.0 - smoothstep(0.75, 1.0, cycle))
+	if apart <= 0.0:
+		_org_sprite(r, sc, tex, c, 1.0, alpha)
 		return
-	var lobe := rad * DIV_LOBE
-	if p < 0.8:
-		var t := smoothstep(0.0, 1.0, (p - 0.6) / 0.2)
-		var lr := lerpf(rad, lobe, t)
-		var a := t * lr           # Lobe centres draw apart until the two just touch
-		var k := 0.5 * lr * (1.0 - t)   # Smoothing of the waist, gone once it has pinched through
-		var top := PackedVector2Array()
-		var reach := a + lr
-		var n := 18
-		for i in n + 1:
-			var x := -reach + 2.0 * reach * i / n
-			var h1 := sqrt(maxf(lr * lr - pow(x - a, 2.0), 0.0))
-			var h2 := sqrt(maxf(lr * lr - pow(x + a, 2.0), 0.0))
-			var h := 0.5 * (h1 + h2 + sqrt(pow(h1 - h2, 2.0) + k * k))
-			top.append(Vector2(x, maxf(h, 0.3)))
-		var pts := PackedVector2Array()
-		for v in top:
-			pts.append(Vector2(v.x, -v.y))
-		for i in range(top.size() - 1, -1, -1):
-			pts.append(Vector2(top[i].x, top[i].y))
-		_org_blob(r, sc, c, axis, pts, col)
-		for side: float in [-1.0, 1.0]:
-			_org_nucleus(r, sc, c + dir * a * side * 0.9, lr * 0.3, col)
-		return
-	var s := smoothstep(0.0, 1.0, (p - 0.8) / 0.2)
-	var off := lerpf(lobe, sep, s)
-	for sgn in [-1.0, 1.0]:
-		var cc: Vector2 = c + dir * off * sgn
-		var pts := PackedVector2Array()
-		for i in 20:
-			pts.append(cc - c + Vector2.from_angle(TAU * i / 20.0) * lobe)
-		_org_blob(r, sc, c, axis * 0.0, pts, col)
-		_org_nucleus(r, sc, cc, lobe * 0.3, col)
+	var off := Vector2.from_angle(axis) * DIV_SEP * rad * apart
+	var size := lerpf(1.0, DIV_LOBE, apart)
+	_org_sprite(r, sc, tex, c - off, size, alpha)
+	_org_sprite(r, sc, tex, c + off, size, alpha)
 
 
 func _org_sprite(r: Rect2, sc: float, tex: ImageTexture, c: Vector2, scale: float, alpha: float) -> void:
@@ -1024,23 +1103,6 @@ func _org_sprite(r: Rect2, sc: float, tex: ImageTexture, c: Vector2, scale: floa
 	var sz := Vector2(tex.get_width(), tex.get_height()) * sc * scale
 	var pos := r.position + Vector2(floorf(c.x), floorf(c.y)) * sc
 	_canvas.draw_texture_rect(tex, Rect2(pos - sz * 0.5, sz), false, Color(1, 1, 1, alpha))
-
-
-## A filled outline given in cell-local points, rotated by `axis` about `c`.
-func _org_blob(r: Rect2, sc: float, c: Vector2, axis: float, pts: PackedVector2Array, col: Color) -> void:
-	var out := PackedVector2Array()
-	for v in pts:
-		out.append(r.position + (c + v.rotated(axis)) * sc)
-	_canvas.draw_colored_polygon(out, col.lightened(0.08))
-	var loop := out.duplicate()
-	loop.append(out[0])
-	_canvas.draw_polyline(loop, col.darkened(0.3), maxf(sc, 1.0))
-
-
-func _org_nucleus(r: Rect2, sc: float, c: Vector2, rad: float, col: Color) -> void:
-	var m := r.position + c * sc
-	_canvas.draw_circle(m, rad * sc, col.darkened(0.55).lerp(Color("#5a3a1a"), 0.5))
-	_canvas.draw_circle(m + Vector2(-rad, -rad) * 0.9 * sc, rad * 0.35 * sc, col.lightened(0.55))
 
 
 func _draw_cell_scene() -> void:
@@ -1087,12 +1149,12 @@ func _draw_cell_scene() -> void:
 	_hits.clear()
 	_frame_budget = 2
 	for o in _orgs:
-		if o[4] != AnimalArt.Form.CELL:
+		if o[Org.FORM] != AnimalArt.Form.CELL:
 			_draw_animal(r, sc, o)
 			continue
-		var h := _hash(_cell, o[0] * 131 + o[1], 21)
+		var h := _hash(_cell, o[Org.SEED], 21)
 		var rad := 6 + h % 4
-		var tex := _sprite("org", rad, o[2], o[3])
+		var tex := _sprite("org", rad, o[Org.COLOR], o[Org.TYPE])
 		var sz := Vector2(tex.get_width(), tex.get_height()) * sc
 		var px := float(h % (SW - 40)) + 20.0
 		var py: float
@@ -1112,10 +1174,10 @@ func _draw_cell_scene() -> void:
 		var axis := float((h / 17) % 628) / 100.0
 		if not _scene_ocean:
 			axis = sin(axis) * 0.3   # On the ground the pair stays roughly side by side
-		_draw_dividing_org(r, sc, Vector2(px, py), float(rad), tex, o[2], phase, axis)
+		_draw_dividing_org(r, sc, Vector2(px, py), float(rad), tex, phase, axis, o[Org.ALPHA])
 		var reach := (rad + 1.0) * sc
-		_hits.append([Rect2(r.position + Vector2(px, py) * sc - Vector2(reach, reach), Vector2(reach, reach) * 2.0), o[0]])
-		if o[0] == focus_species:
+		_hits.append([Rect2(r.position + Vector2(px, py) * sc - Vector2(reach, reach), Vector2(reach, reach) * 2.0), o[Org.ID]])
+		if o[Org.ID] == focus_species:
 			var ring_c: Vector2 = at.call(Vector2(px, py))
 			_canvas.draw_arc(ring_c, (rad + 4.0) * sc, 0.0, TAU, 28, Color(1, 1, 1, 0.55 + 0.35 * sin(_time * 4.0)), 1.5, true)
 	if close_up_species >= 0:
@@ -1131,13 +1193,13 @@ func _draw_cell_scene() -> void:
 	var who := PackedStringArray()
 	var seen := {}
 	for o in _orgs:
-		seen[o[0]] = seen.get(o[0], 0) + 1
+		seen[o[Org.ID]] = seen.get(o[Org.ID], 0) + 1
 	for sp in seen:
 		who.append("%s ×%d" % [_biosphere.reg.name_of(sp), seen[sp]])
 	if focus_species >= 0 and focus_species < _biosphere.reg.count:
 		_canvas.draw_string(font, Vector2(r.position.x, 76), "Ringed in white: %s" % _biosphere.reg.name_of(focus_species), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1, 0.9))
 	var line := "No life here." if who.is_empty() else "Creatures drawn: " + ", ".join(who) + " (one sprite stands for many)"
-	var mat: float = _biosphere.vent_mat[_cell]
+	var mat := _mat
 	if _scene_ocean and mat >= 0.02 and not _vent_feet.is_empty():
 		var grazers := clampi(int(mat * 14.0) + 1, 1, 14)
 		line += "  |  Vent mat %d%% with %d grazers and %d predators" % [int(mat * 100.0), grazers, clampi(int(mat * grazers / 4.0), 0, 4)]
