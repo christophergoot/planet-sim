@@ -57,6 +57,7 @@ const LIFE_LAG_NOTE_YR := 1.0e7        ## Say so when life is this far behind th
 ## about WAVE_CROSSING_S real seconds, whatever the planet clock does). Natural
 ## tsunamis are only started when the clock is slow enough to watch them.
 const WAVE_CROSSING_S := 28.0 * HazardFlash.SLOWDOWN
+const WAVE_GROUND_S := 1.0             ## Real seconds between checks that the ground hasn't drifted under a wave
 const FLOOD_INTERVAL_S := 15.0         ## Real seconds between checks of the coasts a wave has reached
 ## Natural major disasters take turns: at most this many play at once, with at least
 ## this many real seconds between starts (at Earth's rate; the slider changes both).
@@ -117,6 +118,9 @@ var _wave_time := 0.0             ## Wave seconds owed to the solver (under one 
 var _wave_from := PackedFloat32Array()   ## Drawn wave heights before the latest solver step
 var _wave_to := PackedFloat32Array()     ## ... and after it: the frames between blend them
 var _flood_timer := 0.0
+var _wave_ground := PackedFloat32Array() ## Terrain (km) the wave is running over
+var _wave_ground_step := 0        ## ... and the plates' step it is from
+var _wave_ground_timer := 0.0
 var _flood_done := PackedFloat32Array()  ## Flooding already applied to the coasts
 var _flood_toll := {}             ## Life the wave has killed so far
 var _scars := HazardScars.new()   ## Marks disasters left on the ground
@@ -244,6 +248,7 @@ func _ready() -> void:
 	_panel.hazard_requested.connect(_arm_hazard)
 	_panel.hazard_rate_changed.connect(func(m: float) -> void:
 		_hazard_rate = m
+		_hazard_gap = minf(_hazard_gap, NATURAL_GAP_S / maxf(m, 0.1))   # Don't sit out the old, longer wait
 		if _biosphere != null and _biosphere.hazards != null:
 			_biosphere.hazards.rate_mult = m * _bio_cfg.hazard_rate_scale
 	)
@@ -470,14 +475,14 @@ func _input(event: InputEvent) -> void:
 		KEY_SPACE:
 			_paused = not _paused
 			_panel.set_time_state(_time_scale, _paused)
-		KEY_F:
+		KEY_F when not _index_view.visible:   # (it covers the views)
 			_cycle_flat_view()
 		KEY_ENTER, KEY_KP_ENTER:
-			if not _flat_view.visible:
+			if not _flat_view.visible or _index_view.visible:
 				return
 			_flat_view.open_cell()
 		KEY_UP, KEY_DOWN:
-			if not _flat_view.visible or _flat_view.mode != CrossSectionView.Mode.SIDE:
+			if not _flat_view.visible or _index_view.visible or _flat_view.mode != CrossSectionView.Mode.SIDE:
 				return
 			_flat_view.move_slice(CrossSectionView.LAT_STEP * (1 if event.keycode == KEY_UP else -1))
 		KEY_BRACKETLEFT, KEY_MINUS, KEY_KP_SUBTRACT:
@@ -810,6 +815,7 @@ func _arm_hazard(kind: String, level: int) -> void:
 	if _phase != Phase.RUNNING or _biosphere == null or _biosphere.hazards == null:
 		return
 	# The click has to land on the globe: clear away what covers it.
+	_index_view.close_index()
 	_flat_view.close()
 	_life_panel.set_tree_visible(false)
 	_hazard_armed = {"kind": kind, "level": level}
@@ -915,7 +921,10 @@ func _start_tsunami(req: Dictionary) -> void:
 	var plates = _biosphere.plates
 	if _tsunami == null:
 		_tsunami = Tsunami.new(plates.grid, cfg.radius_m(), cfg.surface_gravity())
-	_tsunami.start(plates.elev, req["damping"], _wave_hours())
+	_wave_ground = plates.elev.duplicate()
+	_wave_ground_step = plates.steps
+	_wave_ground_timer = WAVE_GROUND_S
+	_tsunami.start(_wave_ground, req["damping"], _wave_hours())
 	_tsunami.add_source(req["dir"], req["amp"], req["radius_km"], req["kind"])
 	_tsunami_live = true
 	_wave_time = 0.0
@@ -929,6 +938,16 @@ func _start_tsunami(req: Dictionary) -> void:
 
 
 func _play_tsunami(delta: float) -> void:
+	# At a fast clock the continents drift while the wave crosses the sea.
+	_wave_ground_timer -= delta
+	if _wave_ground_timer <= 0.0:
+		_wave_ground_timer = WAVE_GROUND_S
+		var plates = _biosphere.plates
+		if plates.steps != _wave_ground_step:
+			_flood_coasts()   # What it reached on the old coast
+			_wave_ground = plates.elev.duplicate()
+			_wave_ground_step = plates.steps
+			_tsunami.set_sea_floor(_wave_ground)
 	# The wave crosses the sea in minutes, so a solver step lasts many frames: blend between steps.
 	_wave_time += delta * _tsunami.playback_rate(WAVE_CROSSING_S)
 	if _wave_time >= _tsunami.dt_s:
@@ -964,7 +983,7 @@ func _drawn_waves() -> PackedFloat32Array:
 ## Floods the coasts the wave has reached so far: kills life there and leaves mud.
 ## Returns how many places are flooded.
 func _flood_coasts() -> int:
-	var flood := _tsunami.flood_depths(_biosphere.plates.elev)
+	var flood := _tsunami.flood_depths(_wave_ground)
 	var fresh: Array = []
 	var grew := false
 	for v in flood.size():
