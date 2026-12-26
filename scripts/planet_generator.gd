@@ -4,6 +4,8 @@ extends RefCounted
 ## All meshes are "flat": every triangle gets its own three vertices and one
 ## face normal and colour, which gives the faceted low-poly look.
 
+const HazardScars = preload("res://scripts/hazard_scars.gd")
+
 const PLANET_SUBDIV := 5      ## 20,480 triangles
 const MOON_SUBDIV := 2        ## 320 triangles
 
@@ -363,6 +365,7 @@ uniform float lapse_k_per_km = 6.5;
 uniform vec3 snow_color : source_color = vec3(0.93, 0.95, 0.98);
 %s
 %s
+%s
 void vertex() {
 	life_dir = VERTEX;
 }
@@ -374,6 +377,13 @@ void fragment() {
 	float snow = frozen(t);
 	ALBEDO = mix(c, snow_color, snow);
 	ROUGHNESS = mix(0.95, 0.7, snow);
+	if (scar_count > 0) {
+		vec3 ground = ALBEDO;
+		vec3 glow = vec3(0.0);
+		add_scars(normalize(life_dir), ground, glow);
+		ALBEDO = ground;
+		EMISSION = glow;
+	}
 	if (life_mix > 0.0) {
 		vec4 life = life_at(life_dir);
 		ALBEDO = mix(ALBEDO, life.rgb, life.a * life_mix);
@@ -384,7 +394,7 @@ void fragment() {
 
 static func planet_material() -> ShaderMaterial:
 	var sh := Shader.new()
-	sh.code = PLANET_SHADER % [TEMP_AT_GLSL, LIFE_GLSL]
+	sh.code = PLANET_SHADER % [TEMP_AT_GLSL, LIFE_GLSL, HazardScars.SCAR_GLSL]
 	var mat := ShaderMaterial.new()
 	mat.shader = sh
 	return mat

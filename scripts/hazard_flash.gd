@@ -13,11 +13,17 @@ extends Node3D
 ## The surface patterns come from one shader on a spherical cap, so they follow
 ## the curve of the planet whatever their size.
 
+## How much slower than its natural pace (LOOKS "life") a disaster plays out.
+const SLOWDOWN := 30.0
+## Flames, rain, smoke and spinning clouds keep moving, but gently: slowed by
+## this much only, or they would look frozen.
+const FLOW_SLOWDOWN := 4.0
+
 const CAP_RINGS := 28
 const CAP_SEGMENTS := 72
 const SURFACE_LIFT := 1.012              ## Cap radius over the planet's (clears mountains)
 
-## Per kind: life (s), surface pattern mode, colour, additive blending.
+## Per kind: life (s, before SLOWDOWN), surface pattern mode, colour, additive blending.
 ## Modes: 0 glow, 1 rings, 2 spiral, 3 flames, 4 snow streaks, 5 cracked ground.
 const LOOKS := {
 	"volcano": {"life": 7.0, "mode": 0, "color": Color(1.0, 0.35, 0.08, 0.9), "add": true},
@@ -123,7 +129,7 @@ void fragment() {
 		c = mix(c, vec3(0.18, 0.1, 0.04), clamp(crack, 0.0, 1.0));
 	}
 	float fade = 1.0 - smoothstep(0.65, 1.0, prog);
-	float rise = smoothstep(0.0, 0.06, prog);
+	float rise = smoothstep(0.0, 0.015, prog);
 	ALBEDO = c;
 	ALPHA = clamp(a * fade * rise * col.a, 0.0, 1.0);
 }
@@ -151,10 +157,9 @@ func setup(dir: Vector3, planet_radius: float, kind: String, size: float, info :
 	_planet_r = planet_radius
 	var look: Dictionary = LOOKS[_kind]
 	size = clampf(size, 0.05, 1.0)
-	_life = float(look["life"]) * (0.8 + 0.5 * size)
+	_life = float(look["life"]) * (0.8 + 0.5 * size) * SLOWDOWN
 	_seed = randf() * 50.0
-	var reach := float(info.get("angle", 0.012 + 0.11 * size))
-	reach = clampf(reach * 1.6, 0.11, 1.2)   # Drawn bigger than the real extent, so it can be seen from afar
+	var reach := drawn_reach(float(info.get("angle", 0.012 + 0.11 * size)))
 	_path = info.get("path", [])
 	_orient(dir)
 	_add_cap(reach, look["color"], int(look["mode"]), bool(look["add"]), 8, 1.0, 0.0)
@@ -165,15 +170,26 @@ func setup(dir: Vector3, planet_radius: float, kind: String, size: float, info :
 	_add_particles(reach, size)
 
 
+## Reach (radians) an event is drawn with: bigger than the real extent, so it
+## can be seen from afar.
+static func drawn_reach(angle: float) -> float:
+	return clampf(angle * 1.6, 0.11, 1.2)
+
+
+## Real seconds the event takes to play out.
+func life_s() -> float:
+	return _life
+
+
 func _process(delta: float) -> void:
 	_age += delta
-	if _age >= _life + 6.0:
+	if _age >= _life + 7.0 * FLOW_SLOWDOWN:
 		queue_free()
 		return
 	var p := clampf(_age / _life, 0.0, 1.0)
 	for m in _mats:
 		m.set_shader_parameter("prog", p)
-		m.set_shader_parameter("t", _age)
+		m.set_shader_parameter("t", _age / FLOW_SLOWDOWN)
 	for e in _emitters:
 		if p >= float(e["stop"]) and not e["one_shot"] and e["node"].emitting:
 			e["node"].emitting = false
@@ -279,6 +295,7 @@ func _emit(o: Dictionary) -> void:
 	p.lifetime = float(o["life"])
 	var one_shot: bool = o.get("one_shot", false)
 	p.one_shot = one_shot
+	p.speed_scale = 1.0 / (SLOWDOWN if one_shot else FLOW_SLOWDOWN)
 	p.explosiveness = float(o.get("explosive", 0.0))
 	p.randomness = 0.6
 	p.local_coords = true

@@ -201,6 +201,8 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 			hazards = Hazards.new(_cfg, plates, bio.rng_seed)
 			hazards.rate_mult = bio.hazard_rate_scale
 			hazards.disturbance = disturb
+			hazards.census = census
+			hazards.toll_since = toll_since
 			hazards.attach_climate(env, grid, tile_plant_biomass)
 	set_terrain(terrain_elev)
 	_insol = Climate.insolation_table(_cfg)
@@ -422,15 +424,60 @@ func haze_tau() -> float:
 	return _tau_applied
 
 
+## What is alive now, to measure a disaster's toll: {"biomass": total,
+## "species": {id: true}}. finish_off: populations too small to survive die now.
+func census(finish_off := false) -> Dictionary:
+	var total := 0.0
+	var species := {}
+	var ext: float = bio.extinction_biomass
+	for i in slot_species.size():
+		if slot_species[i] < 0:
+			continue
+		if slot_biomass[i] >= ext:
+			total += slot_biomass[i]
+			species[slot_species[i]] = true
+		elif finish_off:
+			slot_biomass[i] = 0.0
+	return {"biomass": total, "species": species}
+
+
+## What died since census() returned `before`: {"share": of all life (0..1),
+## "species": how many were wiped out, "alive": was there anything to kill}.
+func toll_since(before: Dictionary) -> Dictionary:
+	var after := census(true)
+	var gone := 0
+	for id in before["species"]:
+		if not after["species"].has(id):
+			gone += 1
+	var had: float = before["biomass"]
+	return {"share": clampf(1.0 - float(after["biomass"]) / had, 0.0, 1.0) if had > 0.0 else 0.0,
+			"species": gone, "alive": had > 0.0}
+
+
+## Share of coastal life that survives flooding `depth` metres deep.
+static func _flood_keep(depth: float) -> float:
+	return 1.0 if depth <= 0.0 else 1.0 - clampf(0.3 * minf(depth, 1.0) + 0.08 * depth, 0.0, 0.95)
+
+
 ## Life lost to a tsunami's flooding of the coast: flood (m) per terrain vertex.
-func apply_flood(flood: PackedFloat32Array) -> int:
+## done: the flooding already applied, if the wave is still running (only what it
+## adds kills). Returns how many places are flooded.
+func apply_flood(flood: PackedFloat32Array, done := PackedFloat32Array()) -> int:
 	var hit := 0
-	for t in grid.count:
-		var depth := flood[t]
-		if depth <= 0.0:
+	var now := {}       # Tile -> deepest flood of its terrain vertices (there are about four per tile)
+	var earlier := {}
+	for v in flood.size():
+		if flood[v] <= 0.0:
 			continue
 		hit += 1
-		var keep := 1.0 - clampf(0.04 * depth, 0.02, 0.6)
+		var tile := v if v < grid.count else grid.nearest(plates.grid.dirs[v])
+		now[tile] = maxf(now.get(tile, 0.0), flood[v])
+		if not done.is_empty():
+			earlier[tile] = maxf(earlier.get(tile, 0.0), done[v])
+	for t: int in now:
+		var keep := _flood_keep(now[t]) / _flood_keep(earlier.get(t, 0.0))
+		if keep >= 1.0:
+			continue
 		var base := t * slots
 		for k in slots:
 			if slot_species[base + k] >= 0:

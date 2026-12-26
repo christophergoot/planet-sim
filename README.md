@@ -247,8 +247,29 @@ for a volcano, a flash, shock rings and a dust cloud for an impact, rings of
 shaking for a quake, flames under a smoke column for a fire, a spiral hurricane
 with an eye that travels along its track, rain and ripples for a flood, cracked
 ground and dust for a drought, wind-blown snow for a blizzard, and tumbling
-debris for a landslide. Events too frequent to log are still drawn as long as
-there are no more than about two a second of viewing.
+debris for a landslide.
+
+Disasters play out slowly: about 2.5 to 7 minutes each, and a quarter of an hour
+or so for a tsunami to cross an ocean (`SLOWDOWN` in `hazard_flash.gd` sets the
+pace for all of them). Natural ones take turns: at the default rate at most two
+play at once and a new one starts at most once a minute, more often if you move
+the slider up. The ones you see, and the ones you cause, are **major disasters**
+and do real damage:
+
+- They kill from a third (a blizzard) to nearly all (an eruption, an impact) of
+  the life at their centre, and reach at least about 570 km on an Earth-sized
+  planet: enough to wipe out species that live nowhere else.
+- They reshape the land: volcanoes build a mountain (0.4 to 2.6 km), impacts dig
+  a deep crater, landslides bite into slopes and quakes throw up a fault.
+- They mark the ground (`scripts/hazard_scars.gd`): soot, ash and glowing lava,
+  craters, mud, cracked earth, snow, flattened forest. The mark spreads as the
+  disaster plays out and heals over 4 to 23 minutes of viewing.
+- The log says how much of all life died and how many species were wiped out.
+
+The life and terrain damage lands when the disaster starts (a tsunami's as it
+reaches each coast); the picture then catches up. Every other natural event still
+happens in the background with the milder effects below, unseen; only the
+greatest (VEI 8 and up, asteroids of 5 km and up) are logged.
 
 - **Volcanoes.** Eruptions of VEI 4 to 8, and rare flood basalts, strike at
   random along ridges and arcs, plus over five fixed mantle hot spots that the
@@ -272,8 +293,8 @@ there are no more than about two a second of viewing.
   waves, with speed √(g·depth), so they cross an ocean in about a day, slow
   down and grow on shelves, and reflect off coasts. You see it as a pale ring
   of crests and dark troughs on the sea. It plays in its own time (a crossing
-  takes about 30 s however the clock is set). When it ends, coasts the wave
-  reached are flooded (run-up about twice the wave at the coast), which kills
+  takes about 14 minutes however the clock is set). As it goes, coasts the wave has
+  reached are flooded (run-up about five times the wave at the coast), which kills
   life there. Natural tsunamis are only started when the clock is slower than
   10 days per second; at faster speeds you can still cause one by hand.
 - **Wildfires.** Wildfires (20,000 km²), megafires (150,000 km²) and rare
@@ -533,7 +554,8 @@ scripts/geology/hazards.gd  # Volcanoes, asteroid impacts, earthquakes, landslid
 scripts/geology/climate_hazards.gd # Wildfires, hurricanes, floods, droughts, blizzards (from the climate)
 scripts/geology/hazard_util.gd     # Shared event sampling (Poisson counts, weighted picks, swarms)
 scripts/geology/tsunami.gd  # Shallow-water tsunami waves on the terrain grid, coastal flooding
-scripts/hazard_flash.gd     # The glow where a disaster just happened
+scripts/hazard_flash.gd     # What each disaster looks like as it plays out
+scripts/hazard_scars.gd     # The marks disasters leave on the ground
 scripts/life/               # Life and evolution:
   biosphere_config.gd       #   every tuning parameter (values in config/biosphere.tres)
   genome.gd                 #   20-gene float genome helpers (flat arrays)
@@ -596,6 +618,13 @@ landslides: how much of the planet is prone to each, one manual event of every
 kind and size, hurricane track statistics, and natural event counts against
 the Earth rates they are built on (use it to recalibrate `EARTH_FRACTIONS` in
 `climate_hazards.gd` if the climate model changes).
+
+```bash
+xvfb-run godot -s tools/disasters_shot.gd -- --out shot --skip 110 --water 20
+```
+
+causes one disaster of every kind in the real scene and saves pictures of the
+globe as they play out (needs a display or `xvfb-run`).
 
 ```bash
 godot --headless -s tools/scene_smoke.gd
