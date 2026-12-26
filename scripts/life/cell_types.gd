@@ -23,6 +23,7 @@ const INTERIORS := 10
 const SHAPE_NAMES := ["round", "oval", "rod", "curved rod", "wavy rod", "egg-shaped", "teardrop",
 		"spindle", "slipper", "amoeba"]
 const APPENDAGE_NAMES := ["bare", "flagellum", "cilia", "pseudopods", "twin flagella"]
+const TWIN_FLAGELLA := 4    ## Index in APPENDAGE_NAMES
 const INTERIOR_NAMES := ["central nucleus", "off-centre nucleus", "loose DNA", "large and small nucleus",
 		"storage globules", "folded membranes", "contractile vacuole", "chloroplasts", "granules", "food vacuoles"]
 
