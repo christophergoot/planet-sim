@@ -207,6 +207,14 @@ static func _hue_name(h: float) -> String:
 	return names[int(fposmod(h, 1.0) * names.size()) % names.size()]
 
 
+## An animal with a real body and limbs, as it is drawn (AnimalArt.form_of: a swimmer or
+## walker, or a star with arms): not a colony, a tube worm, a jelly or a tiny worm.
+static func is_limbed_animal(tiers: Dictionary) -> bool:
+	if int(tiers["trophic"]) != 2 or int(tiers["limbs"]) == 0:
+		return false
+	return int(tiers["scale"]) >= (3 if int(tiers["symmetry"]) == 2 else MULTICELLULAR) and int(tiers["symmetry"]) > 0
+
+
 # --- Composite slots ---------------------------------------------------------------
 
 const COMPOSITE := ["body", "covering", "pattern", "movement", "feeding", "senses", "tail"]
