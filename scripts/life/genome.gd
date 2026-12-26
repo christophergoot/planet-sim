@@ -28,7 +28,7 @@ extends RefCounted
 ##                EUKARYOTE (complex cell: bigger, gets more from oxygen),
 ##                PLASTID (chloroplast; only gained by endosymbiosis, never by
 ##                mutation), VASCULAR (roots and stem; needs a plastid)
-##   Body:        STICKY (last gene): 1 if daughter cells stay stuck together when a
+##   Body:        STICKY (last real gene): 1 if daughter cells stay stuck together when a
 ##                cell divides, 0 if they part. Exactly 0 or 1, gained by stick() and
 ##                never lost. Without it a lineage stays single-celled (fit_body).
 
@@ -43,9 +43,12 @@ enum {
 const BodyFeatures = preload("res://scripts/life/body_features.gd")
 ## Genes FEATURE_FIRST .. SIZE-1 are the data-driven body features (BodyFeatures.LIST).
 const FEATURE_FIRST := 32
-## Whether dividing cells stay together. Kept last, so genomes saved before it existed still load.
+## Whether dividing cells stay together. The last real gene, so genomes saved before it existed still load.
 const STICKY := FEATURE_FIRST + BodyFeatures.COUNT
-const SIZE := STICKY + 1
+## Floats per genome: rounded up to whole Vector4s (unused ones stay 0), so genomes can
+## be compared and averaged four genes at a time (see blocks()).
+const SIZE := ((STICKY + 4) / 4) * 4
+const BLOCKS := SIZE / 4
 
 ## BODY_SIZE limits either side of the single-celled tier (SpeciesTraits.THR["scale"][0] = 0.25).
 const SINGLE_CELL_MAX := 0.24   ## The biggest a lineage whose cells part can get
@@ -66,6 +69,8 @@ const NAMES := [
 static func gene_name(i: int) -> String:
 	if i == STICKY:
 		return "Cells stay together"
+	if i > STICKY:
+		return "(unused)"
 	return NAMES[i] if i < FEATURE_FIRST else String(BodyFeatures.LIST[i - FEATURE_FIRST][BodyFeatures.NAME])
 
 ## Weight of each gene in the genetic distance. Ecological genes count fully;
@@ -146,7 +151,23 @@ static func metabolism_shares(g: PackedFloat32Array, o: int) -> Vector3:
 # --- Operations ------------------------------------------------------------------
 
 static func weights() -> PackedFloat32Array:
-	return PackedFloat32Array(DISTANCE_WEIGHTS)
+	var w := PackedFloat32Array(DISTANCE_WEIGHTS)
+	w.resize(SIZE)   # Unused genes weigh nothing
+	return w
+
+
+## Genomes as Vector4s (BLOCKS per genome): a copy, four genes to a step, which
+## makes long loops over genes several times faster in GDScript.
+static func blocks(g: PackedFloat32Array) -> PackedVector4Array:
+	if g.is_empty():
+		return PackedVector4Array()
+	# Godot 4.3 has no float -> Vector4 array cast, but its variant decoder does it natively.
+	var raw := PackedByteArray()
+	raw.resize(8)
+	raw.encode_u32(0, TYPE_PACKED_VECTOR4_ARRAY)
+	raw.encode_u32(4, g.size() / 4)
+	raw.append_array(g.to_byte_array())
+	return bytes_to_var(raw)
 
 
 ## Weighted Euclidean distance between genome a[ao..] and b[bo..].

@@ -31,7 +31,7 @@ const NOTE_COLOR := Color(1.0, 0.78, 0.45)
 const SPEED_PRESETS := [1.0, 60.0, 3600.0, 86400.0, TimeFormat.YEAR,
 		1000.0 * TimeFormat.YEAR, 1.0e6 * TimeFormat.YEAR, 5.0e6 * TimeFormat.YEAR, 20.0e6 * TimeFormat.YEAR]
 const SPEED_PRESET_NAMES := ["1:1", "1 min/s", "1 h/s", "1 day/s", "1 yr/s", "1 kyr/s", "1 Myr/s", "5 Myr/s", "20 Myr/s"]
-## Evolution takes 2 Myr ticks here, ten a second: once life is rich it can fall behind and catches up at slower speeds.
+## Evolution takes 2 Myr ticks here, ten a second, or fewer and longer ones where the machine needs it.
 const MAX_SPEED := 20.0e6 * TimeFormat.YEAR
 
 var cfg  ## PlanetConfig

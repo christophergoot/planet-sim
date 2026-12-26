@@ -24,8 +24,12 @@ extends Resource
 @export var max_years_per_tick: float = 2000000.0
 @export var target_tick_seconds: float = 0.1
 ## When life is more than this many ticks behind the clock, ticks grow (up to
-## max_years_per_tick) until it has caught up. Lower = catches up harder, in coarser steps.
-@export var catch_up_ticks: float = 4.0
+## catch_up_max_years_per_tick) until they are long enough for this machine to keep up.
+## Lower = stays closer to the clock, in coarser steps.
+@export var catch_up_ticks: float = 2.0
+## Longest tick when life can't keep up with shorter ones. Past max_years_per_tick
+## evolution gets coarser, but a slow machine or browser can still follow the clock.
+@export var catch_up_max_years_per_tick: float = 20000000.0
 ## Real milliseconds per frame the evolution may use. When it can't keep up,
 ## the clock runs on and life catches up when there is time.
 @export var frame_budget_ms: float = 16.0

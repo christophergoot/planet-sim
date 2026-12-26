@@ -40,17 +40,24 @@ const Chemistry = preload("res://scripts/chemistry.gd")
 const Glacial = preload("res://scripts/glacial.gd")
 
 const G := Genome.SIZE
+const GB := Genome.BLOCKS       ## Vector4s per genome (see Genome.blocks)
 ## Limbs gene / body size gene from which a population counts as a limbed creature
 ## (the "stubby limbs" tier of species_traits.gd, multicellular bodies only).
 const LIMB_THRESHOLD := 0.33
 const LIMB_MIN_SIZE := 0.5
 const SALT_WIDTH := 0.25
 const MAX_MUTATIONS_PER_TICK := 4   ## Mutation events one population can have in a tick
+## Ticks up to this many reference ticks (2 Myr) simulate every process as it is. Longer
+## ones, taken only to catch up with the clock, make up for the steps they skip:
+## mutations are bigger, migrants travel further (see _stretch).
+const FULL_DETAIL_TICKS := 20.0
 const HISTORY_MAX := 1200
 const SEA_LEVEL_STEP_M := 10.0   ## Sea level moves the tiles' coastlines in steps this big
 const VENT_MAT_GROW_YEARS := 3000.0
 const VENT_MAT_FADE_YEARS := 15000.0
 const SHARE_MEMORY := 0.97     ## Per frame: how slowly the measured share of years lived forgets
+const HAZARD_BATCH_SPEED := 1.0e5   ## Clock speed (years a second) from which disasters are drawn in batches
+const HAZARD_BATCH_S := 0.1         ## of this many real seconds
 const CHUNK := 32             ## Tiles between budget checks
 
 enum Phase { IDLE, GROW, MIGRATE, MEANS, SPECIATE, CENSUS }
@@ -71,6 +78,7 @@ var year := 0.0               ## Years since lock-in, as far as evolution has go
 var tick := 0
 var _dt := 0.0                ## Years in the tick being simulated (set when it starts)
 var _f := 1.0                 ## _dt as a multiple of the reference tick (rates are per reference tick)
+var _stretch := 1.0           ## How many full-detail ticks this one stands for (1 = no more than one)
 var _scaled := false          ## _f differs from 1: rates need converting
 var _min_mig := 0.0           ## Smallest emigrant group worth queueing, for this tick
 var _due_env := false         ## Interval flags for this tick (see _boundary)
@@ -100,6 +108,7 @@ var _insol: Dictionary
 var _prev_t := -1.0
 var climate: Dictionary = {}     ## Latest Climate.solve() result (for the climate-zone overlay)
 var _pending := 0.0           ## Years received but not yet simulated: how far life is behind the clock
+var _hazard_years := 0.0      ## Clock years whose disasters haven't been drawn yet
 var _share_clock := 0.0       ## Recent clock years and the years life lived in that time (fading sums, see advance)
 var _share_life := 0.0
 var _events := PackedStringArray()
@@ -124,9 +133,11 @@ var _mig_amount := PackedFloat32Array()
 var _mig_genome: Array[PackedFloat32Array] = []   ## One genome per migrant
 # Speciation pass state.
 var _dist_w := Genome.weights()
+var _dist_wb := Genome.blocks(_dist_w)
 var _mean_w := PackedFloat32Array()
-var _mean_acc := PackedFloat32Array()  ## Mean genomes being accumulated (published when done)
+var _mean_acc := PackedVector4Array()  ## Mean genomes (GB blocks per species) being accumulated (published when done)
 var _new_ids := PackedInt32Array()
+var _new_founders := PackedVector4Array()  ## Their genomes (GB blocks each)
 var _cap_merge_done := false
 # Atmosphere: per-slot scratch for photosynthetic flux, flux accumulated since
 # the last atmosphere update, and the budget state.
@@ -269,7 +280,12 @@ func advance(years: float, years_per_second: float = 0.0, budget_ms: float = -1.
 	if hazards != null:
 		# Volcanoes, impacts and quakes happen on the planet clock, not on evolution's
 		# ticks: drawn first, for the time the ticks below are about to cover.
-		hazards.step(years, year + minf(_pending, near) + years)
+		# In deep time there are far too many to follow one by one, so they are drawn a few
+		# times a second (fewer, heavier samples) instead of every frame, which costs as much each time.
+		_hazard_years += years
+		if years_per_second < HAZARD_BATCH_SPEED or _hazard_years >= years_per_second * HAZARD_BATCH_S:
+			hazards.step(_hazard_years, year + minf(_pending, near) + years)
+			_hazard_years = 0.0
 	var behind_before := maxf(_pending - near, 0.0)
 	_pending += years
 	var deadline := Time.get_ticks_usec() + int((budget_ms if budget_ms > 0.0 else bio.frame_budget_ms) * 1000.0)
@@ -296,19 +312,20 @@ func advance(years: float, years_per_second: float = 0.0, budget_ms: float = -1.
 
 
 ## Length (years) of the tick to start now: what suits the clock speed, or longer
-## when life is behind, so that it catches up. A long tick costs about as much as a
-## short one, so this is what makes evolution faster when it matters.
+## when life is behind. A long tick costs about as much as a short one, so ticks settle
+## at the length this machine needs to keep up: the slower it is, or the richer life
+## gets, the longer they are, and life stays within a few ticks of the clock.
 func _tick_years(years_per_second: float) -> float:
 	var dt := _next_tick_years(years_per_second)
 	if not bio.adaptive_step or years_per_second <= 0.0:
 		return dt
-	return clampf(_pending / maxf(bio.catch_up_ticks, 1.0), dt, maxf(bio.max_years_per_tick, dt))
+	return clampf(_pending / maxf(bio.catch_up_ticks, 1.0), dt, maxf(bio.catch_up_max_years_per_tick, dt))
 
 
 ## Whether life is far enough behind the clock to be taking longer ticks.
 func is_catching_up(years_per_second: float) -> bool:
 	return _tick_years(years_per_second) > _next_tick_years(years_per_second) \
-			or _pending > bio.catch_up_ticks * bio.max_years_per_tick
+			or _pending > bio.catch_up_ticks * bio.catch_up_max_years_per_tick
 
 
 ## Years the next tick should cover at this clock speed.
@@ -349,7 +366,8 @@ func _begin_tick() -> void:
 	year += _dt
 	_f = _dt / bio.reference_tick_years
 	_scaled = absf(_f - 1.0) > 1.0e-9
-	_min_mig = bio.extinction_biomass * bio.min_migrant_factor * _f
+	_stretch = maxf(_f / FULL_DETAIL_TICKS, 1.0)
+	_min_mig = bio.extinction_biomass * bio.min_migrant_factor * minf(_f, FULL_DETAIL_TICKS)
 	var ref: float = bio.reference_tick_years
 	var due_env := _boundary(0, bio.environment_interval_ticks * ref)
 	_due_spec = _boundary(1, bio.speciation_interval_ticks * ref)
@@ -533,10 +551,11 @@ func _set_phase(p: int) -> void:
 	if p == Phase.MEANS:
 		_mean_w.resize(reg.count)
 		_mean_w.fill(0.0)
-		_mean_acc.resize(reg.count * G)
-		_mean_acc.fill(0.0)
+		_mean_acc.resize(reg.count * GB)
+		_mean_acc.fill(Vector4.ZERO)
 	elif p == Phase.SPECIATE:
 		_new_ids.clear()
+		_new_founders.clear()
 		_cap_merge_done = false
 
 
@@ -815,8 +834,10 @@ static func _ppm_text(v: float) -> String:
 func _try_engulfing() -> void:
 	if year < _next_engulf_year:
 		return
+	# One go per million years; a long tick takes all of its goes at once.
+	var goes := _goes_since(_next_engulf_year)
 	_next_engulf_year = year + 1.0e6
-	if rng.randf() >= bio.engulfing_chance_per_myr:
+	if rng.randf() >= _chance(bio.engulfing_chance_per_myr, goes):
 		return
 	var hosts := PackedInt32Array()
 	for i in slot_species.size():
@@ -849,6 +870,11 @@ func _try_engulfing() -> void:
 		_events.append("The first eater: a complex cell stopped making its own food and lives by swallowing others (%s)." % reg.name_of(id))
 
 
+## Goes (one per million years) missed since one fell due, at most what this tick covers.
+func _goes_since(due: float) -> float:
+	return clampf((year - due) / 1.0e6 + 1.0, 1.0, maxf(_dt / 1.0e6, 1.0))
+
+
 ## A one-population species shows its true size until the next census counts it.
 func _count_newcomer(id: int, amount: float) -> void:
 	reg.biomass[id] = amount
@@ -877,8 +903,9 @@ func _slot_for_newcomer(t: int, a: int, b: int) -> int:
 func _try_endosymbiosis() -> void:
 	if year < _next_endo_year:
 		return
+	var goes := _goes_since(_next_endo_year)
 	_next_endo_year = year + 1.0e6
-	if rng.randf() >= bio.endosymbiosis_chance_per_myr:
+	if rng.randf() >= _chance(bio.endosymbiosis_chance_per_myr, goes):
 		return
 	var K := slots
 	var gn := slot_genome
@@ -1105,8 +1132,12 @@ func _grow(t0: int, t1: int) -> void:
 	var decay := _decay
 	var mut_min: float = bio.mutation_min_biomass
 	var mut_split: float = bio.mutation_split
-	var mut_size: float = bio.mutation_size
-	var stick_p: float = bio.sticky_chance if can_stick() else 0.0
+	# Mutations beyond MAX_MUTATIONS_PER_TICK are taken as bigger ones. The power is measured: 0.5
+	# (a pure random walk) splits off three times too many species, 0 too few.
+	var mut_size: float = bio.mutation_size * pow(_stretch, 0.3)
+	var stick_p: float = _chance(bio.sticky_chance, _stretch) if can_stick() else 0.0
+	var f_out := minf(f, FULL_DETAIL_TICKS)   # Beyond this whole populations would leave home
+	var hops := roundi(_stretch)
 
 	for t in range(t0, t1):
 		var base := t * K
@@ -1402,7 +1433,7 @@ func _grow(t0: int, t1: int) -> void:
 					Genome.mutate(gn, o, rng, mut_size * 0.3)
 			var out_p := disp_rate * (0.1 + 0.9 * gn[o + Genome.DISPERSAL])
 			if scaled:
-				out_p = 1.0 - pow(1.0 - out_p, f)
+				out_p = 1.0 - pow(1.0 - out_p, f_out)
 			var out := B * out_p
 			if out * (1.0 + h_rare * eat_s[s]) >= min_mig:
 				var m := _mig_count
@@ -1416,7 +1447,13 @@ func _grow(t0: int, t1: int) -> void:
 						if e_hab[nb[k]] > best:
 							best = e_hab[nb[k]]
 							pick = k
-				mg_tile[m] = nb[pick]
+				var dest := nb[pick]
+				# In a long tick migrants move on, as far as the coast lets them.
+				for _h in range(1, hops):
+					var on := nb[nb_start[dest] + rng.randi() % (nb_start[dest + 1] - nb_start[dest])]
+					if e_ocean[on] == e_ocean[dest]:
+						dest = on
+				mg_tile[m] = dest
 				mg_amt[m] = out
 				mg_gn[m] = gn.slice(o, o + G)   # Native copy: far faster than a loop
 				B -= out
@@ -1424,6 +1461,11 @@ func _grow(t0: int, t1: int) -> void:
 	_flux_oxy += flux_oxy * f
 	_flux_plant += flux_plant * f
 	_flux_meth += flux_meth * f
+
+
+## Chance that something with chance p per go happens at least once in n goes.
+static func _chance(p: float, n: float) -> float:
+	return p if n <= 1.0 else 1.0 - pow(1.0 - p, n)
 
 
 ## Pioneers on a crowded shore: a mutant leans toward the land it borders. Its habitat
@@ -1505,21 +1547,22 @@ func _migrate(m0: int, m1: int) -> void:
 
 ## MEANS: biomass-weighted mean genome of every living species (accumulate).
 func _accumulate_means(t0: int, t1: int) -> void:
-	var mg := _mean_acc
+	var acc := _mean_acc
 	var wsum := _mean_w
 	var sp := slot_species
 	var bm := slot_biomass
-	var gn := slot_genome
-	for i in range(t0 * slots, t1 * slots):
+	var first := t0 * slots
+	var gn := Genome.blocks(slot_genome.slice(first * G, t1 * slots * G))
+	for i in range(first, t1 * slots):
 		var id := sp[i]
 		if id < 0:
 			continue
 		var w := bm[i]
 		wsum[id] += w
-		var o := id * G
-		var go := i * G
-		for k in G:
-			mg[o + k] += gn[go + k] * w
+		var o := id * GB
+		var go := (i - first) * GB
+		for k in GB:
+			acc[o + k] += gn[go + k] * w
 
 
 func _finish_means() -> void:
@@ -1527,10 +1570,17 @@ func _finish_means() -> void:
 	var acc := _mean_acc
 	for id in reg.living:
 		var w := _mean_w[id]
-		var o := id * G
 		if w > 0.0:
-			for k in G:
-				mg[o + k] = acc[o + k] / w
+			var o := id * G
+			var ao := id * GB
+			for k in GB:
+				var m := acc[ao + k] / w
+				acc[ao + k] = m
+				mg[o] = m.x
+				mg[o + 1] = m.y
+				mg[o + 2] = m.z
+				mg[o + 3] = m.w
+				o += 4
 
 
 ## SPECIATE for tiles t0..t1-1: populations that drifted far from their
@@ -1541,8 +1591,10 @@ func _speciate(t0: int, t1: int) -> void:
 	var sp := slot_species
 	var bm := slot_biomass
 	var gn := slot_genome
-	var w := _dist_w
-	var mg := reg.mean_genome
+	var w := _dist_wb
+	var mg := _mean_acc      # Species means, as blocks
+	var first := t0 * K
+	var gb := Genome.blocks(gn.slice(first * G, t1 * K * G))   # These tiles' genomes, as blocks
 	var limit2: float = bio.speciation_distance * bio.speciation_distance
 	var merge2: float = bio.variant_merge_distance * bio.variant_merge_distance
 	var join2 := limit2 * 0.25
@@ -1552,46 +1604,51 @@ func _speciate(t0: int, t1: int) -> void:
 		for s in K:
 			var i := base + s
 			var id := sp[i]
-			if id < 0:
-				continue
+			if id < 0 or (id + 1) * GB > mg.size():
+				continue   # Empty, or a species born in this very pass
 			var o := i * G
+			var bo := (i - first) * GB
 			# Merge near-identical variants of the same species.
 			for u in range(s + 1, K):
 				var j := base + u
 				if sp[j] != id:
 					continue
-				var jo := j * G
+				var jb := (j - first) * GB
 				var dd := 0.0
-				for k in G:
-					var d := gn[o + k] - gn[jo + k]
-					dd += w[k] * d * d
+				for k in GB:
+					var d := gb[bo + k] - gb[jb + k]
+					dd += w[k].dot(d * d)
 					if dd >= merge2:
 						break
 				if dd < merge2:
-					Genome.blend(gn, o, bm[i], gn, jo, bm[j])
+					Genome.blend(gn, o, bm[i], gn, j * G, bm[j])
+					var share := bm[j] / maxf(bm[i] + bm[j], 1.0e-12)
+					for k in GB:
+						gb[bo + k] += (gb[jb + k] - gb[bo + k]) * share
 					bm[i] += bm[j]
 					sp[j] = -1
 					bm[j] = 0.0
 			# Distance from the species' mean.
-			var mo := id * G
+			var mo := id * GB
 			var dm := 0.0
-			for k in G:
-				var d := gn[o + k] - mg[mo + k]
-				dm += w[k] * d * d
+			for k in GB:
+				var d := gb[bo + k] - mg[mo + k]
+				dm += w[k].dot(d * d)
 				if dm >= limit2:
 					break
 			if dm < limit2:
 				continue
 			# A sister population that split the same way this pass? Join it.
 			var join := -1
-			for nid in _new_ids:
+			for n in _new_ids.size():
+				var nid := _new_ids[n]
 				if reg.parent[nid] != id:
 					continue
-				var fo := nid * G
+				var fo := n * GB
 				var df := 0.0
-				for k in G:
-					var d := gn[o + k] - reg.founder_genome[fo + k]
-					df += w[k] * d * d
+				for k in GB:
+					var d := gb[bo + k] - _new_founders[fo + k]
+					df += w[k].dot(d * d)
 					if df >= join2:
 						break
 				if df < join2:
@@ -1607,6 +1664,7 @@ func _speciate(t0: int, t1: int) -> void:
 				join = reg.add(id, year, gn, o, rng)
 				_record_birth(join, t)
 				_new_ids.append(join)
+				_new_founders.append_array(gb.slice(bo, bo + GB))
 				if not _milestones.has("speciation"):
 					_milestones["speciation"] = true
 					_events.append("The first new species split off: life is diversifying.")
@@ -1689,6 +1747,7 @@ func _merge_similar_species() -> void:
 	for k in range(_new_ids.size() - 1, -1, -1):
 		if remap[_new_ids[k]] != _new_ids[k]:
 			_new_ids.remove_at(k)
+			_new_founders = _new_founders.slice(0, k * GB) + _new_founders.slice((k + 1) * GB)
 	for id in living:
 		if remap[id] != id:
 			reg.mark_extinct(id, year, remap[id])
@@ -1779,8 +1838,10 @@ func _check_milestones(land_biomass: float) -> void:
 		_milestones["land"] = true
 		_events.append("Life has colonised the land.")
 	# Mass extinction: a large share of species lost within ~5 million years.
-	var back := int(5.0e6 / (bio.reference_tick_years * maxi(bio.history_interval_ticks, 1)))
-	var k := hist_species.size() - 1 - back
+	# (By date, not by number of points: long ticks record fewer of them.)
+	var k := hist_species.size() - 2
+	while k > 0 and hist_year[k - 1] >= year - 5.0e6:
+		k -= 1
 	if k >= 0 and year > float(_milestones.get("mass_until", -1.0)):
 		var before := 0
 		for j in range(k, hist_species.size()):

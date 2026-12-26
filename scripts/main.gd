@@ -52,7 +52,8 @@ const DRAG_SENSITIVITY := 0.005    ## Radians of view rotation per pixel dragged
 const START_SUN_LONGITUDE_DEG := -20.0
 
 const LIFE_SLOW_FRAME_S := 0.037       ## Frames longer than this (under ~27 fps) don't get more evolution
-const LIFE_LAG_NOTE_YR := 1.0e7        ## Say so when life is this far behind the clock (or 2%)
+const LIFE_LAG_NOTE_YR := 1.0e7        ## Say so when life is this far behind the clock (or 2%),
+const LIFE_LAG_NOTE_S := 3.0           ## and more than this many seconds of viewing at the current speed
 
 ## Tsunamis: waves are played in their own time (a crossing of the ocean takes
 ## about WAVE_CROSSING_S real seconds, whatever the planet clock does). Natural
@@ -299,7 +300,7 @@ func _process(delta: float) -> void:
 				_biosphere.hazards.clock_year = (_sim_time + dt_sim) / PlanetConfig.YEAR_S
 				_biosphere.hazards.years_per_second = _time_scale / PlanetConfig.YEAR_S
 			# Evolution runs in ticks within a frame budget. The planet clock
-			# never waits for it: if it can't keep up, life catches up later.
+			# never waits for it: ticks get as long as this machine needs to keep up.
 			var speed := _time_scale / PlanetConfig.YEAR_S
 			_biosphere.advance(dt_sim / PlanetConfig.YEAR_S, speed, _life_budget(delta, speed))
 		_sim_time += dt_sim
@@ -811,8 +812,9 @@ func _update_life_view() -> void:
 		status = "Lifeless, waiting for life to start at a vent in liquid water."
 	var note := ""
 	var behind := _sim_time / PlanetConfig.YEAR_S - b.year
-	if behind > maxf(LIFE_LAG_NOTE_YR, 0.02 * b.year):
-		note = "Evolution can't keep up with the clock: life is %s behind it. It catches up at a slower speed." % TimeFormat.duration(
+	var lag_ok := maxf(LIFE_LAG_NOTE_YR, LIFE_LAG_NOTE_S * _time_scale / PlanetConfig.YEAR_S)
+	if behind > maxf(lag_ok, 0.02 * b.year):
+		note = "Life is %s behind the clock and catching up." % TimeFormat.duration(
 				behind * PlanetConfig.YEAR_S)
 	var stats := "Species ever: %d (%d extinct)\nTotal biomass: %.2f\nOrigins of life: %d" % [
 			b.reg.count, b.reg.count - b.living_species(), b.total_biomass, b.origins]

@@ -53,8 +53,8 @@ Reference results with the defaults (one tick = 100,000 years):
    immediately. Raise `origin_chance_per_myr` if the first cell is slow to arrive.
 2. **`years_per_tick`** (100,000) and **`frame_budget_ms`** (16). These set
    speed against smoothness. A bigger tick makes evolution faster per frame
-   but coarser. The planet clock never waits for evolution: at speeds it can't
-   follow, life falls behind the clock and catches up later (see *Catching up*).
+   but coarser. The planet clock never waits for evolution: at high speeds ticks
+   get as long as the machine needs to keep up (see *Catching up*).
 3. **`niche_width`** (0.12). This is the main lever on diversity. Narrower
    niches mean species compete less, so more of them coexist. Wider niches
    push toward monoculture.
@@ -254,12 +254,21 @@ about 75 ms instead of 120 ms). Set both to 0 for the exact, slower behavior.
 Ticks of 1.45 Myr or less are unaffected.
 
 **Catching up.** Years that don't fit in the frame budget are kept as a backlog.
-When life is more than `catch_up_ticks` (4) ticks behind the clock, ticks grow with
-the backlog, up to `max_years_per_tick`: a long tick costs about as much as a short
-one, so evolution speeds up until it is level again. Meanwhile the app also raises
-the frame budget from `frame_budget_ms` (16) towards `catch_up_budget_ms` (26) while
-frames stay under 37 ms. While life catches up on old years, the haze it sees from
-disasters is thinner than average, as those happen on the planet clock.
+When life is more than `catch_up_ticks` (2) ticks behind the clock, ticks grow with
+the backlog, up to `catch_up_max_years_per_tick` (20 Myr). A long tick costs about as
+much as a short one, so ticks settle at the length the machine needs, and life stays
+within a few ticks of the clock. Meanwhile the app also raises the frame budget from
+`frame_budget_ms` (16) towards `catch_up_budget_ms` (26) while frames stay under 37 ms.
+
+Ticks over 2 Myr (`FULL_DETAIL_TICKS`) make up for the steps they skip: mutations are
+bigger, migrants move several tiles, and rare events get all the chances they missed.
+They remain an approximation. On the default seed at 1,400 Myr, 2 Myr ticks gave 341
+species and biomass 166; 8 Myr ticks gave 602 species and biomass 106: life spreads more
+slowly and splits more. At 20 Myr/s with only 4 ms per
+frame, ticks averaged 8-11 Myr and life stayed under 2 seconds of viewing behind.
+
+Lower `catch_up_max_years_per_tick` to 2e6 for finer evolution that may fall behind.
+From 100,000 years a second, disasters are drawn in batches ten times a second.
 
 Check that no years are lost and that life catches up with (`--budget 5` imitates a
 slower machine):
