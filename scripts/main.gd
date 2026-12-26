@@ -709,7 +709,7 @@ func _start_life() -> void:
 	if _biosphere.plates != null:
 		_log_event("%d tectonic plates drift at %.0f–%.0f cm per year." % [_biosphere.plates.plate_count,
 				_bio_cfg.plate_speed_min_cm_yr, _bio_cfg.plate_speed_max_cm_yr])
-	_log_event("Life can start %s after lock-in, once vents in liquid water allow it." % TimeFormat.duration(
+	_log_event("Life can start %s after lock-in, at a sea vent or in a tide pool." % TimeFormat.duration(
 			_bio_cfg.origin_delay_years * PlanetConfig.YEAR_S))
 	_update_life_view()
 
@@ -809,7 +809,7 @@ func _update_life_view() -> void:
 		status = "Lifeless. Life can start in %s." % TimeFormat.duration(
 				(_bio_cfg.origin_delay_years - b.year) * PlanetConfig.YEAR_S)
 	else:
-		status = "Lifeless, waiting for life to start at a vent in liquid water."
+		status = "Lifeless, waiting for life to start at a sea vent or in a tide pool."
 	var note := ""
 	var behind := _sim_time / PlanetConfig.YEAR_S - b.year
 	var lag_ok := maxf(LIFE_LAG_NOTE_YR, LIFE_LAG_NOTE_S * _time_scale / PlanetConfig.YEAR_S)

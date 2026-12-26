@@ -35,6 +35,13 @@ enum Mode { SIDE, MAP, CELL }
 const MAX_ZOOM := 120.0
 const SW := 320               ## Cell scene resolution (virtual pixels)
 const SH := 180
+const POOL_SHOWN := 0.05         ## Tide pool strength from which a sea cell's scene shows its shore
+const SHORE_X := 116.0           ## The shore's rock reaches this far into the scene
+const SHORE_SEA_Y := 62.0        ## Sea surface beside the shore
+const POOL_BOX := Rect2(12, 64, 88, 36)  ## The tide pool in the rock
+const THREAD_LEN := 11           ## Molecules in the thread
+const THREAD_S := 32.0           ## Seconds for one round of drying, joining and copying
+const THREAD_COLORS := ["#ffcf5c", "#6fe0c0", "#ff8f8f", "#9db4ff"]  ## Pairs: 0 with 1, 2 with 3
 const MAX_ORGS := 60
 const MAX_BY_SCALE := [60, 16, 9, 6, 3, 2]  ## Most sprites of one species, by body-scale tier
 const FINE := 2.0                ## Creature pictures have this many pixels per scene pixel
@@ -96,6 +103,8 @@ var _scene_cell := -1
 var _vent_tops: Array[Vector2] = []   ## Where bubbles rise from (scene pixels)
 var _vent_shape: Array[Vector3] = []   ## Per chimney: height, top half width, wobble phase
 var _vent_feet: Array[Vector3] = []   ## Foot of each chimney: x, floor y, half width (scene pixels)
+var _sea_left := 0.0                  ## Left edge and surface of the open water (0 unless the scene has a shore)
+var _sea_top := 0.0
 var _floor_y := PackedFloat32Array()  ## Ground height per scene column
 var focus_species := -1               ## Species to point out in the cell scene (from the family tree)
 var _orgs: Array = []                 ## Creatures drawn, each kept from one refresh to the next (see Org)
@@ -545,6 +554,9 @@ func _build_scene() -> void:
 	_vent_shape.clear()
 	_mat_step = -1
 	_scene_ocean = env.is_ocean[t] == 1
+	var shore: bool = _scene_ocean and env.pool[t] >= POOL_SHOWN
+	_sea_left = SHORE_X + 14.0 if shore else 0.0
+	_sea_top = SHORE_SEA_Y if shore else 0.0
 	var depth: float = env.depth_km[t]
 	var vent: float = env.vent[t]
 	var ice: float = env.ice[t]
@@ -566,6 +578,9 @@ func _build_scene() -> void:
 	_floor_y.resize(SW)
 	for x in SW:
 		_floor_y[x] = floor_base + near.get_noise_1d(x) * 5.0
+		if shore:   # A rock shelf just above the sea, falling steeply to the sea floor
+			var shelf := POOL_BOX.position.y - 3.0 + near.get_noise_1d(x * 3.0) * 1.5
+			_floor_y[x] = lerpf(shelf, _floor_y[x], smoothstep(SHORE_X - 12.0, SHORE_X + 14.0, float(x)))
 	var rock_c := Color("#5b4b63") if _scene_ocean else ground.darkened(0.15)
 	# Sky / water and far hills
 	for y in SH:
@@ -576,13 +591,21 @@ func _build_scene() -> void:
 			var hill := SH * 0.58 + far.get_noise_1d(x) * 28.0
 			if not _scene_ocean and y < SH * 0.4 and _hash(x, y, t + 9) % 400 == 0:
 				c = Color(1, 1, 1, 1)  # A few stars high in the sky
-			if y > hill:
+			if y < _sea_top:   # Open sky above the shore
+				c = Color("#2d5690").lerp(Color("#9cc3e0"), float(y) / _sea_top)
+			elif shore and y < _sea_top + 1.0:
+				c = Color("#cfe8f5")
+			elif y > hill:
 				c = bg.lerp(Color("#27406d") if _scene_ocean else Color("#4c6a86"), 0.28)
 			if y > _floor_y[x]:
 				var g := grain.get_noise_2d(x, y)
 				var shade := 0.92 + g * 0.12
 				if _scene_ocean:
 					c = Color("#3a3446")
+					if shore and x < _sea_left:   # Sunlit rock, darker with depth
+						c = ROCK.lerp(c, smoothstep(_sea_top, SH * 0.85, float(y)))
+						if y < _floor_y[x] + 2.0:
+							c = ROCK.lightened(0.25)
 				else:
 					# Land: dark soil under the cell's colour, a lighter fringe on top, ice frosting
 					c = ground.darkened(0.3).lerp(Color("#cfdceb"), ice * 0.7)
@@ -599,13 +622,15 @@ func _build_scene() -> void:
 		if vent > 0.05 and count == 0:
 			count = 1
 	for i in count:
-		var cx := SW * (i + 0.5) / count + float(_hash(t, i, 5) % 31) - 15.0
+		var cx := _in_sea(SW * (i + 0.5) / count + float(_hash(t, i, 5) % 31) - 15.0)
 		var h := 70.0 + float(_hash(t, i, 6) % 70)
 		var w_base := 15.0 + float(_hash(t, i, 7) % 9)
 		var w_top := 8.0 + float(_hash(t, i, 8) % 4)
 		var phase := float(_hash(t, i, 9) % 628) / 100.0
 		var vein := _noise(t * 31 + i, 0.035)
 		var base_y := _floor_y[clampi(int(cx), 0, SW - 1)] + 6.0
+		if shore:
+			h = minf(h, base_y - _sea_top - 14.0)
 		var top_y := base_y - h
 		_vent_tops.append(Vector2(cx, top_y))
 		_vent_feet.append(Vector3(cx, base_y - 6.0, w_base))
@@ -634,10 +659,119 @@ func _build_scene() -> void:
 			if x >= 0 and x < SW:
 				for y in range(maxi(int(top_y) - 2, 0), int(top_y) + 1):
 					img.set_pixel(x, y, Color("#7b5e4c"))
+	if shore:
+		_carve_pool(img)
 	if _scene_tex == null:
 		_scene_tex = ImageTexture.create_from_image(img)
 	else:
 		_scene_tex.set_image(img)
+
+
+## A place across the whole scene, moved into the open water beside the shore (if any).
+func _in_sea(x: float) -> float:
+	return _sea_left + x * (SW - _sea_left) / SW
+
+
+## Depth of the pool's basin (scene pixels) at column x, 0 outside it.
+func _pool_depth(x: float) -> float:
+	var u := (x - POOL_BOX.get_center().x) / (POOL_BOX.size.x * 0.5)
+	return POOL_BOX.size.y * pow(maxf(1.0 - pow(absf(u), 3.0), 0.0), 0.7)
+
+
+## Cuts the empty basin of the tide pool into the shore's rock.
+func _carve_pool(img: Image) -> void:
+	for x in range(int(POOL_BOX.position.x), int(POOL_BOX.end.x)):
+		var bottom := POOL_BOX.position.y + _pool_depth(x + 0.5)
+		for y in range(int(_floor_y[x]), int(bottom)):
+			var c := Color("#9cc3e0") if y < POOL_BOX.position.y else ROCK_DARK.darkened(0.25)
+			if y >= int(bottom) - 1:
+				c = ROCK.lightened(0.12)
+			img.set_pixel(x, y, c)
+
+
+## The tide pool: the tide fills it and it dries, over and over. While the air has little
+## oxygen, loose molecules join into a thread as the water shrinks; when it returns, matching
+## molecules pair up along the thread and the copy drifts off.
+func _draw_tide_pool(r: Rect2, sc: float) -> void:
+	var u := fposmod(_time / THREAD_S, 1.0)
+	var dry := smoothstep(0.12, 0.36, u) * (1.0 - smoothstep(0.44, 0.52, u))
+	var level := POOL_BOX.position.y + 2.0 + dry * POOL_BOX.size.y * 0.5
+	var px := Vector2(sc, sc)
+	for x in range(int(POOL_BOX.position.x), int(POOL_BOX.end.x)):
+		var bottom := floorf(POOL_BOX.position.y + _pool_depth(x + 0.5)) - 1.0
+		var top := floorf(level + sin(_time * 1.6 + x * 0.25) * 0.6)
+		if bottom <= top:
+			continue
+		_canvas.draw_rect(Rect2(r.position + Vector2(x, top) * sc, Vector2(sc, (bottom - top) * sc)), Color(0.16, 0.47, 0.62, 0.85))
+		_canvas.draw_rect(Rect2(r.position + Vector2(x, top) * sc, px), Color(0.75, 0.92, 1.0, 0.9))
+	if u > 0.43 and u < 0.53:   # The tide comes back over the rim
+		for i in 26:
+			var f := fposmod(_time * 1.3 + float(_hash(_cell, i, 41) % 100) / 100.0, 1.0)
+			var from := Vector2(POOL_BOX.end.x + 8.0, POOL_BOX.position.y - 2.0)
+			var p := from + Vector2(-f * (14.0 + float(i % 7) * 3.0), -sin(f * PI) * (4.0 + float(i % 5)))
+			_canvas.draw_rect(Rect2(r.position + p.floor() * sc, px), Color(0.8, 0.93, 1.0, 0.8))
+	if not _makes_threads():
+		return
+	var join := smoothstep(0.2, 0.42, u)
+	var part := smoothstep(0.72, 0.84, u)
+	var fade := smoothstep(0.0, 0.04, u) * (1.0 - smoothstep(0.95, 1.0, u))
+	var mid := POOL_BOX.get_center() + Vector2(0.0, 8.0)
+	var old := PackedVector2Array()
+	var copy := PackedVector2Array()
+	for i in THREAD_LEN:
+		var on := mid + Vector2((i - (THREAD_LEN - 1) * 0.5) * 5.0, sin(i * 0.8 + _time * 0.9) * 1.5)
+		var pair := smoothstep(0.0, 1.0, (u - 0.5 - 0.016 * i) / 0.05)   # One after another
+		old.append(_loose(i, 51).lerp(on, join) + Vector2(0.0, 4.0 * part))
+		copy.append(_loose(i, 53).lerp(on + Vector2(0.0, -5.0), pair) + Vector2(0.0, -4.0 * part))
+		# Bonds: along each thread once joined, across while the two are paired
+		if i > 0 and join > 0.9:
+			_bond(r, sc, old[i - 1], old[i], 0.8 * fade)
+		if i > 0 and pair > 0.9:
+			_bond(r, sc, copy[i - 1], copy[i], 0.8 * fade)
+		if pair > 0.9 and part < 0.2:
+			_bond(r, sc, old[i], copy[i], 0.4 * fade)
+	for i in THREAD_LEN:
+		var kind := _hash(_cell, i, 55) % 4
+		_molecule(r, sc, old[i], kind, fade)
+		if u > 0.46:   # Washed in with the tide
+			_molecule(r, sc, copy[i], kind ^ 1, fade * smoothstep(0.46, 0.5, u))
+
+
+## Whether this cell's pool still has the molecules threads are made of.
+func _makes_threads() -> bool:
+	return _biosphere.env.pool_soup > 0.2
+
+
+## Where a loose molecule drifts in the pool (scene pixels), always under water.
+func _loose(i: int, salt: int) -> Vector2:
+	var h := _hash(_cell, i, salt)
+	return POOL_BOX.get_center() + Vector2(float(h % 60) - 30.0 + sin(_time * 0.7 + i) * 3.0,
+			4.0 + float((h / 61) % 9) + cos(_time * 0.9 + i * 2.0) * 1.5)
+
+
+func _bond(r: Rect2, sc: float, a: Vector2, b: Vector2, alpha: float) -> void:
+	_canvas.draw_line(r.position + a * sc, r.position + b * sc, Color(1, 1, 1, alpha), maxf(sc * 0.6, 1.0))
+
+
+func _molecule(r: Rect2, sc: float, p: Vector2, kind: int, alpha: float) -> void:
+	var c := Color(THREAD_COLORS[kind])
+	var at := r.position + (p * FINE).floor() / FINE * sc
+	_canvas.draw_circle(at, 2.0 * sc, Color(c.darkened(0.45), alpha))
+	_canvas.draw_circle(at, 1.5 * sc, Color(c, alpha))
+
+
+## What is happening in the tide pool, in words.
+func _pool_text() -> String:
+	if not _makes_threads():
+		return "Tide pool: oxygen in the air breaks up loose molecules before they can join."
+	var u := fposmod(_time / THREAD_S, 1.0)
+	if u < 0.2:
+		return "Tide pool: loose molecules drift in the water."
+	if u < 0.46:
+		return "Tide pool: it dries up, and the crowded molecules join into a thread."
+	if u < 0.72:
+		return "Tide pool: the tide brings new molecules, which pair up along the thread."
+	return "Tide pool: the thread has copied itself."
 
 
 ## Chooses which creatures to show: the cell's species in proportion to biomass.
@@ -800,6 +934,8 @@ func _draw_animal(r: Rect2, sc: float, o: Array) -> void:
 	var ph := float(h % 628) / 100.0
 	var spd := (0.10 + float(h % 50) / 500.0) * 1.2
 	var x := float((h / 7) % 1000) / 1000.0 * (SW - 40) + 20.0
+	if _scene_ocean:
+		x = _in_sea(x)
 	var cycle := _time * (0.5 + float(h % 30) / 100.0) + ph
 	var on_ground: bool = not _scene_ocean or form == AnimalArt.Form.STAR
 	var face := 1.0
@@ -811,8 +947,9 @@ func _draw_animal(r: Rect2, sc: float, o: Array) -> void:
 		# Back and forth along its beat, turning at the ends; bodies without a front just drift.
 		var beat := 26.0 + ln * 1.1
 		var swing := _time * spd + ph
-		var room := minf(beat + ln * 1.4, SW * 0.5)
-		x = clampf(x, room, SW - room) + sin(swing) * beat
+		var room := minf(beat + ln * 1.4, (SW - _sea_left) * 0.5)
+		beat = minf(beat, room)
+		x = clampf(x, _sea_left + room, SW - room) + sin(swing) * beat
 		var headed: bool = form == AnimalArt.Form.BEAST or form == AnimalArt.Form.WORM
 		if headed:
 			face = clampf(cos(swing) * 9.0, -1.0, 1.0)
@@ -824,7 +961,7 @@ func _draw_animal(r: Rect2, sc: float, o: Array) -> void:
 			if headed:   # Steps keep pace with the ground covered
 				cycle = sin(swing) * beat * signf(face) / (ln * 0.9) + ph
 		else:
-			y = lerpf(14.0 + ln * 0.6, maxf(fl - 16.0 - ln * 0.5, 40.0), float((h / 13) % 1000) / 1000.0) + cos(swing * 1.7) * 6.0
+			y = lerpf(_sea_top + 14.0 + ln * 0.6, maxf(fl - 16.0 - ln * 0.5, _sea_top + 40.0), float((h / 13) % 1000) / 1000.0) + cos(swing * 1.7) * 6.0
 	var pic := _animal_frame(id, int(fposmod(cycle, 1.0) * FRAMES) % FRAMES)
 	var tex: ImageTexture = pic["tex"]
 	var origin: Vector2 = pic["origin"]
@@ -832,8 +969,8 @@ func _draw_animal(r: Rect2, sc: float, o: Array) -> void:
 		y -= (tex.get_height() - origin.y) / FINE - 2.0   # Feet on the ground
 	# Keep all of it inside the frame.
 	var left := origin.x if face > 0.0 else tex.get_width() - origin.x
-	x = clampf(x, left / FINE + 1.0, SW - (tex.get_width() - left) / FINE - 1.0)
-	y = maxf(y, origin.y / FINE + 1.0)
+	x = clampf(x, _sea_left + left / FINE + 1.0, SW - (tex.get_width() - left) / FINE - 1.0)
+	y = maxf(y, _sea_top + origin.y / FINE + 1.0)
 	if not on_ground and not AnimalArt.is_rooted(form):
 		y = minf(y, SH - (tex.get_height() - origin.y) / FINE - 1.0)
 	var px := sc / FINE
@@ -1133,7 +1270,7 @@ func _draw_cell_scene() -> void:
 			var spd := 2.0 + float(h % 40) / 10.0
 			var x := float(h % SW) + sin(_time * 0.4 + float(h % 100)) * 3.0
 			var y := fposmod(float((h / 7) % SH) + _time * spd, float(SH))
-			if y < _floor_y[clampi(int(x), 0, SW - 1)]:
+			if y > _sea_top and y < _floor_y[clampi(int(x), 0, SW - 1)]:
 				_canvas.draw_rect(Rect2(at.call(Vector2(x, y)), Vector2(sc, sc)), Color(0.85, 0.92, 1.0, 0.25 + float(h % 50) / 100.0))
 		# Bubbles rising from the vents
 		for vi in _vent_tops.size():
@@ -1143,7 +1280,7 @@ func _draw_cell_scene() -> void:
 				var ph := fposmod(_time * (12.0 + float(h % 8)) + float(h % 100), life)
 				var rad := 2 + h % 4
 				var pos := _vent_tops[vi] + Vector2(sin(ph * 0.25 + float(h % 7)) * 6.0 + float(h % 9) - 4.0, -ph - 3.0)
-				if pos.y < 4.0:
+				if pos.y < _sea_top + 4.0:
 					continue
 				var tex := _bubble_sprite(rad)
 				var sz := Vector2(tex.get_width(), tex.get_height()) * sc
@@ -1157,6 +1294,8 @@ func _draw_cell_scene() -> void:
 			_canvas.draw_rect(Rect2(at.call(Vector2(x, y)), Vector2(sc, sc)), Color(1, 1, 0.85, 0.35 + float(h % 40) / 100.0))
 	if _scene_ocean:
 		_draw_vent_mats()
+	if _sea_left > 0.0:
+		_draw_tide_pool(r, sc)
 	# Creatures
 	_hits.clear()
 	_frame_budget = 2
@@ -1173,8 +1312,10 @@ func _draw_cell_scene() -> void:
 		var heading := 0.0
 		var face := 1.0
 		if _scene_ocean:
+			if _sea_left > 0.0:   # Clear of the rock and the frame, with room to swim
+				px = remap(px, 20.0, SW - 20.0, _sea_left + 24.0, SW - 26.0)
 			var fl := _floor_y[clampi(int(px), 0, SW - 1)]
-			py = 16.0 + float((h / 13) % 1000) / 1000.0 * (fl - 40.0)
+			py = _sea_top + 16.0 + float((h / 13) % 1000) / 1000.0 * (fl - _sea_top - 40.0)
 			px += sin(_time * spd + ph) * 14.0
 			py += cos(_time * spd * 0.8 + ph) * 6.0
 			# Nose first, tail behind, the way it is moving
@@ -1215,6 +1356,8 @@ func _draw_cell_scene() -> void:
 	if _scene_ocean and mat >= 0.02 and not _vent_feet.is_empty():
 		line += "  |  Vent mat %d%%" % int(mat * 100.0)
 	_canvas.draw_string(font, Vector2(r.position.x, r.end.y + 24), line, HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 13, Color.WHITE)
+	if _sea_left > 0.0:
+		_canvas.draw_string(font, r.position + Vector2(10, 22), _pool_text(), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 20.0, 14, Color.WHITE)
 	if not _orgs.is_empty():
 		_canvas.draw_string(font, Vector2(r.position.x, r.end.y + 44), "Click a creature to look inside it.", HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 13, Color(0.55, 0.78, 1.0))
 

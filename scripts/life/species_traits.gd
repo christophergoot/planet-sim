@@ -31,8 +31,9 @@ const MARGIN := 0.05
 enum {
 	B_TEMP_K, B_ICE, B_UV, B_LIGHT, B_MOIST, B_HABITAT, B_DEPTH_KM, B_ELEV_KM, B_VENT,
 	B_LAT, B_NUTRIENTS, B_O2, B_T_GLOBAL_K, B_ICE_SHARE, B_LAND_SHARE, B_SPECIES, B_MASS_EXT,
+	B_POOL,   # 1: life itself began here, in a tide pool
 }
-const BIRTH_SIZE := 17
+const BIRTH_SIZE := 18
 
 ## Tier slots: [genes thresholds]. Tier i is value < THR[i], the last is above all.
 const THR := {
@@ -750,6 +751,8 @@ static func _origin(reg, id: int) -> String:
 	var s := ""
 	if p < 0:
 		s = "Life began at %s %s, %.0f°%s%s." % [when, where, absf(lat), "N" if lat >= 0.0 else "S", world]
+		if b[bo + B_POOL] > 0.5:
+			s += " Molecules crowded together as the pool dried and joined into a thread that could copy itself."
 		return s
 	s = "Split from %s at %s %s, %.0f°%s%s." % [reg.name_of(p), when, where, absf(lat), "N" if lat >= 0.0 else "S", world]
 	var inn: Array = sh.get("innovations", [])
@@ -762,6 +765,8 @@ static func _origin(reg, id: int) -> String:
 
 static func _place(b: PackedFloat32Array, bo: int) -> String:
 	var elev := b[bo + B_ELEV_KM]
+	if b[bo + B_POOL] > 0.5:
+		return "in a tide pool"
 	if b[bo + B_VENT] >= 0.25 and elev < 0.0:
 		return "near a hydrothermal vent"
 	if elev >= 0.0:
@@ -829,7 +834,7 @@ static func visual_fields(reg, id: int) -> Dictionary:
 	var light := "dim, blue-green underwater light"
 	if land:
 		light = "harsh, bright sunlight" if b[bo + B_UV] > 1.0 else "soft daylight"
-	elif t["medium"] == 1:
+	elif t["medium"] == 1 or b[bo + B_POOL] > 0.5:
 		light = "bright, rippling shallow-water light"
 	elif t["medium"] == 0 and b[bo + B_VENT] >= 0.25:
 		light = "darkness lit only by the glow of hot vent fluid"

@@ -4,7 +4,7 @@ extends RefCounted
 ## Terrain-derived (set_terrain, when the terrain changes):
 ##   elev_km, is_ocean, depth_km, coast_hops, habitat, salinity, vent
 ## Climate-derived (set_climate, every few ticks):
-##   temp_k, light, moisture, nutrients, uv, ice, plus global o2 and UV levels
+##   temp_k, light, moisture, nutrients, uv, ice, pool, plus global o2 and UV levels
 ##
 ## The climate model only knows latitude bands, so tiles read their band's
 ## yearly mean temperature (interpolated), corrected for height on land.
@@ -37,6 +37,9 @@ var moisture := PackedFloat32Array()   ## 0..1
 var nutrients := PackedFloat32Array()  ## 0..1
 var uv := PackedFloat32Array()         ## UV dose reaching life
 var ice := PackedFloat32Array()        ## 0..1 permanent ice
+var pool := PackedFloat32Array()       ## Tide pools on the tile's shore, 0..1: strong tides, warm and shallow
+var pool_soup := 1.0                   ## Supply of energy-rich molecules in the pools, 0..1 (oxygen destroys them)
+var tide_m := 0.0                      ## Height of the moons' tides, set by the biosphere
 var zone := PackedInt32Array()         ## ClimateZones.Zone per tile (0 = sea)
 var dry_season := PackedFloat32Array() ## 0..1 rain missing the growing season
 var swing_k := PackedFloat32Array()    ## Half the yearly temperature range (K)
@@ -60,6 +63,7 @@ func _init(n: int) -> void:
 	nutrients.resize(n)
 	uv.resize(n)
 	ice.resize(n)
+	pool.resize(n)
 	zone.resize(n)
 	swing_k.resize(n)
 	dry_season.resize(n)
@@ -124,6 +128,10 @@ func set_climate(grid, cfg, climate: Dictionary, insol: Dictionary, bio) -> void
 	var wet := clampf(cfg.water_percent / 30.0, 0.0, 1.0)
 	var liquid_possible: bool = cfg.water_percent > 0.0 and cfg.pressure_atm >= 0.00604
 
+	var tide: float = maxf(tide_m, bio.pool_min_tide_m)
+	var tide_k: float = tide / (tide + bio.pool_half_tide_m) if liquid_possible else 0.0
+	pool_soup = bio.pool_half_o2 / (bio.pool_half_o2 + o2_percent)
+
 	for t in count:
 		var lat: float = grid.lat_deg[t]
 		var x := clampf((lat + 85.0) / 10.0, 0.0, 17.0)
@@ -137,10 +145,14 @@ func set_climate(grid, cfg, climate: Dictionary, insol: Dictionary, bio) -> void
 			frozen = 1.0 if cfg.water_percent > 0.0 else 0.0
 		ice[t] = frozen
 		var alat := absf(lat)
+		pool[t] = 0.0
 		if is_ocean[t] == 1:
 			temp_k[t] = maxf(tb, SEA_FREEZE_K) if liquid_possible else tb
 			light[t] = sun * (1.0 - 0.9 * frozen)
 			moisture[t] = 1.0 if liquid_possible else 0.0
+			if coast_hops[t] == 0:
+				pool[t] = tide_k * exp(-depth_km[t]) * clampf((temp_k[t] - 273.0) / 20.0, 0.0, 1.0) \
+						* (1.0 - frozen) * (1.0 if temp_k[t] < boiling_k else 0.0)
 			# Shelves and upwelling are rich; the open ocean is a nutrient desert.
 			nutrients[t] = clampf(0.15 + 0.6 * exp(-depth_km[t] / 0.4) + 0.3 * vent[t]
 					+ 0.15 * alat / 90.0, 0.0, 1.0)
