@@ -100,9 +100,9 @@ extends Resource
 ## Extra food a big body reaches (at the largest size; needs a complex cell).
 @export var hetero_size_bonus: float = 1.0
 ## Extra food for eaters with a front end and limbs, which can chase and grasp.
-@export var hetero_mobility_bonus: float = 0.5
+@export var hetero_mobility_bonus: float = 1.5
 ## Eaters are few for the food they live on. When populations are compared by size
-## (which is crowded out by a new variant, which is big enough to mutate) theirs
+## (who is crowded out, who can mutate, who can settle on a full tile) theirs
 ## counts 1 + this many times.
 @export var eater_rarity: float = 4.0
 

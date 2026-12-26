@@ -1275,7 +1275,7 @@ func _grow(t0: int, t1: int) -> void:
 			if scaled:
 				out_p = 1.0 - pow(1.0 - out_p, f)
 			var out := B * out_p
-			if out >= min_mig:
+			if out * (1.0 + h_rare * eat_s[s]) >= min_mig:
 				var m := _mig_count
 				_mig_count += 1
 				mg_sp[m] = sp[i]
@@ -1324,6 +1324,7 @@ func _migrate(m0: int, m1: int) -> void:
 	var e_salt := env.salinity
 	var min_mig := _min_mig
 	var slack: float = bio.tidal_habitat_slack
+	var rare: float = bio.eater_rarity if bio.hetero_yield > 0.0 else 0.0
 	for m in range(m0, m1):
 		var dest := _mig_tile[m]
 		var mo := m * G
@@ -1332,7 +1333,8 @@ func _migrate(m0: int, m1: int) -> void:
 				/ (0.03 + 0.35 * mg[mo + Genome.HABITAT_TOL])
 		var dS := (e_salt[dest] - mg[mo + Genome.SALT_OPT]) / SALT_WIDTH
 		var amt := _mig_amount[m] * exp(-0.5 * (dH * dH + dS * dS))
-		if amt < min_mig:
+		var clout := 1.0 + rare * Genome.metabolism_shares(mg, mo).z   # Eaters are few; size them by their food
+		if amt * clout < min_mig:
 			continue
 		var id := _mig_species[m]
 		var base := dest * K
@@ -1349,9 +1351,11 @@ func _migrate(m0: int, m1: int) -> void:
 			if sj < 0:
 				if free < 0:
 					free = j
-			elif bm[j] < wmin:
-				wmin = bm[j]
-				weakest = j
+			else:
+				var bj := bm[j] * (1.0 + rare * Genome.metabolism_shares(gn, j * G).z)
+				if bj < wmin:
+					wmin = bj
+					weakest = j
 		if found >= 0:
 			# Gene flow: blend the migrants into the resident population.
 			var go := found * G
@@ -1361,7 +1365,7 @@ func _migrate(m0: int, m1: int) -> void:
 			bm[found] += amt
 			continue
 		var target := free
-		if target < 0 and wmin < amt:
+		if target < 0 and wmin < amt * clout:
 			target = weakest
 		if target < 0:
 			continue

@@ -103,6 +103,13 @@ Consumers live off the other life on their tile (group **Eating**):
   complex-celled bodies, and for a front end and limbs. These push eaters toward
   animal bodies.
 
+- **`engulfing_chance_per_myr`**, **`engulfing_host_eukaryote`**: how often, and in how
+  complex a cell, eaters arise. It takes a jump: a half-eater does worse than
+  either way of life, so small mutations rarely get there.
+- **`eater_rarity`**: eaters are few by nature, so their numbers count for more when
+  populations are compared by size (being crowded out, mutating, settling on a full
+  tile). At 0 they keep dying out.
+
 The headless run prints `eaters` (species living by eating), `animals` (those with
 many-celled bodies) and `eater mass` (their share of all biomass).
 
