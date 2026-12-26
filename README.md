@@ -78,9 +78,9 @@ evolution*).
   sea floor, land, sea level and the life on each cell) and a flat 2D world map. In both 2D views the mouse wheel zooms and dragging pans, down to single cells (the map draws every cell as its own polygon, outlined once zoomed in). Double-click a map cell (or press **Enter** over it) to step inside: a side-on pixel-art scene of that cell, with sea floor or land, hydrothermal vents with glowing lava veins and bubbles in the sea, and its creatures moving about (more biomass, more of them). Single-celled species look like real microbes under a microscope: see-through bacteria (round, rod, bent or wavy, with loose DNA), and once complex cells evolve, protists and algae with a nucleus, mitochondria, vacuoles or chloroplasts, that swim nose first and pinch in two to divide; as lineages evolve bodies they turn into pixel-art colonies, worms, jellies, swimmers, walkers, tube worms and plants, wearing the features they have evolved. **Click a creature** for a big cutaway with its insides labelled (click again or **Esc** to close). Once life exists, active vents grow a **mat** of chemosynthetic microbes (the vent's plants; it spreads over a few thousand years and withers as the vent fades). The scene shows it as a crust of small orange cells on the chimneys' rock, crowded round the top and thinning to bare rock at the foot (it creeps further down as it grows); the map tints mat-covered sea floor orange. **Esc** steps back out (cell, then map, then globe).
   Keyboard: **Space** pauses, **[** / **]** (or **−** / **+**) step to the next
   slower or faster preset. The living-planet simulation (plate tectonics,
-  climate and, once it exists, evolution) sets the top speed: 20 Myr/s is about
-  what evolution can follow on a desktop. On a slower machine life may fall behind
-  the clock at the fastest presets and catches up at slower ones; the clock itself is never held back.
+  climate and, once it exists, evolution) sets the top speed: at 20 Myr/s
+  evolution takes fewer, longer steps when the machine needs it, so life stays within a second or
+  two of the clock; the clock itself is never held back.
 - **« Hide panel** at the top of the left panel tucks it away to give the planet more
   room; the **»** button in the corner brings it back.
 - **Events** logs what happened and when: moons torn apart, tidal lock.
@@ -171,12 +171,10 @@ extinctions.
 **Time.** Evolution runs in ticks (100,000 years when headless; in the app 1,000 years to
 2 Myr depending on the clock speed), separate from the frame rate, within `frame_budget_ms` per frame (a tick can
 pause mid-way and resume next frame). When it can't keep up with the chosen
-speed, the clock runs on and life catches up: ticks get longer (up to 2 Myr) and evolution
-takes more of each frame (up to `catch_up_budget_ms`) until it is level again. At top speed
-life can still fall behind; the Life panel says by how much, and no years are skipped: it
-makes them up when you choose a slower speed. Expect
-roughly 5–20 million years per second on a desktop depending on how much life there is
-and the machine (slower in the browser). Runs are reproducible: the same
+speed, ticks get longer (up to 20 Myr) and evolution takes more of each frame (up to
+`catch_up_budget_ms`), so life settles a second or two behind the clock and no years are skipped.
+Past 2 Myr a tick is coarser: mutations are fewer but bigger, and migrants travel several tiles at
+once. A slower speed gives finer evolution. Runs are reproducible: the same
 planet, config and `rng_seed` give the same history.
 
 ### How it works

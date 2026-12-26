@@ -179,8 +179,11 @@ func step(dt: float) -> void:
 		head[c] = k
 
 	# Resolve each vertex.
-	var coll_up: float = bio.collision_uplift_km_per_myr * myr
-	var arc_up: float = bio.arc_uplift_km_per_myr * myr
+	# In a very long step plates overlap by several vertices at once, and each of them would
+	# rise for the whole step: count no more than a coarse step's worth.
+	var up_myr := minf(myr, bio.plate_coarse_years / 1.0e6) if bio.plate_coarse_years > 0.0 else myr
+	var coll_up: float = bio.collision_uplift_km_per_myr * up_myr
+	var arc_up: float = bio.arc_uplift_km_per_myr * up_myr
 	var gaps := PackedInt32Array()
 	var uplift := PackedFloat32Array()   # Uplift per vertex this step (spread to neighbours below)
 	uplift.resize(n)
