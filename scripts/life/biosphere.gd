@@ -78,6 +78,7 @@ var _due_hist := false
 var _bound_idx := PackedInt64Array([0, 0, 0, 0])
 var total_biomass := 0.0
 var origins := 0              ## Times life has started
+var first_life_year := -1.0   ## Year the first microbe ever appeared (-1 = no life yet)
 var o2_percent := 0.0         ## Oxygen in the air (% of the atmosphere), built by life
 var co2_percent := 0.0        ## Carbon dioxide in the air (%), drawn down by life
 var ch4_ppm := 0.0            ## Methane in the air (ppm): methanogens and vents make it, oxygen destroys it
@@ -941,6 +942,8 @@ func _try_origin() -> void:
 	total_biomass = 0.05
 	_count_newcomer(id, 0.05)
 	origins += 1
+	if first_life_year < 0.0:
+		first_life_year = year
 	var where := "a hydrothermal vent" if env.vent[t] >= bio.origin_min_vent else "a shallow sea"
 	var lat := grid.lat_deg[t]
 	_events.append("Life began%s: the first chemosynthetic microbes appeared at %s (%.0f°%s, %.0f °C)." % [
@@ -1080,6 +1083,7 @@ func _grow(t0: int, t1: int) -> void:
 	var mut_min: float = bio.mutation_min_biomass
 	var mut_split: float = bio.mutation_split
 	var mut_size: float = bio.mutation_size
+	var stick_p: float = bio.sticky_chance if can_stick() else 0.0
 
 	for t in range(t0, t1):
 		var base := t * K
@@ -1324,6 +1328,8 @@ func _grow(t0: int, t1: int) -> void:
 				if target >= 0:
 					Genome.copy(gn, o, gn, target * G)
 					Genome.mutate(gn, target * G, rng, mut_size)
+					if stick_p > 0.0 and gn[o + Genome.STICKY] < 0.5 and rng.randf() < stick_p:
+						Genome.stick(gn, target * G)   # Its cells no longer part: the start of a body
 					if eat_s[s] > 0.5 and gn[target * G + Genome.BODY_SIZE] > plan_size and rng.randf() < plan_jump:
 						# A new body plan in one step (a front end, segments or limbs); selection decides.
 						var part: int = BODY_PLAN[rng.randi() % BODY_PLAN.size()]
@@ -1410,6 +1416,7 @@ func _migrate(m0: int, m1: int) -> void:
 		if amt * clout < min_mig:
 			continue
 		var id := _mig_species[m]
+		var sticky := mg[mo + Genome.STICKY] > 0.5
 		var base := dest * K
 		var found := -1
 		var free := -1
@@ -1418,7 +1425,8 @@ func _migrate(m0: int, m1: int) -> void:
 		for s in K:
 			var j := base + s
 			var sj := sp[j]
-			if sj == id:
+			# Lineages whose cells stick never blend with ones whose cells part.
+			if sj == id and (gn[j * G + Genome.STICKY] > 0.5) == sticky:
 				found = j
 				break
 			if sj < 0:
@@ -1628,6 +1636,11 @@ func _merge_similar_species() -> void:
 			reg.mark_extinct(id, year, remap[id])
 
 
+## Whether life is old enough for dividing cells to stay together.
+func can_stick() -> bool:
+	return first_life_year >= 0.0 and year - first_life_year >= bio.sticky_delay_years
+
+
 ## CENSUS: species totals, extinctions, history and milestones.
 func _census() -> void:
 	var living := reg.living
@@ -1675,9 +1688,12 @@ func _check_milestones(land_biomass: float) -> void:
 	var aerobic_bm := 0.0
 	var land_species_bm := 0.0
 	var animal := -1
+	var sticky := -1
 	for id in reg.living:
 		var o := id * G
 		var sh := Genome.metabolism_shares(reg.mean_genome, o)
+		if sticky < 0 and reg.founder_genome[o + Genome.STICKY] > 0.5:
+			sticky = id
 		if sh.y > 0.5:
 			photo_bm += reg.biomass[id]
 		elif sh.z > 0.5:
@@ -1694,6 +1710,9 @@ func _check_milestones(land_biomass: float) -> void:
 	if aerobic_bm > 0.05 * total_biomass and not _milestones.has("aerobic"):
 		_milestones["aerobic"] = true
 		_events.append("Aerobic life: microbes now burn oxygen for energy.")
+	if sticky >= 0 and not _milestones.has("sticky"):
+		_milestones["sticky"] = true
+		_events.append("The first body: when the cells of %s divide, they stay stuck together." % reg.name_of(sticky))
 	if animal >= 0 and not _milestones.has("animals"):
 		_milestones["animals"] = true
 		_events.append("The first animals: %s has a many-celled body and lives by eating other life." % reg.name_of(animal))

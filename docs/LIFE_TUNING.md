@@ -86,6 +86,19 @@ Reference results with the defaults (one tick = 100,000 years):
   weakens that edge.
 - Lower **`dispersal_rate`**. Isolation gives local species time to diverge.
 
+## Bodies
+
+All life is single-celled at first. A body needs cells that stay stuck together
+when they divide (group **Bodies**):
+
+- **`sticky_delay_years`** (1 billion): how long after the first microbe that
+  becomes possible.
+- **`sticky_chance`** (0.01): from then on, the chance that a new variant of a
+  single-celled population has sticking cells. Its descendants always do.
+
+Lineages without it cannot grow past a single cell. To see animals sooner in a test
+run, lower the delay: `--set sticky_delay_years=0.0`.
+
 ## Eating and animals
 
 Consumers live off the other life on their tile (group **Eating**):

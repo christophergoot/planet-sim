@@ -204,7 +204,10 @@ planet, config and `rng_seed` give the same history.
      salinity die (land–sea barriers). Arriving migrants blend their genes
      into the local population of their species (gene flow).
   4. **Mutation**: large populations spin off variants with 1–3 changed genes,
-     which compete with the parent (selection).
+     which compete with the parent (selection). From 1 billion years after the
+     first microbe, each new variant of a single-celled population has a 1% chance
+     that its cells stay stuck together when they divide. Its descendants always
+     do, and only they can grow many-celled bodies.
   5. **Speciation**: every 10 ticks, populations that have drifted past
      `speciation_distance` from their species' mean genome become a new
      species. Isolation (plates, barriers, distance, climate) lets that happen.

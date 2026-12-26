@@ -111,6 +111,16 @@ extends Resource
 ## counts 1 + this many times.
 @export var eater_rarity: float = 4.0
 
+# --- Bodies ------------------------------------------------------------------------
+@export_group("Bodies")
+## Years after life first appears before dividing cells can stay stuck together.
+## Until then all life is single-celled.
+@export var sticky_delay_years: float = 1.0e9
+## After that, the chance that a new variant of a single-celled population has cells
+## that stay together when they divide. All its descendants inherit it, and it is the
+## only way to a many-celled body. 0 = life stays single-celled.
+@export var sticky_chance: float = 0.01
+
 # --- Oxygen, cells and plants ---------------------------------------------------
 @export_group("Oxygen and cells")
 ## Share of the light energy that photosynthesis WITHOUT water-splitting (no

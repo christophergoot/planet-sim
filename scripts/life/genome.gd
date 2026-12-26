@@ -28,6 +28,9 @@ extends RefCounted
 ##                EUKARYOTE (complex cell: bigger, gets more from oxygen),
 ##                PLASTID (chloroplast; only gained by endosymbiosis, never by
 ##                mutation), VASCULAR (roots and stem; needs a plastid)
+##   Body:        STICKY (last gene): 1 if daughter cells stay stuck together when a
+##                cell divides, 0 if they part. Exactly 0 or 1, gained by stick() and
+##                never lost. Without it a lineage stays single-celled (fit_body).
 
 enum {
 	TEMP_OPT, TEMP_TOL, MOIST_OPT, MOIST_TOL, SALT_OPT, HABITAT_OPT, HABITAT_TOL, UV_TOL,
@@ -40,7 +43,14 @@ enum {
 const BodyFeatures = preload("res://scripts/life/body_features.gd")
 ## Genes FEATURE_FIRST .. SIZE-1 are the data-driven body features (BodyFeatures.LIST).
 const FEATURE_FIRST := 32
-const SIZE := FEATURE_FIRST + BodyFeatures.COUNT
+## Whether dividing cells stay together. Kept last, so genomes saved before it existed still load.
+const STICKY := FEATURE_FIRST + BodyFeatures.COUNT
+const SIZE := STICKY + 1
+
+## BODY_SIZE limits either side of the single-celled tier (SpeciesTraits.THR["scale"][0] = 0.25).
+const SINGLE_CELL_MAX := 0.24   ## The biggest a lineage whose cells part can get
+const BODY_MIN := 0.25          ## The smallest a lineage whose cells stick can get
+const FIRST_BODY := 0.32        ## Size of the first clump: past the tier boundary and its margin
 
 const NAMES := [
 	"Optimal temperature", "Temperature tolerance", "Moisture preference", "Moisture tolerance",
@@ -54,6 +64,8 @@ const NAMES := [
 
 ## Display name of gene i (the table-driven features take theirs from BodyFeatures).
 static func gene_name(i: int) -> String:
+	if i == STICKY:
+		return "Cells stay together"
 	return NAMES[i] if i < FEATURE_FIRST else String(BodyFeatures.LIST[i - FEATURE_FIRST][BodyFeatures.NAME])
 
 ## Weight of each gene in the genetic distance. Ecological genes count fully;
@@ -68,6 +80,7 @@ const DISTANCE_WEIGHTS := [
 	0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
 	0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
 	0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
+	1.0,   # STICKY: always enough for a new species
 ]
 
 ## Relative mutation step per gene (x BiosphereConfig.mutation_size).
@@ -81,9 +94,10 @@ const MUTATION_SCALE := [
 	1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
 	1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
 	1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+	0.0,   # STICKY: only gained through stick()
 ]
 
-## Share of mutations that hit a body-feature gene (SPIKES .. SIZE-1).
+## Share of mutations that hit a body-feature gene (SPIKES .. STICKY-1).
 const FEATURE_MUTATION_SHARE := 0.15
 
 const TEMP_MIN_K := 240.0
@@ -167,13 +181,29 @@ static func mutate(g: PackedFloat32Array, o: int, rng: RandomNumberGenerator, si
 		# adding more of them doesn't dilute evolution of the ecological genes.
 		var i := rng.randi() % SPIKES
 		if rng.randf() < FEATURE_MUTATION_SHARE:
-			i = SPIKES + rng.randi() % (SIZE - SPIKES)
+			i = SPIKES + rng.randi() % (STICKY - SPIKES)
 		var v: float = g[o + i] + rng.randfn(0.0, size * float(MUTATION_SCALE[i]))
 		if v < 0.0:
 			v = -v
 		if v > 1.0:
 			v = 2.0 - v
 		g[o + i] = clampf(v, 0.0, 1.0)
+	fit_body(g, o)
+
+
+## Keeps the body size possible: one cell unless the cells stick together, and
+## never back to one cell once they do.
+static func fit_body(g: PackedFloat32Array, o: int) -> void:
+	if g[o + STICKY] > 0.5:
+		g[o + BODY_SIZE] = maxf(g[o + BODY_SIZE], BODY_MIN)
+	else:
+		g[o + BODY_SIZE] = minf(g[o + BODY_SIZE], SINGLE_CELL_MAX)
+
+
+## From now on this lineage's cells stay stuck together when they divide.
+static func stick(g: PackedFloat32Array, o: int) -> void:
+	g[o + STICKY] = 1.0
+	g[o + BODY_SIZE] = maxf(g[o + BODY_SIZE], FIRST_BODY)
 
 
 ## The first microbe: a chemosynthetic vent dweller adapted to its birthplace.
