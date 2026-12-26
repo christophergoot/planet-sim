@@ -27,6 +27,7 @@ const HazardFlash = preload("res://scripts/hazard_flash.gd")
 const HazardScars = preload("res://scripts/hazard_scars.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
 const CrossSectionView = preload("res://scripts/life/cross_section_view.gd")
+const CreatureIndexView = preload("res://scripts/life/creature_index_view.gd")
 const BIOSPHERE_CONFIG := "res://config/biosphere.tres"
 
 enum Phase { SETUP, RUNNING }
@@ -102,6 +103,7 @@ var _biosphere: Biosphere         ## Life; exists while RUNNING
 var _overlay: BiosphereOverlay
 var _life_panel: LifePanel
 var _flat_view: CrossSectionView  ## 2D side view / world map (F)
+var _index_view: CreatureIndexView  ## Every creature the player has seen
 var _terrain_elev := PackedFloat32Array()  ## Elevation (km) of every terrain vertex
 var _life_throttled := false      ## Evolution held the clock back this frame
 var _effective_speed := 0.0       ## Smoothed sim seconds per real second
@@ -252,8 +254,18 @@ func _ready() -> void:
 	_flat_view = CrossSectionView.new()
 	_flat_view.left_panel = _panel
 	add_child(_flat_view)
+	_index_view = CreatureIndexView.new()
+	add_child(_index_view)
+	_panel.index_requested.connect(_toggle_index)
+	_life_panel.index_requested.connect(_toggle_index)
+	_life_panel.species_seen.connect(func(id: int) -> void: _index_view.saw([id]))
+	_flat_view.creatures_seen.connect(func(ids: Array) -> void:
+		if not _index_view.visible and not _life_panel.tree_visible():   # (they cover the scene)
+			_index_view.saw(ids)
+	)
 	_panel.collapsed_changed.connect(func() -> void:
 		_life_panel.set_left_width(_panel.occupied_width())
+		_index_view.set_left_width(_panel.occupied_width())
 	)
 	_life_panel.overlay_mode_changed.connect(func(_m: int) -> void: _update_life_view())
 	_life_panel.species_view_requested.connect(_show_species_2d)
@@ -497,6 +509,16 @@ func _show_species_2d(id: int) -> void:
 	_flat_view.focus_species = id
 
 
+func _toggle_index() -> void:
+	if _index_view.visible:
+		_index_view.close_index()
+		return
+	_dragging = false
+	_life_panel.set_tree_visible(false)
+	_index_view.set_left_width(_panel.occupied_width())
+	_index_view.open_index()
+
+
 ## F: globe -> side view -> world map -> globe.
 func _cycle_flat_view() -> void:
 	if _biosphere == null:
@@ -646,6 +668,7 @@ func _start_life() -> void:
 	for mat in [_planet_mat, _ocean.shader_material]:
 		mat.set_shader_parameter("life_tex", _overlay.texture)
 	_life_panel.visible = true
+	_index_view.set_biosphere(_biosphere)
 	if _biosphere.hazards != null:
 		_biosphere.hazards.rate_mult = _hazard_rate
 		_biosphere.hazards.paced = true
@@ -674,6 +697,7 @@ func _stop_life() -> void:
 		_flat_view.close()
 	_end_tsunami(true)
 	_biosphere = null
+	_index_view.set_biosphere(null)
 	for p in _playing:
 		if is_instance_valid(p["node"]):
 			p["node"].queue_free()

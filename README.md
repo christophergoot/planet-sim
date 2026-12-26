@@ -148,6 +148,12 @@ extinctions.
   extinct branches are faded, names run along the branches. Mouse wheel zooms,
   drag pans, hover for a description of the species and what is new compared
   with its parent.
+- **Creature index…** (also at the top of the left panel, so it opens during setup
+  too): a gallery of every creature you have ever seen, on any planet, newest first.
+  A species is added when you meet it inside a map cell, or open its card or 3D
+  picture. Click one for its picture and description, or turn it around in 3D. The
+  index is saved between games (`user://creature_index.dat`; in the browser, in the
+  site's data), so creatures stay in it after their planet is gone.
 - **Species personality**: every species has a trait sheet (size, form, body
   covering (scales, feathers or fur), colour, movement, feeding, senses, habitat, and
   38 body features such as spikes, wings, fangs, a long neck, a shell, horns, a tail, claws, gills, a trunk or a water-storing hump) that it inherits from its parent. A

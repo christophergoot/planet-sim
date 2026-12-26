@@ -3,6 +3,8 @@ extends CanvasLayer
 
 signal overlay_mode_changed(mode: int)
 signal species_view_requested(id: int)    ## Show this species in the 2D cell view
+signal species_seen(id: int)              ## Its card or 3D picture was opened
+signal index_requested                    ## Open the creature index
 
 const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
 const ClimateZones = preload("res://scripts/life/climate_zones.gd")
@@ -134,6 +136,12 @@ func _ready() -> void:
 	tree_btn.tooltip_text = "Every species that ever lived, branching over time"
 	tree_btn.pressed.connect(func() -> void: set_tree_visible(not _tree_popup.visible))
 	_box.add_child(tree_btn)
+	var index_btn := Button.new()
+	index_btn.text = "Creature index…"
+	index_btn.focus_mode = Control.FOCUS_NONE
+	index_btn.tooltip_text = "Every creature you have ever seen, on any planet"
+	index_btn.pressed.connect(func() -> void: index_requested.emit())
+	_box.add_child(index_btn)
 
 	_header("Biosphere")
 	_stats = Label.new()
@@ -233,6 +241,7 @@ func _on_species_opened(id: int) -> void:
 		set_tree_visible(false)
 		species_view_requested.emit(id)
 	else:
+		species_seen.emit(id)
 		_viewer.show_species(_b.reg, id, "extinct: no living population to visit")
 
 
@@ -240,6 +249,7 @@ func _on_picture_opened(id: int) -> void:
 	if _b == null or id < 0 or id >= _b.reg.count:
 		return
 	close_rename()
+	species_seen.emit(id)
 	_viewer.show_species(_b.reg, id)
 
 
@@ -330,6 +340,7 @@ func open_rename(id: int, at: Vector2) -> void:
 	if _b == null or id < 0 or id >= _b.reg.count:
 		return
 	_rename_id = id
+	species_seen.emit(id)
 	_tree.selected = id
 	_tree.queue_redraw()
 	_rename_swatch.color = _b.reg.color(id)
@@ -433,6 +444,10 @@ func show_planet_hover(id: int, share: float, at: Vector2) -> void:
 	var view := get_viewport().get_visible_rect().size
 	var box := _hover_box.get_combined_minimum_size()
 	_hover_box.position = Vector2(minf(at.x + 16.0, view.x - box.x - 4.0), minf(at.y + 16.0, view.y - box.y - 4.0))
+
+
+func tree_visible() -> bool:
+	return _tree_popup.visible
 
 
 func set_tree_visible(on: bool) -> void:
