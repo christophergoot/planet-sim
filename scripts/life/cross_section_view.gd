@@ -392,7 +392,7 @@ func _paint_cells() -> void:
 		if t < _dominant.size() and _dominant[t] >= 0:
 			c = c.lerp(_biosphere.reg.color(_dominant[t]), clampf(0.6 + _biomass[t], 0.6, 0.95))
 		if e < 0.0 and _biosphere.vent_mat[t] > 0.05:
-			c = c.lerp(Color("#5fd15a"), clampf(_biosphere.vent_mat[t], 0.0, 1.0) * 0.5)   # Vent mat
+			c = c.lerp(Color("#e08a34"), clampf(_biosphere.vent_mat[t], 0.0, 1.0) * 0.75)   # Vent mat
 		_tile_color[t] = _tile_color[t].lerp(c, 0.5) if ease_in else c
 
 
@@ -530,7 +530,7 @@ func _draw_map() -> void:
 		_canvas.draw_line(Vector2(r.position.x, ly), Vector2(r.end.x, ly), Color(1, 1, 1, 0.5), 1.0)
 	_canvas.draw_string(font, Vector2(r.position.x, 36), "World map", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
 	_canvas.draw_string(font, Vector2(r.position.x, 56), "Wheel zooms (%.1fx; cell outlines from %.0fx), drag pans, double-click (or Enter) steps inside a cell. F returns to the globe." % [_zoom, OUTLINE_ZOOM], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
-	_canvas.draw_string(font, Vector2(r.position.x, 74), "Colour = dominant species; blue = sea, white = ice and peaks. Green dots mark where life is; greener sea floor has a vent mat. The line marks the side-view slice.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
+	_canvas.draw_string(font, Vector2(r.position.x, 74), "Colour = dominant species; blue = sea, white = ice and peaks. Green dots mark where life is; orange sea floor has a vent mat. The line marks the side-view slice.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.65))
 
 
 static func _hash(a: int, b: int, c: int) -> int:
