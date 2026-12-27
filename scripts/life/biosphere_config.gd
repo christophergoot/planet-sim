@@ -157,6 +157,13 @@ extends Resource
 ## ... and this share of the groups that leave home track the prey, heading for the
 ## neighbouring place with the most of it instead of a random one.
 @export_range(0.0, 1.0) var predator_tracking: float = 0.75
+## The chance that a new predator is a lone hunter: a predator that lives alone, twice as
+## long as its genes would make another, and that no other animal hunts.
+@export_range(0.0, 1.0) var lone_hunter_chance: float = 0.1
+## How many times stronger than another predator it is, in hunting and in competing ...
+@export_range(1.0, 5.0) var lone_hunter_strength: float = 2.0
+## ... and how many times more food it needs, which keeps lone hunters few.
+@export_range(1.0, 5.0) var lone_hunter_appetite: float = 2.0
 
 # --- Oxygen, cells and plants ---------------------------------------------------
 @export_group("Oxygen and cells")

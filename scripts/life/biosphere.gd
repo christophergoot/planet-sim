@@ -69,6 +69,7 @@ const ROLE_EVENTS := {
 	Genome.Role.PLANT: "The first plant: the body of %s lives on sunlight, and so will all its descendants.",
 	Genome.Role.PREY: "The first prey animal: the body of %s grazes on plants and microbes.",
 	Genome.Role.PREDATOR: "The first predator: the body of %s hunts other animals.",
+	Genome.Role.LONE_HUNTER: "The first lone hunter: %s is a predator that lives alone, bigger and stronger than the others.",
 }
 const CHUNK := 32             ## Tiles between budget checks
 
@@ -943,7 +944,7 @@ func leap_to_limbs() -> int:
 		for i in range(t * slots, (t + 1) * slots):
 			var id := slot_species[i]
 			if id < 0 or slot_genome[i * G + Genome.PLASTID] > 0.5 \
-					or Genome.role_of(slot_genome, i * G) == Genome.Role.PREDATOR:
+					or Genome.is_predator(Genome.role_of(slot_genome, i * G)):
 				continue   # Plants stay plants, and predators cannot live on this food
 			foods[i] = food
 			# Complex cells and those that already live by eating are the closest.
@@ -1243,6 +1244,8 @@ func _grow(t0: int, t1: int) -> void:
 	var h_rare: float = bio.eater_rarity
 	var cunning: float = 1.0 + bio.predator_cunning
 	var tracking: float = bio.predator_tracking
+	var lone_power: float = bio.lone_hunter_strength
+	var lone_food: float = 1.0 / bio.lone_hunter_appetite
 	var prey := _prey
 	var plan_jump: float = bio.body_plan_jump
 	var plan_size: float = SpeciesTraits.THR["scale"][SpeciesTraits.MULTICELLULAR - 1]
@@ -1349,7 +1352,11 @@ func _grow(t0: int, t1: int) -> void:
 			var t_w := 2.0 + 28.0 * g_ttol
 			# Body plan and features do nothing for microbes and fade in as bodies get
 			# big. Most life is microbes, so all of it is skipped while the gate is shut.
-			var gate := smoothstep(gate_lo, gate_hi, gn[o + Genome.BODY_SIZE])
+			var g_body := gn[o + Genome.BODY_SIZE]
+			var lone := gn[o + Genome.ROLE] > 0.9   # A lone hunter (the highest role)
+			if lone:
+				g_body = minf(g_body + Genome.LONE_SIZE, 1.0)
+			var gate := smoothstep(gate_lo, gate_hi, g_body)
 			var body := gate > 0.0
 			var f_spk := 0.0
 			var f_wng := 0.0
@@ -1414,7 +1421,7 @@ func _grow(t0: int, t1: int) -> void:
 			var ga := gn[o + Genome.AEROBIC]
 			var g_euk := gn[o + Genome.EUKARYOTE]
 			var g_rep := gn[o + Genome.REPRO]
-			var g_size := minf(gn[o + Genome.BODY_SIZE], size_cap0 + (1.0 - size_cap0) * g_euk)
+			var g_size := minf(g_body, size_cap0 + (1.0 - size_cap0) * g_euk)
 			guard_s[s] = h_def * gate * maxf(f_shl, f_spk) if body else 0.0
 			var worth := (1.0 + a_bonus * (1.0 + euk_boost * g_euk) * ga * o2a) * (1.0 - ga * (1.0 - o2a)) \
 					* (1.0 - o2t * (1.0 - ga)) \
@@ -1441,9 +1448,9 @@ func _grow(t0: int, t1: int) -> void:
 				var chase := smoothstep(gate_lo, plan_size + 0.05, g_size)
 				var skill := h_yield * worth * (1.0 + h_size * g_size) * (1.0 + h_mob * chase * (0.6 * g_sym + 0.4 * g_limb)) \
 						* (maxf(1.0 + fx[BodyFeatures.E] + fx[BodyFeatures.H] * hetero_share, 0.05) if body else 1.0)
-				if Genome.role_of(gn, o) == Genome.Role.PREDATOR:
-					skill *= cunning
-				energy += es * food * skill / (1.0 + skill)
+				if Genome.is_predator(Genome.role_of(gn, o)):
+					skill *= cunning * (lone_power if lone else 1.0)
+				energy += es * food * skill / (1.0 + skill) * (lone_food if lone else 1.0)
 			# Oxygen released per unit biomass: the oxygenic share of the light energy used.
 			oxy_s[s] = (gp * LN * p_eff * g_oxy / gsum) if g_oxy > 0.5 else 0.0
 			plant_s[s] = 1.0 if (g_plast > 0.5 and e_ocean[t] == 0) else 0.0
@@ -1467,7 +1474,8 @@ func _grow(t0: int, t1: int) -> void:
 					var es := eat_s[s]
 					var lost := (1.0 - es) * graze_m / (graze_m + growers + 1.0e-6)
 					var hunters := maxf(hunt_m - bm[i] * es * diet_s[s], 0.0)
-					lost += es * hunters / (hunters + meat + 1.0e-6)
+					if not lone:   # Nothing dares to hunt a lone hunter
+						lost += es * hunters / (hunters + meat + 1.0e-6)
 					cap[s] *= 1.0 - clampf(2.0 * h_press * lost * (1.0 - guard_s[s]), 0.0, 0.95)
 			else:
 				cap[s] = 0.0
@@ -1479,6 +1487,8 @@ func _grow(t0: int, t1: int) -> void:
 						+ fx[BodyFeatures.W]
 			else:
 				r0 *= 1.0 - size_gc * g_size
+			if lone:
+				weight *= lone_power
 			if scaled:
 				# Rates are per reference tick: convert to this tick's length.
 				if cap[s] <= 1.0e-6:
@@ -1570,7 +1580,7 @@ func _grow(t0: int, t1: int) -> void:
 					Genome.mutate(gn, target * G, rng, mut_size)
 					if stick_p > 0.0 and gn[o + Genome.STICKY] < 0.5 and rng.randf() < stick_p:
 						Genome.stick(gn, target * G)   # Its cells no longer part: the start of a body
-						Genome.set_role(gn, target * G, Genome.pick_role(rng, bio.body_plant_chance, bio.animal_predator_chance))
+						Genome.set_role(gn, target * G, Genome.pick_role(rng, bio.body_plant_chance, bio.animal_predator_chance, bio.lone_hunter_chance))
 					if eat_s[s] > 0.5 and gn[target * G + Genome.BODY_SIZE] > plan_size and rng.randf() < plan_jump:
 						# A new body plan in one step (a front end, segments or limbs); selection decides.
 						var part: int = BODY_PLAN[rng.randi() % BODY_PLAN.size()]
@@ -1607,7 +1617,7 @@ func _grow(t0: int, t1: int) -> void:
 						if e_hab[nb[k]] > best:
 							best = e_hab[nb[k]]
 							pick = k
-				var hunts: bool = Genome.role_of(gn, o) == Genome.Role.PREDATOR and rng.randf() < tracking
+				var hunts: bool = Genome.is_predator(Genome.role_of(gn, o)) and rng.randf() < tracking
 				var dest := _toward_prey(t, nb[pick]) if hunts else nb[pick]
 				# In a long tick migrants move on, as far as the coast lets them.
 				for _h in range(1, hops):

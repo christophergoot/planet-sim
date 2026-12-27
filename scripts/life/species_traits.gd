@@ -67,7 +67,7 @@ const SCALE_SIZES := ["a few micrometres", "up to a millimetre", "a few millimet
 		"10-25 cm", "over 25 cm"]
 const TROPHIC_NAMES := ["chemosynthetic", "photosynthetic", "heterotrophic"]
 ## By Genome.Role; "" = no body, or one from before roles.
-const ROLE_NAMES := ["", "plant", "prey animal", "predator"]
+const ROLE_NAMES := ["", "plant", "prey animal", "predator", "lone hunter"]
 const CLIMATE_NAMES := ["cold-water", "temperate", "warm-water", "heat-loving"]
 const MEDIUM_NAMES := ["open-water", "shallow-water", "land", "highland"]
 
@@ -169,7 +169,7 @@ static func _slot_values(g: PackedFloat32Array, o: int) -> Dictionary:
 
 static func _core_slot_values(g: PackedFloat32Array, o: int) -> Dictionary:
 	return {
-		"scale": g[o + Genome.BODY_SIZE],
+		"scale": Genome.size_gene(g, o),
 		"symmetry": g[o + Genome.SYMMETRY],
 		"segments": g[o + Genome.SEGMENTS],
 		"limbs": g[o + Genome.LIMBS],
@@ -257,7 +257,7 @@ static func _composite_options(slot: String, key: String) -> Array:
 	match slot:
 		"body":
 			var bodies := _body_options(int(p[0]), int(p[1]), p[2] == "1")
-			if int(p[3]) == Genome.Role.PREDATOR:
+			if Genome.is_predator(int(p[3])):
 				return bodies.map(func(b: String) -> String: return b.replace("grazer", "hunter").replace("grazing", "hunting"))
 			return bodies
 		"covering":
@@ -371,6 +371,9 @@ static func _feeding_options(trophic: int, medium: int, aerobic: bool, scale: in
 	var breath := " It breathes oxygen." if aerobic else ""
 	if role == Genome.Role.PREY:
 		return ["grazes on plants and microbes." + breath, "crops plants and mats of microbes." + breath]
+	if role == Genome.Role.LONE_HUNTER:
+		return ["hunts alone, strong enough to overpower any other animal." + breath,
+				"lives alone and brings down other animals by sheer strength." + breath]
 	if role == Genome.Role.PREDATOR:
 		return ["tracks down and hunts other animals." + breath, "stalks and outwits other animals." + breath]
 	match trophic:
@@ -631,7 +634,7 @@ static func profile(reg, id: int) -> Dictionary:
 
 	# Appearance
 	var fg: PackedFloat32Array = reg.founder_genome
-	var app := "%s, about %s %s." % [_cap(w["body"]), Genome._fmt_size(Genome.body_size_m(fg[id * Genome.SIZE + Genome.BODY_SIZE])),
+	var app := "%s, about %s %s." % [_cap(w["body"]), Genome._fmt_size(Genome.body_size_m(Genome.size_gene(fg, id * Genome.SIZE))),
 			"across" if not big else "long"]
 	var detail := PackedStringArray()
 	detail.append("covered in %s" % w["covering"])

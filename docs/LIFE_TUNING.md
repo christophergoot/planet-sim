@@ -127,6 +127,10 @@ when they divide (group **Bodies**):
   eater would. **`predator_tracking`** (0.75): the share of their migrating groups that
   head for the neighbouring place with the most prey. With both at 0 predator species last
   about 10 million years instead of about 30. Much higher values thin out the prey.
+- **`lone_hunter_chance`** (0.1): the chance that a new predator is a lone hunter: twice as
+  long as other predators, and never hunted. **`lone_hunter_strength`** (2) multiplies how
+  well it hunts and competes; **`lone_hunter_appetite`** (2) is how much more food it needs.
+  If as many are born, at an appetite of 1.5 they outweigh other predators; at 2.5 they soon die out.
 
 The first two are the chances at birth, not the mix alive later: selection decides who lasts, and
 predators stay few because they need animals to eat. `tools/roles_headless.gd` checks the

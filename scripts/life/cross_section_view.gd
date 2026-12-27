@@ -875,6 +875,8 @@ func _wanted_creatures() -> Dictionary:
 	for sp in amounts:
 		var cnt := maxi(1, int(round(crowd * amounts[sp] / total)))
 		cnt = mini(cnt, MAX_BY_SCALE[clampi(int(AnimalArt.tiers(bio.reg, sp).get("scale", 0)), 0, 5)])
+		if AnimalArt.is_lone(bio.reg, sp):
+			cnt = 1
 		cnt = mini(cnt, left)
 		if cnt > 0:
 			out[sp] = cnt

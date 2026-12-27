@@ -19,6 +19,7 @@ enum Form { CELL, COLONY, BLOB, WORM, JELLY, STAR, BEAST, PLANT, TUBES }
 
 ## Half length in cell-scene pixels for each body-scale tier (single cell ... large).
 const SCENE_LEN := [8.0, 9.0, 14.0, 19.0, 28.0, 40.0]
+const LONE_MAX_LEN := 60.0   ## Longest a lone hunter is drawn, to fit the scene
 const BONE := Color("#f3ead0")
 const FLESH := Color("#e0604c")
 const GUT := Color("#c98a5a")
@@ -62,7 +63,13 @@ static func is_rooted(form: Form) -> bool:
 static func scene_len(reg, id: int) -> float:
 	var i := id * Genome.SIZE + Genome.BODY_SIZE
 	var g := clampf(reg.founder_genome[i], 0.0, 1.0) if i < reg.founder_genome.size() else 0.0
-	return SCENE_LEN[clampi(int(tiers(reg, id).get("scale", 0)), 0, 5)] * (0.9 + 0.2 * g)
+	var ln: float = SCENE_LEN[clampi(int(tiers(reg, id).get("scale", 0)), 0, 5)] * (0.9 + 0.2 * g)
+	return minf(ln * 2.0, LONE_MAX_LEN) if is_lone(reg, id) else ln
+
+
+## A lone hunter: drawn twice as long, and only ever one to a scene.
+static func is_lone(reg, id: int) -> bool:
+	return int(tiers(reg, id).get("role", 0)) == Genome.Role.LONE_HUNTER
 
 
 ## One picture: {"img": Image, "origin": Vector2 (the body's centre, or its foot if

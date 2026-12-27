@@ -49,8 +49,10 @@ const FEATURE_FIRST := 32
 const STICKY := FEATURE_FIRST + BodyFeatures.COUNT
 ## What a body lives as. After STICKY, so older genomes still load (as NONE: no fixed role).
 const ROLE := STICKY + 1
-enum Role { NONE, PLANT, PREY, PREDATOR }
-const ROLE_MAX := 3.0
+## A LONE_HUNTER is a predator that lives alone: bigger, stronger and fewer.
+enum Role { NONE, PLANT, PREY, PREDATOR, LONE_HUNTER }
+const ROLE_MAX := 4.0
+const LONE_SIZE := 0.05         ## Added to a lone hunter's BODY_SIZE gene: twice the length
 const ROLE_FOOD := 0.6          ## Least a plant's PHOTO or an animal's HETERO gene can be
 const PREDATOR_DIET := 0.8      ## Least a predator's DIET gene can be (1 = meat only)
 ## Floats per genome: rounded up to whole Vector4s (unused ones stay 0), so genomes can
@@ -78,7 +80,7 @@ static func gene_name(i: int) -> String:
 	if i == STICKY:
 		return "Cells stay together"
 	if i == ROLE:
-		return "Role (plant, prey, predator)"
+		return "Role (plant, prey, predator, lone hunter)"
 	if i > ROLE:
 		return "(unused)"
 	return NAMES[i] if i < FEATURE_FIRST else String(BodyFeatures.LIST[i - FEATURE_FIRST][BodyFeatures.NAME])
@@ -96,7 +98,7 @@ const DISTANCE_WEIGHTS := [
 	0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
 	0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
 	1.0,   # STICKY: always enough for a new species
-	2.0,   # ROLE: so are two different roles
+	4.0,   # ROLE: so are two different roles
 ]
 
 ## Relative mutation step per gene (x BiosphereConfig.mutation_size).
@@ -245,11 +247,25 @@ static func role_of(g: PackedFloat32Array, o: int) -> Role:
 
 
 ## A new body's role: a plant with chance plant_chance, otherwise an animal, which is
-## a predator with chance predator_chance and prey if not.
-static func pick_role(rng: RandomNumberGenerator, plant_chance: float, predator_chance: float) -> Role:
+## a predator with chance predator_chance and prey if not. A predator is a lone hunter
+## with chance lone_chance.
+static func pick_role(rng: RandomNumberGenerator, plant_chance: float, predator_chance: float,
+		lone_chance: float) -> Role:
 	if rng.randf() < plant_chance:
 		return Role.PLANT
-	return Role.PREDATOR if rng.randf() < predator_chance else Role.PREY
+	if rng.randf() >= predator_chance:
+		return Role.PREY
+	return Role.LONE_HUNTER if rng.randf() < lone_chance else Role.PREDATOR
+
+
+## Whether a role lives by hunting (lone hunters are predators too).
+static func is_predator(role: int) -> bool:
+	return role == Role.PREDATOR or role == Role.LONE_HUNTER
+
+
+## The BODY_SIZE gene as it shows in the body: lone hunters are bigger than their genes say.
+static func size_gene(g: PackedFloat32Array, o: int) -> float:
+	return minf(g[o + BODY_SIZE] + LONE_SIZE, 1.0) if role_of(g, o) == Role.LONE_HUNTER else g[o + BODY_SIZE]
 
 
 ## From now on this lineage lives as `role`.
@@ -276,7 +292,7 @@ static func fit_role(g: PackedFloat32Array, o: int) -> void:
 	g[o + OXYGENIC] = 0.0
 	g[o + PLASTID] = 0.0
 	g[o + VASCULAR] = 0.0
-	g[o + DIET] = maxf(g[o + DIET], PREDATOR_DIET) if role == Role.PREDATOR else 0.0
+	g[o + DIET] = maxf(g[o + DIET], PREDATOR_DIET) if is_predator(role) else 0.0
 
 
 ## The first microbe: a chemosynthetic vent dweller adapted to its birthplace.
@@ -333,7 +349,7 @@ static func describe(g: PackedFloat32Array, o: int) -> String:
 	return "%s%s%s, %s, %.0f °C ±%.0f, %s" % [
 		"aerobic " if g[o + AEROBIC] > 0.5 else "", "complex-cell " if euk and g[o + PLASTID] <= 0.5 else "",
 		food, where, temp_opt_k(g[o + TEMP_OPT]) - 273.15, temp_tol_k(g[o + TEMP_TOL]),
-		_fmt_size(body_size_m(g[o + BODY_SIZE]))]
+		_fmt_size(body_size_m(size_gene(g, o)))]
 
 
 static func _fmt_size(m: float) -> String:
