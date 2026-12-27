@@ -156,6 +156,7 @@ var _spec_quota := INF        ## Most species this pass may split off
 # Atmosphere: per-slot scratch for photosynthetic flux, flux accumulated since
 # the last atmosphere update, and the budget state.
 var _oxy := PackedFloat32Array()     ## Oxygen released per unit biomass, per slot
+var _prey := PackedFloat32Array()    ## Grazer biomass per tile when it was last grown: what predators track
 var _plantness := PackedFloat32Array()  ## 1 for chloroplast bearers on land, per slot
 var _flux_oxy := 0.0
 var _flux_plant := 0.0
@@ -213,6 +214,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	slot_biomass.resize(n)
 	_hit_mark.resize(grid.count)
 	vent_mat.resize(grid.count)
+	_prey.resize(grid.count)
 	slot_genome.resize(n * G)
 	_cap.resize(slots)
 	_decay.resize(slots)
@@ -1239,6 +1241,9 @@ func _grow(t0: int, t1: int) -> void:
 	var h_size: float = bio.hetero_size_bonus
 	var h_mob: float = bio.hetero_mobility_bonus
 	var h_rare: float = bio.eater_rarity
+	var cunning: float = 1.0 + bio.predator_cunning
+	var tracking: float = bio.predator_tracking
+	var prey := _prey
 	var plan_jump: float = bio.body_plan_jump
 	var plan_size: float = SpeciesTraits.THR["scale"][SpeciesTraits.MULTICELLULAR - 1]
 	var plan_sym: float = SpeciesTraits.THR["symmetry"][0]
@@ -1296,6 +1301,7 @@ func _grow(t0: int, t1: int) -> void:
 			if sp[base + s] >= 0:
 				occupied += 1
 		if occupied == 0:
+			prey[t] = 0.0
 			continue
 		var T := e_temp[t]
 		var M := e_moist[t] * (1.0 - d_stress * e_dry[t])
@@ -1330,6 +1336,7 @@ func _grow(t0: int, t1: int) -> void:
 			meat += fb * es
 			graze_m += fb * es * (1.0 - fd)
 			hunt_m += fb * es * fd
+		prey[t] = graze_m
 		# Pass A: fitness -> capacity, growth rate, competitive weight, niche position.
 		for s in K:
 			var i := base + s
@@ -1434,6 +1441,8 @@ func _grow(t0: int, t1: int) -> void:
 				var chase := smoothstep(gate_lo, plan_size + 0.05, g_size)
 				var skill := h_yield * worth * (1.0 + h_size * g_size) * (1.0 + h_mob * chase * (0.6 * g_sym + 0.4 * g_limb)) \
 						* (maxf(1.0 + fx[BodyFeatures.E] + fx[BodyFeatures.H] * hetero_share, 0.05) if body else 1.0)
+				if Genome.role_of(gn, o) == Genome.Role.PREDATOR:
+					skill *= cunning
 				energy += es * food * skill / (1.0 + skill)
 			# Oxygen released per unit biomass: the oxygenic share of the light energy used.
 			oxy_s[s] = (gp * LN * p_eff * g_oxy / gsum) if g_oxy > 0.5 else 0.0
@@ -1598,9 +1607,13 @@ func _grow(t0: int, t1: int) -> void:
 						if e_hab[nb[k]] > best:
 							best = e_hab[nb[k]]
 							pick = k
-				var dest := nb[pick]
+				var hunts: bool = Genome.role_of(gn, o) == Genome.Role.PREDATOR and rng.randf() < tracking
+				var dest := _toward_prey(t, nb[pick]) if hunts else nb[pick]
 				# In a long tick migrants move on, as far as the coast lets them.
 				for _h in range(1, hops):
+					if hunts:
+						dest = _toward_prey(dest, dest)
+						continue
 					var on := nb[nb_start[dest] + rng.randi() % (nb_start[dest + 1] - nb_start[dest])]
 					if e_ocean[on] == e_ocean[dest]:
 						dest = on
@@ -1612,6 +1625,15 @@ func _grow(t0: int, t1: int) -> void:
 	_flux_oxy += flux_oxy * f
 	_flux_plant += flux_plant * f
 	_flux_meth += flux_meth * f
+
+
+## The neighbour of tile t with the most prey, or `otherwise` if none has more than that.
+func _toward_prey(t: int, otherwise: int) -> int:
+	var best := otherwise
+	for k in range(grid.nbr_start[t], grid.nbr_start[t + 1]):
+		if _prey[grid.nbr[k]] > _prey[best]:
+			best = grid.nbr[k]
+	return best
 
 
 ## Chance that something with chance p per go happens at least once in n goes.

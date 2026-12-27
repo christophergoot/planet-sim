@@ -123,8 +123,12 @@ when they divide (group **Bodies**):
   is an animal. The role is permanent for all its descendants.
 - **`animal_predator_chance`** (0.1): the chance that a new animal is a predator, which
   hunts other eaters. The rest are prey, which graze on plants and microbes.
+- **`predator_cunning`** (0.5): how much more food predators catch than an equally built
+  eater would. **`predator_tracking`** (0.75): the share of their migrating groups that
+  head for the neighbouring place with the most prey. With both at 0 predator species last
+  about 10 million years instead of about 30. Much higher values thin out the prey.
 
-These are the chances at birth, not the mix alive later: selection decides who lasts, and
+The first two are the chances at birth, not the mix alive later: selection decides who lasts, and
 predators stay few because they need animals to eat. `tools/roles_headless.gd` checks the
 roles and prints who is alive.
 

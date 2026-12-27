@@ -151,6 +151,12 @@ extends Resource
 ## ... and the chance that an animal is a predator, which hunts other eaters. The rest
 ## are prey, which graze on plants and microbes.
 @export_range(0.0, 1.0) var animal_predator_chance: float = 0.1
+## How much smarter predators are than prey: they catch this share more than an equally
+## built eater would (0.5 = half as much again) ...
+@export_range(0.0, 3.0) var predator_cunning: float = 0.5
+## ... and this share of the groups that leave home track the prey, heading for the
+## neighbouring place with the most of it instead of a random one.
+@export_range(0.0, 1.0) var predator_tracking: float = 0.75
 
 # --- Oxygen, cells and plants ---------------------------------------------------
 @export_group("Oxygen and cells")

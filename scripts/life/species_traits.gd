@@ -372,7 +372,7 @@ static func _feeding_options(trophic: int, medium: int, aerobic: bool, scale: in
 	if role == Genome.Role.PREY:
 		return ["grazes on plants and microbes." + breath, "crops plants and mats of microbes." + breath]
 	if role == Genome.Role.PREDATOR:
-		return ["hunts other animals." + breath, "stalks and eats other animals." + breath]
+		return ["tracks down and hunts other animals." + breath, "stalks and outwits other animals." + breath]
 	match trophic:
 		0:
 			return ["feeds on sulphur and iron from hot, mineral-rich water." + breath,
