@@ -66,6 +66,8 @@ const SCALE_NAMES := ["single-celled", "colonial", "tiny multicellular", "small"
 const SCALE_SIZES := ["a few micrometres", "up to a millimetre", "a few millimetres", "a few centimetres",
 		"10-25 cm", "over 25 cm"]
 const TROPHIC_NAMES := ["chemosynthetic", "photosynthetic", "heterotrophic"]
+## By Genome.Role; "" = no body, or one from before roles.
+const ROLE_NAMES := ["", "plant", "prey animal", "predator"]
 const CLIMATE_NAMES := ["cold-water", "temperate", "warm-water", "heat-loving"]
 const MEDIUM_NAMES := ["open-water", "shallow-water", "land", "highland"]
 
@@ -95,6 +97,8 @@ static func derive(reg, id: int) -> void:
 			best = k
 	var pt := int(ptiers.get("trophic", -1))
 	tiers["trophic"] = pt if pt >= 0 and float(shv[pt]) >= float(shv[best]) - 0.08 else best
+
+	tiers["role"] = Genome.role_of(g, o)
 
 	# Accent colour: inherited unless the hue moved far.
 	var hue: float = reg.hue[id]
@@ -232,7 +236,7 @@ static func _composite_key(slot: String, t: Dictionary, sheet: Dictionary) -> St
 	var big := 1 if int(t["scale"]) >= MULTICELLULAR else 0
 	match slot:
 		"body":
-			return "%d|%d|%d" % [t["scale"], t["trophic"], land]
+			return "%d|%d|%d|%d" % [t["scale"], t["trophic"], land, t["role"]]
 		"covering":
 			return "%d|%d|%d|%d" % [big, land, t["climate"], t["coat"]]
 		"pattern":
@@ -240,7 +244,7 @@ static func _composite_key(slot: String, t: Dictionary, sheet: Dictionary) -> St
 		"movement":
 			return "%d|%d|%d|%d|%d" % [t["scale"], t["trophic"], t["limbs"], land, t["symmetry"]]
 		"feeding":
-			return "%d|%d|%d|%d" % [t["trophic"], t["medium"], t["aerobic"], t["scale"]]
+			return "%d|%d|%d|%d|%d" % [t["trophic"], t["medium"], t["aerobic"], t["scale"], t["role"]]
 		"senses":
 			return "%d|%d|%d" % [mini(int(t["scale"]), 4), t["trophic"], t["symmetry"]]
 		"tail":
@@ -252,7 +256,10 @@ static func _composite_options(slot: String, key: String) -> Array:
 	var p := key.split("|")
 	match slot:
 		"body":
-			return _body_options(int(p[0]), int(p[1]), p[2] == "1")
+			var bodies := _body_options(int(p[0]), int(p[1]), p[2] == "1")
+			if int(p[3]) == Genome.Role.PREDATOR:
+				return bodies.map(func(b: String) -> String: return b.replace("grazer", "hunter").replace("grazing", "hunting"))
+			return bodies
 		"covering":
 			return _covering_options(p[0] == "1", p[1] == "1", int(p[2]), int(p[3]))
 		"pattern":
@@ -264,7 +271,7 @@ static func _composite_options(slot: String, key: String) -> Array:
 		"movement":
 			return _movement_options(int(p[0]), int(p[1]), int(p[2]), p[3] == "1", int(p[4]))
 		"feeding":
-			return _feeding_options(int(p[0]), int(p[1]), p[2] == "1", int(p[3]))
+			return _feeding_options(int(p[0]), int(p[1]), p[2] == "1", int(p[3]), int(p[4]))
 		"senses":
 			return _senses_options(int(p[0]), int(p[1]), int(p[2]))
 		"tail":
@@ -360,8 +367,12 @@ static func _movement_options(scale: int, trophic: int, limbs: int, land: bool, 
 			return ["swims with paired fins"] if not land else ["walks on paired legs"]
 
 
-static func _feeding_options(trophic: int, medium: int, aerobic: bool, scale: int) -> Array:
+static func _feeding_options(trophic: int, medium: int, aerobic: bool, scale: int, role: int) -> Array:
 	var breath := " It breathes oxygen." if aerobic else ""
+	if role == Genome.Role.PREY:
+		return ["grazes on plants and microbes." + breath, "crops plants and mats of microbes." + breath]
+	if role == Genome.Role.PREDATOR:
+		return ["hunts other animals." + breath, "stalks and eats other animals." + breath]
 	match trophic:
 		0:
 			return ["feeds on sulphur and iron from hot, mineral-rich water." + breath,
@@ -415,9 +426,10 @@ static func _innovations(reg, id: int, parent: int, changed: Array, ptiers: Dict
 	var cand: Array = []   # [score, phrase]
 	var stuck := g[o + Genome.STICKY] > 0.5 and g[po + Genome.STICKY] < 0.5
 	if stuck:
-		cand.append([INF, "keeps its cells stuck together when they divide, forming a body"])
+		cand.append([INF, "keeps its cells stuck together when they divide, forming a body" \
+				+ ("" if int(tiers["role"]) == 0 else ", and lives as a " + String(ROLE_NAMES[int(tiers["role"])]))])
 	for slot in changed:
-		if stuck and slot == "scale":
+		if stuck and slot in ["scale", "trophic"]:
 			continue   # Said above
 		var phrase := _tier_phrase(slot, int(ptiers.get(slot, 0)), int(tiers[slot]), reg, id)
 		if phrase == "":
@@ -640,7 +652,9 @@ static func profile(reg, id: int) -> Dictionary:
 			app += " It also has " + _join(feats) + "."
 
 	# Way of life
-	var life := _cap(String(w["feeding"]))
+	var role: String = ROLE_NAMES[int(t.get("role", 0))]
+	var life := "" if role == "" else "It is a %s. " % role
+	life += _cap(String(w["feeding"]))
 	life += " It " + String(w["movement"]) + ", and " + String(w["senses"]) + "."
 	life += " " + _lifestyle(t)
 
@@ -686,8 +700,9 @@ static func summary(reg, id: int) -> String:
 		return ""
 	var t: Dictionary = sh["tiers"]
 	var w: Dictionary = sh["words"]
-	return "%s %s: %s, %s. %s" % [
-			_cap(CLIMATE_NAMES[int(t["climate"])]), MEDIUM_NAMES[int(t["medium"])],
+	var role: String = ROLE_NAMES[int(t.get("role", 0))]
+	return "%s%s %s: %s, %s. %s" % [
+			"" if role == "" else "[%s] " % _cap(role), _cap(CLIMATE_NAMES[int(t["climate"])]), MEDIUM_NAMES[int(t["medium"])],
 			w["body"], _colour(sh, t), _cap(String(w["feeding"]).split(".")[0]) + "."]
 
 

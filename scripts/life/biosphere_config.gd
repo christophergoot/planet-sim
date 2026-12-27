@@ -145,6 +145,12 @@ extends Resource
 ## that stay together when they divide. All its descendants inherit it, and it is the
 ## only way to a many-celled body. 0 = life stays single-celled.
 @export var sticky_chance: float = 0.01
+## When a lineage first forms a body it becomes a plant or an animal, for good: the chance
+## that it is a plant (otherwise an animal) ...
+@export_range(0.0, 1.0) var body_plant_chance: float = 0.3
+## ... and the chance that an animal is a predator, which hunts other eaters. The rest
+## are prey, which graze on plants and microbes.
+@export_range(0.0, 1.0) var animal_predator_chance: float = 0.1
 
 # --- Oxygen, cells and plants ---------------------------------------------------
 @export_group("Oxygen and cells")

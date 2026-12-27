@@ -119,6 +119,14 @@ when they divide (group **Bodies**):
   becomes possible.
 - **`sticky_chance`** (0.01): from then on, the chance that a new variant of a
   single-celled population has sticking cells. Its descendants always do.
+- **`body_plant_chance`** (0.3): the chance that a new body becomes a plant. Otherwise it
+  is an animal. The role is permanent for all its descendants.
+- **`animal_predator_chance`** (0.1): the chance that a new animal is a predator, which
+  hunts other eaters. The rest are prey, which graze on plants and microbes.
+
+These are the chances at birth, not the mix alive later: selection decides who lasts, and
+predators stay few because they need animals to eat. `tools/roles_headless.gd` checks the
+roles and prints who is alive.
 
 Lineages without it cannot grow past a single cell. To see animals sooner in a test
 run, lower the delay: `--set sticky_delay_years=0.0`.

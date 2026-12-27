@@ -64,6 +64,12 @@ const VENT_MAT_FADE_YEARS := 15000.0
 const SHARE_MEMORY := 0.97     ## Per frame: how slowly the measured share of years lived forgets
 const HAZARD_BATCH_SPEED := 1.0e5   ## Clock speed (years a second) from which disasters are drawn in batches
 const HAZARD_BATCH_S := 0.1         ## of this many real seconds
+## Log line for the first species with each role.
+const ROLE_EVENTS := {
+	Genome.Role.PLANT: "The first plant: the body of %s lives on sunlight, and so will all its descendants.",
+	Genome.Role.PREY: "The first prey animal: the body of %s grazes on plants and microbes.",
+	Genome.Role.PREDATOR: "The first predator: the body of %s hunts other animals.",
+}
 const CHUNK := 32             ## Tiles between budget checks
 
 enum Phase { IDLE, GROW, MIGRATE, MEANS, SPECIATE, CENSUS }
@@ -934,8 +940,9 @@ func leap_to_limbs() -> int:
 				food += slot_biomass[i] * (1.0 - Genome.metabolism_shares(slot_genome, i * G).z)
 		for i in range(t * slots, (t + 1) * slots):
 			var id := slot_species[i]
-			if id < 0 or slot_genome[i * G + Genome.PLASTID] > 0.5:
-				continue
+			if id < 0 or slot_genome[i * G + Genome.PLASTID] > 0.5 \
+					or Genome.role_of(slot_genome, i * G) == Genome.Role.PREDATOR:
+				continue   # Plants stay plants, and predators cannot live on this food
 			foods[i] = food
 			# Complex cells and those that already live by eating are the closest.
 			var near := 0.2 + slot_genome[i * G + Genome.EUKARYOTE] + Genome.metabolism_shares(slot_genome, i * G).z
@@ -947,7 +954,7 @@ func leap_to_limbs() -> int:
 		return -1
 	var homes: Array = []
 	for i in slot_species.size():
-		if slot_species[i] == host and foods[i] > 0.0:
+		if slot_species[i] == host and foods[i] > 0.0:   # (0 for plants and predators)
 			homes.append(i)
 	homes.sort_custom(func(a: int, b: int) -> bool: return foods[a] > foods[b])
 	var new_id := -1
@@ -963,11 +970,8 @@ func leap_to_limbs() -> int:
 		var o := target * G
 		Genome.copy(slot_genome, h * G, slot_genome, o)
 		Genome.stick(slot_genome, o)
+		Genome.set_role(slot_genome, o, Genome.Role.PREY)   # An animal that lives on the food found above
 		slot_genome[o + Genome.HETERO] = 0.9
-		slot_genome[o + Genome.CHEMO] = 0.0
-		slot_genome[o + Genome.PHOTO] = 0.0
-		slot_genome[o + Genome.OXYGENIC] = 0.0
-		slot_genome[o + Genome.DIET] = 0.05
 		slot_genome[o + Genome.EUKARYOTE] = maxf(slot_genome[o + Genome.EUKARYOTE], 0.8)
 		slot_genome[o + Genome.BODY_SIZE] = 0.72
 		slot_genome[o + Genome.SYMMETRY] = 0.9
@@ -1036,7 +1040,8 @@ func _try_endosymbiosis() -> void:
 			var ho := h * G
 			if gn[ho + Genome.EUKARYOTE] < bio.endosymbiosis_host_eukaryote \
 					or gn[ho + Genome.AEROBIC] < bio.endosymbiosis_host_aerobic \
-					or gn[ho + Genome.PLASTID] > 0.5:
+					or gn[ho + Genome.PLASTID] > 0.5 \
+					or Genome.role_of(gn, ho) != Genome.Role.NONE:   # Animals stay animals
 				continue
 			for u in K:
 				var m := base + u
@@ -1044,7 +1049,7 @@ func _try_endosymbiosis() -> void:
 					continue
 				var mo := m * G
 				if gn[mo + Genome.OXYGENIC] > 0.5 and gn[mo + Genome.PHOTO] > bio.photo_threshold \
-						and gn[mo + Genome.EUKARYOTE] < 0.5:
+						and gn[mo + Genome.EUKARYOTE] < 0.5 and gn[mo + Genome.STICKY] < 0.5:
 					cands.append(h)
 					cands.append(m)
 					break
@@ -1556,6 +1561,7 @@ func _grow(t0: int, t1: int) -> void:
 					Genome.mutate(gn, target * G, rng, mut_size)
 					if stick_p > 0.0 and gn[o + Genome.STICKY] < 0.5 and rng.randf() < stick_p:
 						Genome.stick(gn, target * G)   # Its cells no longer part: the start of a body
+						Genome.set_role(gn, target * G, Genome.pick_role(rng, bio.body_plant_chance, bio.animal_predator_chance))
 					if eat_s[s] > 0.5 and gn[target * G + Genome.BODY_SIZE] > plan_size and rng.randf() < plan_jump:
 						# A new body plan in one step (a front end, segments or limbs); selection decides.
 						var part: int = BODY_PLAN[rng.randi() % BODY_PLAN.size()]
@@ -1651,14 +1657,16 @@ func _migrate(m0: int, m1: int) -> void:
 			continue
 		var id := _mig_species[m]
 		var sticky := mg[Genome.STICKY] > 0.5
+		var role := Genome.role_of(mg, 0)
 		var base := dest * K
 		var found := -1
 		var free := -1
 		for s in K:
 			var j := base + s
 			var sj := sp[j]
-			# Lineages whose cells stick never blend with ones whose cells part.
-			if sj == id and (gn[j * G + Genome.STICKY] > 0.5) == sticky:
+			# Lineages whose cells stick never blend with ones whose cells part, nor plants,
+			# prey and predators with each other.
+			if sj == id and (gn[j * G + Genome.STICKY] > 0.5) == sticky and Genome.role_of(gn, j * G) == role:
 				found = j
 				break
 			if sj < 0 and free < 0:
@@ -1878,6 +1886,8 @@ func _merge_similar_species() -> void:
 			var ib := living[b]
 			if remap[ib] != ib:
 				continue
+			if Genome.role_of(reg.founder_genome, ia * G) != Genome.role_of(reg.founder_genome, ib * G):
+				continue   # Plants, prey and predators never become one species
 			if Genome.distance(mg, ia * G, mg, ib * G, w) < limit:
 				var keep := ia if reg.biomass[ia] >= reg.biomass[ib] else ib
 				var lose := ib if keep == ia else ia
@@ -1960,11 +1970,15 @@ func _check_milestones(land_biomass: float) -> void:
 	var land_species_bm := 0.0
 	var animal := -1
 	var sticky := -1
+	var first_role := {}   # Role -> a living species with it
 	for id in reg.living:
 		var o := id * G
 		var sh := Genome.metabolism_shares(reg.mean_genome, o)
 		if sticky < 0 and reg.founder_genome[o + Genome.STICKY] > 0.5:
 			sticky = id
+		var role := Genome.role_of(reg.founder_genome, o)
+		if not first_role.has(role):
+			first_role[role] = id
 		if sh.y > 0.5:
 			photo_bm += reg.biomass[id]
 		elif sh.z > 0.5:
@@ -1984,6 +1998,10 @@ func _check_milestones(land_biomass: float) -> void:
 	if sticky >= 0 and not _milestones.has("sticky"):
 		_milestones["sticky"] = true
 		_events.append("The first body: when the cells of %s divide, they stay stuck together." % reg.name_of(sticky))
+	for role: int in ROLE_EVENTS:
+		if first_role.has(role) and not _milestones.has("role%d" % role):
+			_milestones["role%d" % role] = true
+			_events.append(ROLE_EVENTS[role] % reg.name_of(first_role[role]))
 	if animal >= 0 and not _milestones.has("animals"):
 		_milestones["animals"] = true
 		_events.append("The first animals: %s has a many-celled body and lives by eating other life." % reg.name_of(animal))

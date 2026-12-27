@@ -26,11 +26,13 @@ extends RefCounted
 ##                row of BodyFeatures.LIST, after COVERING.
 ##   Cell type:   OXYGENIC (photosynthesis that splits water and releases O2),
 ##                EUKARYOTE (complex cell: bigger, gets more from oxygen),
-##                PLASTID (chloroplast; only gained by endosymbiosis, never by
-##                mutation), VASCULAR (roots and stem; needs a plastid)
-##   Body:        STICKY (last real gene): 1 if daughter cells stay stuck together when a
+##                PLASTID (chloroplast; only gained by endosymbiosis or by a body
+##                becoming a plant, never by mutation), VASCULAR (roots and stem; needs a plastid)
+##   Body:        STICKY: 1 if daughter cells stay stuck together when a
 ##                cell divides, 0 if they part. Exactly 0 or 1, gained by stick() and
 ##                never lost. Without it a lineage stays single-celled (fit_body).
+##                ROLE (last real gene): what the body lives as (Role / ROLE_MAX), drawn
+##                once when the first body forms and kept by all its descendants.
 
 enum {
 	TEMP_OPT, TEMP_TOL, MOIST_OPT, MOIST_TOL, SALT_OPT, HABITAT_OPT, HABITAT_TOL, UV_TOL,
@@ -45,9 +47,15 @@ const BodyFeatures = preload("res://scripts/life/body_features.gd")
 const FEATURE_FIRST := 32
 ## Whether dividing cells stay together. The last real gene, so genomes saved before it existed still load.
 const STICKY := FEATURE_FIRST + BodyFeatures.COUNT
+## What a body lives as. After STICKY, so older genomes still load (as NONE: no fixed role).
+const ROLE := STICKY + 1
+enum Role { NONE, PLANT, PREY, PREDATOR }
+const ROLE_MAX := 3.0
+const ROLE_FOOD := 0.6          ## Least a plant's PHOTO or an animal's HETERO gene can be
+const PREDATOR_DIET := 0.8      ## Least a predator's DIET gene can be (1 = meat only)
 ## Floats per genome: rounded up to whole Vector4s (unused ones stay 0), so genomes can
 ## be compared and averaged four genes at a time (see blocks()).
-const SIZE := ((STICKY + 4) / 4) * 4
+const SIZE := ((ROLE + 4) / 4) * 4
 const BLOCKS := SIZE / 4
 
 ## BODY_SIZE limits either side of the single-celled tier (SpeciesTraits.THR["scale"][0] = 0.25).
@@ -69,7 +77,9 @@ const NAMES := [
 static func gene_name(i: int) -> String:
 	if i == STICKY:
 		return "Cells stay together"
-	if i > STICKY:
+	if i == ROLE:
+		return "Role (plant, prey, predator)"
+	if i > ROLE:
 		return "(unused)"
 	return NAMES[i] if i < FEATURE_FIRST else String(BodyFeatures.LIST[i - FEATURE_FIRST][BodyFeatures.NAME])
 
@@ -86,6 +96,7 @@ const DISTANCE_WEIGHTS := [
 	0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
 	0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
 	1.0,   # STICKY: always enough for a new species
+	2.0,   # ROLE: so are two different roles
 ]
 
 ## Relative mutation step per gene (x BiosphereConfig.mutation_size).
@@ -100,6 +111,7 @@ const MUTATION_SCALE := [
 	1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
 	1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
 	0.0,   # STICKY: only gained through stick()
+	0.0,   # ROLE: only given by set_role()
 ]
 
 ## Share of mutations that hit a body-feature gene (SPIKES .. STICKY-1).
@@ -212,19 +224,59 @@ static func mutate(g: PackedFloat32Array, o: int, rng: RandomNumberGenerator, si
 	fit_body(g, o)
 
 
-## Keeps the body size possible: one cell unless the cells stick together, and
-## never back to one cell once they do.
+## Keeps the body possible: one cell unless the cells stick together, never back
+## to one cell once they do, and always living the way its role says.
 static func fit_body(g: PackedFloat32Array, o: int) -> void:
 	if g[o + STICKY] > 0.5:
 		g[o + BODY_SIZE] = maxf(g[o + BODY_SIZE], BODY_MIN)
 	else:
 		g[o + BODY_SIZE] = minf(g[o + BODY_SIZE], SINGLE_CELL_MAX)
+	fit_role(g, o)
 
 
 ## From now on this lineage's cells stay stuck together when they divide.
 static func stick(g: PackedFloat32Array, o: int) -> void:
 	g[o + STICKY] = 1.0
 	g[o + BODY_SIZE] = maxf(g[o + BODY_SIZE], FIRST_BODY)
+
+
+static func role_of(g: PackedFloat32Array, o: int) -> Role:
+	return roundi(g[o + ROLE] * ROLE_MAX) as Role
+
+
+## A new body's role: a plant with chance plant_chance, otherwise an animal, which is
+## a predator with chance predator_chance and prey if not.
+static func pick_role(rng: RandomNumberGenerator, plant_chance: float, predator_chance: float) -> Role:
+	if rng.randf() < plant_chance:
+		return Role.PLANT
+	return Role.PREDATOR if rng.randf() < predator_chance else Role.PREY
+
+
+## From now on this lineage lives as `role`.
+static func set_role(g: PackedFloat32Array, o: int, role: Role) -> void:
+	g[o + ROLE] = role / ROLE_MAX
+	fit_role(g, o)
+
+
+## Keeps the way of life genes within what the role allows: plants live on sunlight
+## with a chloroplast, prey graze on plants and microbes, predators hunt other eaters.
+static func fit_role(g: PackedFloat32Array, o: int) -> void:
+	var role := role_of(g, o)
+	if role == Role.NONE:
+		return
+	g[o + CHEMO] = 0.0
+	if role == Role.PLANT:
+		g[o + PHOTO] = maxf(g[o + PHOTO], ROLE_FOOD)
+		g[o + HETERO] = 0.0
+		g[o + OXYGENIC] = 1.0
+		g[o + PLASTID] = 1.0
+		return
+	g[o + HETERO] = maxf(g[o + HETERO], ROLE_FOOD)
+	g[o + PHOTO] = 0.0
+	g[o + OXYGENIC] = 0.0
+	g[o + PLASTID] = 0.0
+	g[o + VASCULAR] = 0.0
+	g[o + DIET] = maxf(g[o + DIET], PREDATOR_DIET) if role == Role.PREDATOR else 0.0
 
 
 ## The first microbe: a chemosynthetic vent dweller adapted to its birthplace.
