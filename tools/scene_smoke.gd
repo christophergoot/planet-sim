@@ -37,5 +37,20 @@ func _process(_delta: float) -> bool:
 				if tree._pick(Vector2(x, y)) >= 0:
 					hits += 1
 		print("tree columns: %d, hover hits on a 43x67 grid: %d" % [tree._ncols, hits])
+		# The tree holds the living only; the dead are on their own page.
+		var reg = _main._life_panel._b.reg
+		var wrong := 0
+		for id in reg.count:
+			if tree._in_tree(id) != reg.is_alive(id):
+				wrong += 1
+		_main._life_panel._dead_btn.pressed.emit()
+		var dead = _main._life_panel._dead
+		print("dead page: %d of %d species, %d wrongly in or out of the tree" % [dead._shown.size(), reg.count, wrong])
+		var ok: bool = wrong == 0 and dead.visible and not tree.visible and dead._shown.size() == reg.count - reg.living.size()
+		_main._life_panel.close_top()
+		ok = ok and tree.visible and not dead.visible and _main._life_panel.tree_visible()
+		if not ok:
+			printerr("family tree check failed")
+			quit(1)
 		return true
 	return false

@@ -13,7 +13,10 @@ const Genome = preload("res://scripts/life/genome.gd")
 const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
 const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const FamilyTreeView = preload("res://scripts/life/family_tree_view.gd")
+const ExtinctView = preload("res://scripts/life/extinct_view.gd")
 const CreatureViewer = preload("res://scripts/life/creature_viewer.gd")
+const TREE_HINT := "newest at the top   ·   wheel: zoom, drag: pan, click: details & rename, double-click: see it in 2D, double-click a 3D picture: enlarge"
+const DEAD_HINT := "latest first   ·   wheel: scroll, click: details & rename, double-click: 3D picture"
 const TREE_REFRESH_S := 1.0
 const TOP_SPECIES := 8
 const PANEL_WIDTH := 300.0
@@ -35,6 +38,10 @@ var _biomass_graph: HistoryGraph
 var _top_box: VBoxContainer
 var _tree_popup: PanelContainer
 var _tree: FamilyTreeView
+var _dead: ExtinctView                    ## The dead creatures page, in place of the tree
+var _dead_btn: Button
+var _tree_title: Label
+var _tree_hint: Label
 var _viewer: CreatureViewer
 var _tree_age := 0.0
 var _rename_box: PanelContainer
@@ -142,7 +149,7 @@ func _ready() -> void:
 	var tree_btn := Button.new()
 	tree_btn.text = "Family tree…"
 	tree_btn.focus_mode = Control.FOCUS_NONE
-	tree_btn.tooltip_text = "Every species that ever lived, branching over time"
+	tree_btn.tooltip_text = "How the living species are related, and a page of the dead ones"
 	tree_btn.pressed.connect(func() -> void: set_tree_visible(not _tree_popup.visible))
 	_box.add_child(tree_btn)
 	var index_btn := Button.new()
@@ -210,12 +217,16 @@ func _build_tree_popup() -> void:
 	var bar := HBoxContainer.new()
 	col.add_child(bar)
 	var title := Label.new()
-	title.text = "Family tree of life"
+	_tree_title = title
 	title.add_theme_font_size_override("font_size", 18)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(title)
+	_dead_btn = Button.new()
+	_dead_btn.focus_mode = Control.FOCUS_NONE
+	_dead_btn.pressed.connect(func() -> void: show_dead(not _dead.visible))
+	bar.add_child(_dead_btn)
 	var hint := Label.new()
-	hint.text = "newest at the top   ·   faded: extinct   ·   wheel: zoom, drag: pan, click: details & rename, double-click: see it in 2D, double-click a 3D picture: enlarge"
+	_tree_hint = hint
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(1, 1, 1, 0.55)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # Or it stretches the tree over the right panel
@@ -231,6 +242,12 @@ func _build_tree_popup() -> void:
 	_tree.species_opened.connect(_on_species_opened)
 	_tree.picture_opened.connect(_on_picture_opened)
 	col.add_child(_tree)
+	_dead = ExtinctView.new()
+	_dead.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_dead.species_clicked.connect(open_rename)
+	_dead.picture_opened.connect(_on_picture_opened)
+	col.add_child(_dead)
+	show_dead(false)
 	# The big 3D picture sits over the tree.
 	_viewer = CreatureViewer.new()
 	_viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -239,6 +256,29 @@ func _build_tree_popup() -> void:
 	_viewer.offset_top = 30.0
 	_viewer.offset_bottom = -30.0
 	add_child(_viewer)
+
+
+## Switches the popup between the tree of the living and the page of the dead.
+func show_dead(on: bool) -> void:
+	if _rename_box != null and _rename_box.visible:
+		close_rename()
+	_dead.visible = on
+	_tree.visible = not on
+	_dead.scroll_vertical = 0
+	_tree_title.text = "Dead creatures" if on else "Family tree of life"
+	_tree_hint.text = DEAD_HINT if on else TREE_HINT
+	_dead_btn.text = "Back to tree" if on else "Dead creatures"
+	_refresh_tree()
+
+
+func _refresh_tree() -> void:
+	_tree_age = 0.0
+	if _b == null:
+		return
+	if _dead.visible:
+		_dead.refresh(_b)
+	else:
+		_tree.refresh(_b)
 
 
 ## Double click on a branch: close the tree and look at the species in 2D. A
@@ -412,6 +452,8 @@ func _on_renamed(_id: int) -> void:
 	if _b != null:
 		show_biosphere(_b)
 		_tree.queue_redraw()
+		if _dead.visible:
+			_dead.refresh(_b)
 
 
 ## Tooltip for the planet: the species under the mouse (shown by main).
@@ -466,18 +508,19 @@ func set_tree_visible(on: bool) -> void:
 		_viewer.close_viewer()
 	if not on and _rename_box.visible:
 		close_rename()
-	if on and _b != null:
-		_tree.refresh(_b)
-		_tree_age = 0.0
+	if on:
+		show_dead(false)
 
 
-## Closes whatever is open on top (species card, 3D picture, family tree), one per
+## Closes whatever is open on top (species card, 3D picture, dead creatures, family tree), one per
 ## call. Returns false if nothing was.
 func close_top() -> bool:
 	if _rename_box.visible:
 		close_rename()
 	elif _viewer.visible:
 		_viewer.close_viewer()
+	elif _tree_popup.visible and _dead.visible:
+		show_dead(false)
 	elif _tree_popup.visible:
 		set_tree_visible(false)
 	else:
@@ -497,8 +540,7 @@ func _process(delta: float) -> void:
 	if _tree_popup != null and _tree_popup.visible and _b != null:
 		_tree_age += delta
 		if _tree_age >= TREE_REFRESH_S:
-			_tree_age = 0.0
-			_tree.refresh(_b)
+			_refresh_tree()
 
 
 ## Whether the map shows only plants and limbed creatures.

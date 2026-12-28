@@ -1,16 +1,17 @@
 extends Control
-## The family tree of life, drawn as a tree: the first species is the trunk at
-## the bottom, time runs upward, and every later species branches off its
-## parent at the moment it split, curving out to its own column.
+## The family tree of the living species, drawn as a tree: time runs upward, and
+## every species branches off its closest living ancestor at the moment it
+## appeared, curving out to its own column. Dead species are left out (they have
+## their own page, extinct_view.gd); a species whose ancestors are all dead
+## stands alone.
 ##
 ## Layout: each species owns one column. A species' descendants sit on both
 ## sides of it (balanced by size), with the newest daughters closest to the
 ## parent and the oldest furthest out, so branches never cross. Line width
 ## grows with the number of descendants, so the trunk and the big limbs read
-## thicker than the twigs. Living species are drawn in their colour, extinct
-## ones faded; species that ended by merging (species cap) end in a dotted link
-## to the species they joined. Names are written along the branches where they
-## fit, living and most abundant first.
+## thicker than the twigs. A species that dies out fades until the next refresh()
+## drops it. Names are written along the branches where they fit, the most
+## abundant first.
 ##
 ## Mouse wheel zooms across (around the pointer), dragging pans, hovering shows
 ## a species' details and clicking a branch selects it (species_clicked).
@@ -46,8 +47,9 @@ const CLICK_SLOP := 4.0                 ## Pixels a press may move and still be 
 var selected := -1                      ## Highlighted species (e.g. being renamed)
 
 var _b                                  ## Biosphere
-var _col := PackedFloat32Array()        ## Species id -> column (centre)
-var _size := PackedInt32Array()         ## Species id -> species in its clade (itself included)
+var _col := PackedFloat32Array()        ## Species id -> column (centre), -1 if it is not in the tree
+var _par := PackedInt32Array()          ## Species id -> closest living ancestor, -1 if none
+var _size := PackedInt32Array()         ## Species id -> living species in its clade (itself included)
 var _ncols := 1
 var _roots := PackedInt32Array()
 var _label_order := PackedInt32Array()  ## Label candidates, most important first
@@ -75,6 +77,8 @@ func refresh(biosphere) -> void:
 	var reg: SpeciesRegistry = _b.reg
 	var n := reg.count
 	_col.resize(n)
+	_col.fill(-1.0)
+	_par.resize(n)
 	_size.resize(n)
 	_roots.resize(0)
 	# Children lists, oldest first (ids grow with time).
@@ -83,7 +87,13 @@ func refresh(biosphere) -> void:
 	for id in n:
 		kids[id] = PackedInt32Array()
 	for id in n:
+		# Parents have smaller ids, so a dead parent's own closest is known by now.
 		var p := reg.parent[id]
+		if p >= 0 and not reg.is_alive(p):
+			p = _par[p]
+		_par[id] = p
+		if not reg.is_alive(id):
+			continue
 		if p < 0:
 			_roots.append(id)
 		else:
@@ -91,8 +101,8 @@ func refresh(biosphere) -> void:
 	# Clade sizes: daughters always have larger ids than their parent.
 	_size.fill(1)
 	for id in range(n - 1, -1, -1):
-		var p := reg.parent[id]
-		if p >= 0:
+		var p := _par[id]
+		if p >= 0 and reg.is_alive(id):
 			_size[p] += _size[id]
 	# Place clades: [left daughters' clades][self][right daughters' clades].
 	var stack := PackedInt32Array()     # Pairs: species id, first column of its clade
@@ -131,21 +141,20 @@ func refresh(biosphere) -> void:
 			stack.append(right[k])
 			stack.append(x)
 			x += _size[right[k]]
-	# Names: living species by biomass, then the extinct by peak biomass.
+	# Names and pictures: by biomass.
 	var alive := Array(reg.living)
 	alive.sort_custom(func(a: int, b: int) -> bool: return reg.biomass[a] > reg.biomass[b])
-	var gone := []
-	for id in n:
-		if not reg.is_alive(id):
-			gone.append(id)
-	gone.sort_custom(func(a: int, b: int) -> bool: return reg.peak_biomass[a] > reg.peak_biomass[b])
-	_label_order = PackedInt32Array(alive + gone)
-	_x0 = reg.origin_year[0] if n > 0 else 0.0
+	_label_order = PackedInt32Array(alive)
+	_x0 = reg.origin_year[_roots[0]] if not _roots.is_empty() else 0.0   # The oldest: ids grow with time
 	_x1 = maxf(_b.year, _x0 + 1.0)
-	if _hover >= n:
+	if not _in_tree(_hover):
 		_hover = -1
 	_clamp_scroll()
 	queue_redraw()
+
+
+func _in_tree(id: int) -> bool:
+	return id >= 0 and id < _col.size() and _col[id] >= 0.0
 
 
 func _plot() -> Rect2:
@@ -182,7 +191,7 @@ func _width(id: int) -> float:
 ## How far (pixels) a branch rises while it curves out from its parent.
 func _bend(id: int) -> float:
 	var reg: SpeciesRegistry = _b.reg
-	var dx := absf(_col_x(_col[id]) - _col_x(_col[reg.parent[id]]))
+	var dx := absf(_col_x(_col[id]) - _col_x(_col[_par[id]]))
 	var life := _time_y(reg.origin_year[id]) - _time_y(_end_year(id))
 	return clampf(minf(dx * 0.5, 36.0), 2.0, maxf(life, 2.0))
 
@@ -268,6 +277,8 @@ func _pick(pos: Vector2) -> int:
 	var best := -1
 	var best_d := INF
 	for id in _col.size():   # Species newer than the last refresh() have no column yet
+		if _col[id] < 0.0:
+			continue
 		var d := absf(_col[id] - center)
 		if d > reach or d >= best_d:
 			continue
@@ -286,6 +297,10 @@ func _draw() -> void:
 		draw_string(font, p.position + Vector2(8, 24), "No life yet: the tree grows from the origin of life.",
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, TEXT_DIM)
 		return
+	if _roots.is_empty():
+		draw_string(font, p.position + Vector2(8, 24), "Nothing is alive any more. See the dead creatures instead.",
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, TEXT_DIM)
+		return
 	var reg: SpeciesRegistry = _b.reg
 	# Time axis on the left: five ticks, now at the top.
 	for k in 5:
@@ -294,27 +309,23 @@ func _draw() -> void:
 		draw_line(Vector2(p.position.x, y), Vector2(p.end.x, y), GRID, 1.0)
 		var label := "now" if k == 4 else HistoryGraph.fmt_years(year)
 		draw_string(font, Vector2(4, y + 4), label, HORIZONTAL_ALIGNMENT_RIGHT, MARGIN_L - 10, 11, TEXT_DIM)
-	# Ground under the roots.
+	# Ground under the oldest species.
 	var gy := _time_y(_x0) + 2.0
-	var gx0 := INF
-	var gx1 := -INF
-	for r in _roots:
-		gx0 = minf(gx0, _col_x(_col[r]) - 40.0)
-		gx1 = maxf(gx1, _col_x(_col[r]) + 40.0)
-	draw_line(Vector2(maxf(gx0, p.position.x), gy), Vector2(minf(gx1, p.end.x), gy), GROUND, 2.0)
 	var root_x := _col_x(_col[_roots[0]])
-	draw_string(font, Vector2(root_x - 80.0, gy + 16.0),
-			"Origin of life" if _roots.size() == 1 else "Origins of life", HORIZONTAL_ALIGNMENT_CENTER, 160, 11, TEXT_DIM)
+	if root_x >= p.position.x and root_x <= p.end.x:
+		draw_line(Vector2(maxf(root_x - 40.0, p.position.x), gy), Vector2(minf(root_x + 40.0, p.end.x), gy), GROUND, 2.0)
+		draw_string(font, Vector2(clampf(root_x - 80.0, 0.0, maxf(size.x - 160.0, 0.0)), gy + 16.0),
+				"Origin of life" if reg.parent[_roots[0]] < 0 else "Oldest still alive", HORIZONTAL_ALIGNMENT_CENTER, 160, 11, TEXT_DIM)
 
 	var cw := _col_w()
 	var c_lo := _scroll - 2.0
 	var c_hi := _scroll + p.size.x / cw + 2.0
-	# Extinct first (faded, underneath), then living on top.
+	# Those that died since the last refresh() first (faded, underneath), then the living.
 	for pass_living in [false, true]:
 		for id in _col.size():   # Species newer than the last refresh() have no column yet
-			if reg.is_alive(id) != pass_living:
+			if _col[id] < 0.0 or reg.is_alive(id) != pass_living:
 				continue
-			var par := reg.parent[id]
+			var par := _par[id]
 			var cx := _col[id]
 			var visible := cx >= c_lo and cx <= c_hi
 			if par >= 0:
@@ -325,7 +336,7 @@ func _draw() -> void:
 			_draw_branch(id, reg.color(id, 1.0 if pass_living else EXTINCT_ALPHA), _width(id))
 	# Highlights: selected and hovered species, outlined in white.
 	for id in [selected, _hover]:
-		if id >= 0 and id < _col.size():
+		if _in_tree(id):
 			_draw_branch(id, Color.WHITE, _width(id) + 3.0)
 			_draw_branch(id, reg.color(id), _width(id))
 	_draw_icons()
@@ -334,13 +345,13 @@ func _draw() -> void:
 		_tooltip(font, _hover)
 
 
-## One species: the curve out of its parent, then its line up to its end.
+## One species: the curve out of its closest living ancestor, then its line up to its end.
 func _draw_branch(id: int, col: Color, width: float) -> void:
 	var reg: SpeciesRegistry = _b.reg
 	var x := _col_x(_col[id])
 	var y0 := _time_y(reg.origin_year[id])
 	var y1 := _time_y(_end_year(id))
-	var par := reg.parent[id]
+	var par := _par[id]
 	var rise := 0.0
 	if par >= 0:
 		rise = _bend(id)
@@ -355,14 +366,10 @@ func _draw_branch(id: int, col: Color, width: float) -> void:
 			pts.append(a.lerp(ctrl, s).lerp(ctrl.lerp(b, s), s))
 		draw_polyline(pts, col, maxf(width * 0.8, 1.0), true)
 	draw_line(Vector2(x, y0 - rise), Vector2(x, minf(y1, y0 - rise - 1.0)), col, width)
-	var into := reg.merged_into[id]
-	if into >= 0 and into < _col.size():
-		draw_dashed_line(Vector2(x, y1), Vector2(_col_x(_col[into]), y1), col, 1.0, 3.0)
 
 
-## A small picture of each species at the tip of its branch (living ones at full
-## strength, extinct ones faded), when columns are wide enough that they don't
-## overlap: zoom in to see more. Highest living species first so crowded
+## A small picture of each species at the tip of its branch, when columns are wide enough that they don't
+## overlap: zoom in to see more. Highest biomass first so crowded
 ## pictures favour the abundant.
 func _draw_icons() -> void:
 	var reg: SpeciesRegistry = _b.reg
@@ -375,7 +382,7 @@ func _draw_icons() -> void:
 	var taken: Array[Rect2] = []
 	var order := PackedInt32Array()
 	for id in [selected, _hover]:
-		if id >= 0 and id < _col.size():
+		if _in_tree(id):
 			order.append(id)
 	order.append_array(_label_order)
 	for id in order:
@@ -423,7 +430,7 @@ func _draw_labels(font: Font) -> void:
 	var drawn := 0
 	var order := PackedInt32Array()
 	for id in [selected, _hover]:
-		if id >= 0 and id < _col.size():
+		if _in_tree(id):
 			order.append(id)
 	order.append_array(_label_order)
 	for id in order:
@@ -500,7 +507,7 @@ func _tooltip(font: Font, id: int) -> void:
 	else:
 		span += ", alive: %.0f%% of biomass" % (100.0 * reg.biomass[id] / maxf(_b.total_biomass, 1.0e-9))
 	lines.append(span)
-	lines.append("Peak biomass %.2f · %d descendant species" % [reg.peak_biomass[id], _size[id] - 1])
+	lines.append("Peak biomass %.2f · %d living descendant species" % [reg.peak_biomass[id], _size[id] - 1])
 	var fs := 12
 	var wrap_w := 360.0
 	var news := PackedStringArray()   # Lines drawn highlighted

@@ -155,10 +155,11 @@ extinctions.
   also cost life part of its moisture (`dry_season_stress`).
 - **Graphs** of living species and total biomass over time (hover for values).
 - **Most abundant species**, with a plain description of each genome.
-- **Family tree…**: every species that ever lived, drawn as a tree: the first
-  species is the trunk at the bottom, time runs upward, and each new species
-  branches off its parent when it split. Bigger clades have thicker limbs,
-  extinct branches are faded, names run along the branches. Mouse wheel zooms,
+- **Family tree…**: the living species, drawn as a tree: time runs upward, and each
+  species branches off its closest living ancestor when it appeared (one whose
+  ancestors are all dead stands alone). Bigger clades have thicker limbs, names
+  run along the branches. The *Dead creatures* button swaps the tree for a page
+  of every species that is gone, latest first; *Back to tree* or Esc returns. Mouse wheel zooms,
   drag pans, hover for a description of the species and what is new compared
   with its parent.
 - **Creature index…** (also at the top of the left panel, so it opens during setup
@@ -600,7 +601,8 @@ scripts/life/               # Life and evolution:
   climate_zones.gd          #   Köppen-style climate zones (rainforest, desert, tundra, ...)
   life_panel.gd             #   right-hand Life panel
   history_graph.gd          #   species / biomass graphs
-  family_tree_view.gd       #   family tree of all species
+  family_tree_view.gd       #   family tree of the living species
+  extinct_view.gd           #   the page of dead species
   creature_viewer.gd        #   the 3D picture of a species: window and camera
   creature_model.gd         #   its 3D body, from the trait sheet
   habitat_scene.gd          #   the night scene it stands in
@@ -696,7 +698,7 @@ xvfb-run godot -s tools/screenshot.gd -- --out shot.png --frames 1500 --mode 2
 ```
 
 saves a screenshot (needs a display; `--mode` 0 off, 1 biomass, 2 dominant
-species, 3 plates; `--tree 1` opens the family tree, `--card 1` the species card, `--earth 1` loads Earth).
+species, 3 plates; `--tree 1` opens the family tree, `--tree dead` its dead creatures page, `--card 1` the species card, `--earth 1` loads Earth).
 
 ## Roadmap ideas
 
