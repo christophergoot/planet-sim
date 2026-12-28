@@ -2,8 +2,8 @@ extends SceneTree
 ## Checks the roles bodies take (Genome.ROLE) while life evolves:
 ##   godot --headless -s tools/roles_headless.gd [-- MYR [SEED [CUNNING TRACKING [LONE_CHANCE]]]]
 ## The draw follows the configured chances, only bodies have a role, a role's genes stay
-## within what it allows, and it never changes down a lineage. Also prints who is alive and
-## how predators last (CUNNING 0 and TRACKING 0: no smarter than prey, to compare).
+## within what it allows, it never changes down a lineage, and the first animal is prey.
+## Also prints who is alive and how predators last (CUNNING 0 and TRACKING 0: no smarter than prey, to compare).
 
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
@@ -81,10 +81,13 @@ func _init() -> void:
 	var switched := 0
 	var born := [0, 0, 0, 0, 0]
 	var sample := {}
+	var first_animal := 0   # Role of the first animal species (0 = none yet)
 	for id in b.reg.count:
 		var r := Genome.role_of(b.reg.founder_genome, id * Genome.SIZE)
 		var p: int = b.reg.parent[id]
 		var pr := Genome.role_of(b.reg.founder_genome, p * Genome.SIZE) if p >= 0 else 0
+		if first_animal == 0 and r > Genome.Role.PLANT:
+			first_animal = r
 		if pr != 0 and pr != r:
 			switched += 1
 		if pr == 0 and r != 0:
@@ -105,7 +108,9 @@ func _init() -> void:
 			lived[4] / maxf(count[4], 1.0) / 1.0e6, count[4],
 			100.0 * with_hunters / maxf(ticks, 1.0), hunter_mass / maxf(prey_mass, 1.0e-9)])
 	print("genomes that break their role %d, lineages that switched %d" % [bad, switched])
-	print("OK" if odds_ok and bad + switched == 0 and born[1] + born[2] + born[3] > 0 else "FAILED")
+	var prey_first := first_animal == 0 or first_animal == Genome.Role.PREY
+	print("first animal is prey: %s" % ("none yet" if first_animal == 0 else str(prey_first)))
+	print("OK" if odds_ok and prey_first and bad + switched == 0 and born[1] + born[2] + born[3] > 0 else "FAILED")
 	quit()
 
 

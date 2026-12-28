@@ -224,8 +224,9 @@ planet, config and `rng_seed` give the same history.
      that its cells stay stuck together when they divide. Its descendants always
      do, and only they can grow many-celled bodies. When a body first forms, the
      lineage becomes a **plant** (30%) or an **animal** (70%), and an animal is a
-     **predator** (10%) or **prey** (90%). Its descendants keep that role for good: plants
-     live on sunlight, prey graze on plants and microbes, predators hunt other animals.
+     **predator** (10%) or **prey** (90%); the first animal is always prey.
+     Its descendants keep that role for good: plants live on sunlight, prey graze on plants and
+     microbes, predators hunt other animals.
      Predators are a bit smarter than prey: they catch more, and head for where prey is.
      One predator in ten is a **lone hunter**, which lives alone: twice as big, twice as
      strong and hunted by nothing, but it needs twice the food, so there are few of them.

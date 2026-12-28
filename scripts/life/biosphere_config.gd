@@ -149,7 +149,7 @@ extends Resource
 ## that it is a plant (otherwise an animal) ...
 @export_range(0.0, 1.0) var body_plant_chance: float = 0.3
 ## ... and the chance that an animal is a predator, which hunts other eaters. The rest
-## are prey, which graze on plants and microbes.
+## are prey, which graze on plants and microbes. The first animal is always prey.
 @export_range(0.0, 1.0) var animal_predator_chance: float = 0.1
 ## How much smarter predators are than prey: they catch this share more than an equally
 ## built eater would (0.5 = half as much again) ...

@@ -1334,6 +1334,8 @@ func _grow(t0: int, t1: int) -> void:
 	# (a pure random walk) splits off three times too many species, 0 too few.
 	var mut_size: float = bio.mutation_size * pow(_stretch, 0.3)
 	var stick_p: float = _chance(bio.sticky_chance, _stretch) if can_stick() else 0.0
+	# The first animal is always prey: no predators until a prey species has lived.
+	var predator_p: float = bio.animal_predator_chance if _milestones.has("role%d" % Genome.Role.PREY) else 0.0
 	var f_out := minf(f, FULL_DETAIL_TICKS)   # Beyond this whole populations would leave home
 	var hops := roundi(_stretch)
 
@@ -1620,7 +1622,7 @@ func _grow(t0: int, t1: int) -> void:
 					Genome.mutate(gn, target * G, rng, mut_size)
 					if stick_p > 0.0 and gn[o + Genome.STICKY] < 0.5 and rng.randf() < stick_p:
 						Genome.stick(gn, target * G)   # Its cells no longer part: the start of a body
-						Genome.set_role(gn, target * G, Genome.pick_role(rng, bio.body_plant_chance, bio.animal_predator_chance, bio.lone_hunter_chance))
+						Genome.set_role(gn, target * G, Genome.pick_role(rng, bio.body_plant_chance, predator_p, bio.lone_hunter_chance))
 					if eat_s[s] > 0.5 and gn[target * G + Genome.BODY_SIZE] > plan_size and rng.randf() < plan_jump:
 						# A new body plan in one step (a front end, segments or limbs); selection decides.
 						var part: int = BODY_PLAN[rng.randi() % BODY_PLAN.size()]
