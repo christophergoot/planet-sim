@@ -1,7 +1,7 @@
 extends SceneTree
 ## Renders the real scene (needs a display: run under xvfb-run) and saves a
 ## screenshot after life has run for a while.
-##   xvfb-run godot -s tools/screenshot.gd -- --out shot.png [--frames N] [--mode 1|2] [--delay-myr 0] [--tree 1] [--card 1] [--earth 1] [--speed-myr 1]
+##   xvfb-run godot -s tools/screenshot.gd -- --out shot.png [--frames N] [--mode 1|2] [--delay-myr 0] [--tree 1|dead] [--card 1] [--earth 1] [--speed-myr 1]
 ## --card opens the species card for the living species with the longest ancestry (use with --tree).
 
 var _main: Node
@@ -36,6 +36,8 @@ func _process(_delta: float) -> bool:
 		var ev := InputEventMouseMotion.new()
 		ev.position = rect.size * Vector2(0.97, 0.4)
 		tree._gui_input(ev)
+		if _args["tree"] == "dead":
+			_main._life_panel._dead_btn.pressed.emit()
 	if _frames == int(_args.get("frames", "300")) - 2 and _args.has("card"):
 		var b = _main._life_panel._b
 		var best := -1
