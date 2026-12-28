@@ -145,19 +145,18 @@ extends Resource
 ## that stay together when they divide. All its descendants inherit it, and it is the
 ## only way to a many-celled body. 0 = life stays single-celled.
 @export var sticky_chance: float = 0.01
-## When a lineage first forms a body it becomes a plant or an animal, for good: the chance
-## that it is a plant (otherwise an animal) ...
-@export_range(0.0, 1.0) var body_plant_chance: float = 0.3
-## ... and the chance that an animal is a predator, which hunts other eaters. The rest
-## are prey, which graze on plants and microbes. The first animal is always prey.
-@export_range(0.0, 1.0) var animal_predator_chance: float = 0.1
+## When a single cell starts to live by eating it becomes a predator or prey, for good: the
+## chance that it is a predator, which hunts other eaters. The rest are prey, which graze on
+## mats, plants and other microbes. It is always prey where there are no eaters to hunt, and
+## so is the first. Bodies keep the role of their cells; cells that do not eat form plants.
+@export_range(0.0, 1.0) var eater_predator_chance: float = 0.1
 ## How much smarter predators are than prey: they catch this share more than an equally
 ## built eater would (0.5 = half as much again) ...
 @export_range(0.0, 3.0) var predator_cunning: float = 0.5
 ## ... and this share of the groups that leave home track the prey, heading for the
 ## neighbouring place with the most of it instead of a random one.
 @export_range(0.0, 1.0) var predator_tracking: float = 0.75
-## The chance that a new predator is a lone hunter: a predator that lives alone, twice as
+## The chance that a predator that forms a body is a lone hunter: a predator that lives alone, twice as
 ## long as its genes would make another, and that no other animal hunts.
 @export_range(0.0, 1.0) var lone_hunter_chance: float = 0.1
 ## How many times stronger than another predator it is, in hunting and in competing ...

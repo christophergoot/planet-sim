@@ -119,20 +119,20 @@ when they divide (group **Bodies**):
   becomes possible.
 - **`sticky_chance`** (0.01): from then on, the chance that a new variant of a
   single-celled population has sticking cells. Its descendants always do.
-- **`body_plant_chance`** (0.3): the chance that a new body becomes a plant. Otherwise it
-  is an animal. The role is permanent for all its descendants.
-- **`animal_predator_chance`** (0.1): the chance that a new animal is a predator, which
-  hunts other eaters. The rest are prey, which graze on plants and microbes.
+- **`eater_predator_chance`** (0.1): the chance that a single cell that starts to eat is a
+  predator, which hunts other eaters. The rest are prey, which graze on mats, plants and
+  other microbes. The role is permanent for all its descendants, also once they form bodies.
+  Cells that do not live by eating become plants when they form a body.
 - **`predator_cunning`** (0.5): how much more food predators catch than an equally built
   eater would. **`predator_tracking`** (0.75): the share of their migrating groups that
   head for the neighbouring place with the most prey. With both at 0 predator species last
   about 10 million years instead of about 30. Much higher values thin out the prey.
-- **`lone_hunter_chance`** (0.1): the chance that a new predator is a lone hunter: twice as
+- **`lone_hunter_chance`** (0.1): the chance that a predator that forms a body is a lone hunter: twice as
   long as other predators, and never hunted. **`lone_hunter_strength`** (2) multiplies how
   well it hunts and competes; **`lone_hunter_appetite`** (2) is how much more food it needs.
   If as many are born, at an appetite of 1.5 they outweigh other predators; at 2.5 they soon die out.
 
-The first two are the chances at birth, not the mix alive later: selection decides who lasts, and
+`eater_predator_chance` and `lone_hunter_chance` are the chances at birth, not the mix alive later: selection decides who lasts, and
 predators stay few because they need animals to eat. `tools/roles_headless.gd` checks the
 roles and prints who is alive.
 

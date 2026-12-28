@@ -31,8 +31,9 @@ extends RefCounted
 ##   Body:        STICKY: 1 if daughter cells stay stuck together when a
 ##                cell divides, 0 if they part. Exactly 0 or 1, gained by stick() and
 ##                never lost. Without it a lineage stays single-celled (fit_body).
-##                ROLE (last real gene): what the body lives as (Role / ROLE_MAX), drawn
-##                once when the first body forms and kept by all its descendants.
+##                ROLE (last real gene): what the lineage lives as (Role / ROLE_MAX). A cell
+##                becomes prey or predator when it starts to eat, any other a plant when it
+##                forms a body. All its descendants keep the role.
 
 enum {
 	TEMP_OPT, TEMP_TOL, MOIST_OPT, MOIST_TOL, SALT_OPT, HABITAT_OPT, HABITAT_TOL, UV_TOL,
@@ -47,8 +48,9 @@ const BodyFeatures = preload("res://scripts/life/body_features.gd")
 const FEATURE_FIRST := 32
 ## Whether dividing cells stay together. The last real gene, so genomes saved before it existed still load.
 const STICKY := FEATURE_FIRST + BodyFeatures.COUNT
-## What a body lives as. After STICKY, so older genomes still load (as NONE: no fixed role).
+## What a lineage lives as. After STICKY, so older genomes still load (as NONE: no fixed role).
 const ROLE := STICKY + 1
+## PREY and PREDATOR can be single cells, PLANT and LONE_HUNTER always have bodies.
 ## A LONE_HUNTER is a predator that lives alone: bigger, stronger and fewer.
 enum Role { NONE, PLANT, PREY, PREDATOR, LONE_HUNTER }
 const ROLE_MAX := 4.0
@@ -246,16 +248,27 @@ static func role_of(g: PackedFloat32Array, o: int) -> Role:
 	return roundi(g[o + ROLE] * ROLE_MAX) as Role
 
 
-## A new body's role: a plant with chance plant_chance, otherwise an animal, which is
-## a predator with chance predator_chance and prey if not. A predator is a lone hunter
-## with chance lone_chance.
-static func pick_role(rng: RandomNumberGenerator, plant_chance: float, predator_chance: float,
-		lone_chance: float) -> Role:
-	if rng.randf() < plant_chance:
-		return Role.PLANT
-	if rng.randf() >= predator_chance:
-		return Role.PREY
-	return Role.LONE_HUNTER if rng.randf() < lone_chance else Role.PREDATOR
+## Whether a cell without a role has come to live mostly by eating, and so must take one.
+static func starts_eating(g: PackedFloat32Array, o: int) -> bool:
+	return g[o + HETERO] > g[o + CHEMO] + g[o + PHOTO] and role_of(g, o) == Role.NONE
+
+
+## What a cell that starts to eat lives on from then on: other eaters (a predator) with
+## chance predator_chance, mats and other microbes (prey) if not.
+static func pick_eater_role(rng: RandomNumberGenerator, predator_chance: float) -> Role:
+	return Role.PREDATOR if rng.randf() < predator_chance else Role.PREY
+
+
+## A single-celled lineage forms a body. Eaters stay what they are, except that a predator
+## becomes a lone hunter with chance lone_chance; cells that do not live by eating become plants.
+static func form_body(g: PackedFloat32Array, o: int, rng: RandomNumberGenerator, lone_chance: float) -> void:
+	stick(g, o)
+	match role_of(g, o):
+		Role.NONE:
+			set_role(g, o, Role.PLANT)
+		Role.PREDATOR:
+			if rng.randf() < lone_chance:
+				set_role(g, o, Role.LONE_HUNTER)
 
 
 ## Whether a role lives by hunting (lone hunters are predators too).

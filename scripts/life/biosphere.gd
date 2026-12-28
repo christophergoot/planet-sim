@@ -68,8 +68,8 @@ const HAZARD_BATCH_S := 0.1         ## of this many real seconds
 ## Log line for the first species with each role.
 const ROLE_EVENTS := {
 	Genome.Role.PLANT: "The first plant: the body of %s lives on sunlight, and so will all its descendants.",
-	Genome.Role.PREY: "The first prey animal: the body of %s grazes on plants and microbes.",
-	Genome.Role.PREDATOR: "The first predator: the body of %s hunts other animals.",
+	Genome.Role.PREY: "The first eater: the cells of %s swallow mats and other microbes. They are prey, and so will all their descendants be.",
+	Genome.Role.PREDATOR: "The first predator: %s hunts other eaters, and so will all its descendants.",
 	Genome.Role.LONE_HUNTER: "The first lone hunter: %s is a predator that lives alone, bigger and stronger than the others.",
 }
 const MIN_SHARE := 3          ## Evolution gets at least 1 / this of its budget, whatever the disasters take
@@ -915,8 +915,9 @@ static func _ppm_text(v: float) -> String:
 
 
 ## Rare: a complex cell gives up making its own food and lives by engulfing its
-## neighbours, founding the eaters (grazers first; hunters and animals evolve from
-## them). Small steps cannot get there: half an eater does worse than either way of life.
+## neighbours. From then on it is a predator, if it eats other eaters, or prey, if it eats
+## mats and other microbes; animals evolve from both. Small steps cannot get there:
+## half an eater does worse than either way of life.
 func _try_engulfing() -> void:
 	if year < _next_engulf_year:
 		return
@@ -925,9 +926,12 @@ func _try_engulfing() -> void:
 	_next_engulf_year = year + 1.0e6
 	if rng.randf() >= _chance(bio.engulfing_chance_per_myr, goes):
 		return
+	var role := Genome.pick_eater_role(rng, _predator_chance())
 	var hosts := PackedInt32Array()
 	for i in slot_species.size():
 		if slot_species[i] >= 0 and slot_biomass[i] >= bio.engulfing_min_biomass:
+			if role == Genome.Role.PREDATOR and _prey[i / slots] <= 0.0:
+				continue   # Nothing to hunt here
 			var ho := i * G
 			if slot_genome[ho + Genome.EUKARYOTE] >= bio.engulfing_host_eukaryote \
 					and slot_genome[ho + Genome.PLASTID] <= 0.5 \
@@ -942,18 +946,18 @@ func _try_engulfing() -> void:
 	var o := target * G
 	Genome.copy(slot_genome, h * G, slot_genome, o)
 	slot_genome[o + Genome.HETERO] = 0.9
-	slot_genome[o + Genome.CHEMO] = 0.0
-	slot_genome[o + Genome.PHOTO] = 0.0
-	slot_genome[o + Genome.OXYGENIC] = 0.0
-	slot_genome[o + Genome.DIET] = 0.05
+	Genome.set_role(slot_genome, o, role)
 	var id := reg.add(slot_species[h], year, slot_genome, o, rng)
 	_record_birth(id, h / slots)
 	slot_species[target] = id
 	slot_biomass[target] = minf(slot_biomass[h] * 0.5, 0.05)
 	_count_newcomer(id, slot_biomass[target])
-	if not _milestones.has("eaters"):
-		_milestones["eaters"] = true
-		_events.append("The first eater: a complex cell stopped making its own food and lives by swallowing others (%s)." % reg.name_of(id))
+
+
+## The chance that a cell that starts to eat becomes a predator. The first eaters are
+## always prey: no predators until a prey species has lived.
+func _predator_chance() -> float:
+	return bio.eater_predator_chance if _milestones.has("role%d" % Genome.Role.PREY) else 0.0
 
 
 ## The most abundant living animal with a body and limbs, or -1.
@@ -1084,7 +1088,7 @@ func _try_endosymbiosis() -> void:
 			if gn[ho + Genome.EUKARYOTE] < bio.endosymbiosis_host_eukaryote \
 					or gn[ho + Genome.AEROBIC] < bio.endosymbiosis_host_aerobic \
 					or gn[ho + Genome.PLASTID] > 0.5 \
-					or Genome.role_of(gn, ho) != Genome.Role.NONE:   # Animals stay animals
+					or Genome.role_of(gn, ho) != Genome.Role.NONE:   # Eaters stay eaters
 				continue
 			for u in K:
 				var m := base + u
@@ -1334,8 +1338,9 @@ func _grow(t0: int, t1: int) -> void:
 	# (a pure random walk) splits off three times too many species, 0 too few.
 	var mut_size: float = bio.mutation_size * pow(_stretch, 0.3)
 	var stick_p: float = _chance(bio.sticky_chance, _stretch) if can_stick() else 0.0
-	# The first animal is always prey: no predators until a prey species has lived.
-	var predator_p: float = bio.animal_predator_chance if _milestones.has("role%d" % Genome.Role.PREY) else 0.0
+	var predator_p := _predator_chance()
+	# The first animal is always prey: predators stay single cells until one has lived.
+	var hunter_bodies: bool = _milestones.has("prey_body")
 	var f_out := minf(f, FULL_DETAIL_TICKS)   # Beyond this whole populations would leave home
 	var hops := roundi(_stretch)
 
@@ -1620,9 +1625,12 @@ func _grow(t0: int, t1: int) -> void:
 				if target >= 0:
 					Genome.copy(gn, o, gn, target * G)
 					Genome.mutate(gn, target * G, rng, mut_size)
-					if stick_p > 0.0 and gn[o + Genome.STICKY] < 0.5 and rng.randf() < stick_p:
-						Genome.stick(gn, target * G)   # Its cells no longer part: the start of a body
-						Genome.set_role(gn, target * G, Genome.pick_role(rng, bio.body_plant_chance, predator_p, bio.lone_hunter_chance))
+					if Genome.starts_eating(gn, target * G):
+						Genome.set_role(gn, target * G, Genome.pick_eater_role(rng, predator_p if graze_m > 0.0 else 0.0))
+					if stick_p > 0.0 and gn[o + Genome.STICKY] < 0.5 and rng.randf() < stick_p \
+							and (hunter_bodies or not Genome.is_predator(Genome.role_of(gn, target * G))):
+						# Its cells no longer part: the start of a body
+						Genome.form_body(gn, target * G, rng, bio.lone_hunter_chance)
 					if eat_s[s] > 0.5 and gn[target * G + Genome.BODY_SIZE] > plan_size and rng.randf() < plan_jump:
 						# A new body plan in one step (a front end, segments or limbs); selection decides.
 						var part: int = BODY_PLAN[rng.randi() % BODY_PLAN.size()]
@@ -1643,6 +1651,8 @@ func _grow(t0: int, t1: int) -> void:
 				else:
 					# No room: the mutation spreads through the whole population (drift).
 					Genome.mutate(gn, o, rng, mut_size * 0.3)
+					if Genome.starts_eating(gn, o):
+						Genome.set_role(gn, o, Genome.pick_eater_role(rng, predator_p if graze_m > 0.0 else 0.0))
 			var out_p := disp_rate * (0.1 + 0.9 * gn[o + Genome.DISPERSAL])
 			if scaled:
 				out_p = 1.0 - pow(1.0 - out_p, f_out)
@@ -2051,6 +2061,8 @@ func _check_milestones(land_biomass: float) -> void:
 		if sticky < 0 and reg.founder_genome[o + Genome.STICKY] > 0.5:
 			sticky = id
 		var role := Genome.role_of(reg.founder_genome, o)
+		if role == Genome.Role.PREY and reg.founder_genome[o + Genome.STICKY] > 0.5:
+			_milestones["prey_body"] = true
 		if not first_role.has(role):
 			first_role[role] = id
 		if sh.y > 0.5:
