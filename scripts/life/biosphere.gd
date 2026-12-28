@@ -26,6 +26,7 @@ extends RefCounted
 ## and results don't depend on frame timing. GROW only writes its own tile and
 ## the migrant queue, so it could run tiles in parallel.
 
+const Pacer = preload("res://scripts/pacer.gd")
 const Genome = preload("res://scripts/life/genome.gd")
 const BodyFeatures = preload("res://scripts/life/body_features.gd")
 const TileGrid = preload("res://scripts/life/tile_grid.gd")
@@ -71,9 +72,10 @@ const ROLE_EVENTS := {
 	Genome.Role.PREDATOR: "The first predator: the body of %s hunts other animals.",
 	Genome.Role.LONE_HUNTER: "The first lone hunter: %s is a predator that lives alone, bigger and stronger than the others.",
 }
+const MIN_SHARE := 3          ## Evolution gets at least 1 / this of its budget, whatever the disasters take
 const CHUNK := 32             ## Tiles between budget checks
 
-enum Phase { IDLE, GROW, MIGRATE, MEANS, SPECIATE, CENSUS }
+enum Phase { IDLE, BEGIN, GROW, MIGRATE, MEANS, SPECIATE, CENSUS }
 
 var bio                       ## BiosphereConfig
 var grid: TileGrid
@@ -105,6 +107,7 @@ var o2_percent := 0.0         ## Oxygen in the air (% of the atmosphere), built 
 var co2_percent := 0.0        ## Carbon dioxide in the air (%), drawn down by life
 var ch4_ppm := 0.0            ## Methane in the air (ppm): methanogens and vents make it, oxygen destroys it
 var ocean_ph := 0.0           ## Surface sea pH from the carbonate system (0 = no liquid ocean)
+var pacer := Pacer.new()      ## Spreads the start of a tick (plates, climate) over frames
 var plates: Plates            ## Plate tectonics (null when disabled)
 var terrain_version := 0      ## Bumped whenever the terrain changes
 var hazards: Hazards          ## Volcanoes, impacts, quakes, landslides and weather disasters (null when disabled)
@@ -207,6 +210,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	rng.seed = hash([bio.rng_seed, planet_cfg.terrain_seed])
 	grid = TileGrid.new()
 	env = TileEnvironment.new(grid.count)
+	env.pacer = pacer
 	reg = SpeciesRegistry.new()
 	slots = clampi(bio.slots_per_tile, 1, 30)
 	var n := grid.count * slots
@@ -232,6 +236,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	_mig_genome.resize(n)
 	if bio.plates_enabled:
 		plates = Plates.new(planet_cfg, bio, terrain_elev)
+		plates.pacer = pacer
 		_next_plate_year = _plate_interval()
 		if bio.hazards_enabled:
 			hazards = Hazards.new(_cfg, plates, bio.rng_seed)
@@ -258,7 +263,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 ## New terrain (elevation per terrain vertex, km): rebuilds tile habitats.
 func set_terrain(terrain_elev: PackedFloat32Array) -> void:
 	_terrain_raw = terrain_elev
-	_apply_terrain(true)
+	await _apply_terrain(true)
 
 
 ## Builds the tiles from the stored terrain, with the sea as low as the ice sheets
@@ -274,7 +279,9 @@ func _apply_terrain(new_terrain: bool) -> void:
 		vents = plates.tile_vents(grid.count)
 	else:
 		vents = TileEnvironment.procedural_vents(grid, elev, _cfg.terrain_seed)
-	env.set_terrain(grid, elev, vents)
+	if pacer.due():
+		await pacer.resumed
+	await env.set_terrain(grid, elev, vents)
 	if new_terrain:
 		terrain_version += 1
 
@@ -296,6 +303,7 @@ func _plate_interval() -> float:
 ## at high speeds. Leave it 0 for the fixed years_per_tick (headless runs).
 ## budget_ms: real time to use, instead of the config's frame_budget_ms.
 func advance(years: float, years_per_second: float = 0.0, budget_ms: float = -1.0) -> void:
+	var started := Time.get_ticks_usec()
 	var near := 2.0 * maxf(_dt, _next_tick_years(years_per_second))
 	if hazards != null:
 		# Volcanoes, impacts and quakes happen on the planet clock, not on evolution's
@@ -303,12 +311,17 @@ func advance(years: float, years_per_second: float = 0.0, budget_ms: float = -1.
 		# In deep time there are far too many to follow one by one, so they are drawn a few
 		# times a second (fewer, heavier samples) instead of every frame, which costs as much each time.
 		_hazard_years += years
-		if years_per_second < HAZARD_BATCH_SPEED or _hazard_years >= years_per_second * HAZARD_BATCH_S:
+		# They move the ground, so they wait while a plate step is under way.
+		if (plates == null or not plates.stepping) and (years_per_second < HAZARD_BATCH_SPEED \
+				or _hazard_years >= years_per_second * HAZARD_BATCH_S):
 			hazards.step(_hazard_years, year + minf(_pending, near) + years)
 			_hazard_years = 0.0
 	var behind_before := maxf(_pending - near, 0.0)
 	_pending += years
-	var deadline := Time.get_ticks_usec() + int((budget_ms if budget_ms > 0.0 else bio.frame_budget_ms) * 1000.0)
+	var budget_us := int((budget_ms if budget_ms > 0.0 else bio.frame_budget_ms) * 1000.0)
+	# The disasters above count, but life always gets some of the frame.
+	var deadline := maxi(started + budget_us, Time.get_ticks_usec() + budget_us / MIN_SHARE)
+	pacer.deadline = deadline
 	var finished := 0
 	while true:
 		if _phase == Phase.IDLE:
@@ -367,6 +380,12 @@ func is_idle() -> bool:
 	return _phase == Phase.IDLE
 
 
+## Finishes what a tick has begun with the ground and the climate, so they can be changed or let go.
+func settle() -> void:
+	while _phase == Phase.BEGIN:
+		pacer.go_on(Pacer.NEVER)
+
+
 ## Life owes the clock only the years up to clock_year: drops any further backlog.
 func sync_to(clock_year: float) -> void:
 	_pending = maxf(clock_year - year, 0.0) + (0.0 if is_idle() else _dt)
@@ -391,7 +410,9 @@ func has_life() -> bool:
 
 # --- Tick ---------------------------------------------------------------------------
 
+## Moves the ground and the climate on to the tick's time. May take several frames (Phase.BEGIN).
 func _begin_tick() -> void:
+	_phase = Phase.BEGIN
 	tick += 1
 	year += _dt
 	_f = _dt / bio.reference_tick_years
@@ -404,7 +425,7 @@ func _begin_tick() -> void:
 	_due_hist = _boundary(2, bio.history_interval_ticks * ref)
 	var refreshed := false
 	if glacial != null:
-		refreshed = _step_glacial()
+		refreshed = await _step_glacial()
 	if plates != null and year >= _next_plate_year:
 		# A long tick can span more than the crust may move in one step (half a
 		# vertex): take it in equal sub-steps. One step when the span is short enough.
@@ -413,20 +434,27 @@ func _begin_tick() -> void:
 		if bio.plate_max_substeps > 0:
 			sub = mini(sub, bio.plate_max_substeps)
 		for _k in sub:
-			plates.step(span / sub)
+			await plates.step(span / sub)
 		_last_plate_year = year
 		_next_plate_year = year + _plate_interval()
-		set_terrain(plates.elev)
-		_refresh_environment()
+		if hazards != null:
+			await hazards.rebuild_weights()
+		if pacer.due():
+			await pacer.resumed
+		await set_terrain(plates.elev)
+		if pacer.due():
+			await pacer.resumed
+		await _refresh_environment()
 	elif due_env and not refreshed:
-		_refresh_environment()
+		await _refresh_environment()
 	if hazards != null:
-		_run_hazards()
+		await _run_hazards()
 	if reg.living.is_empty():
 		_try_origin()
 	if reg.living.is_empty():
 		if _due_hist:
 			_record_history()
+		_phase = Phase.IDLE
 		return   # Nothing to simulate: the tick is done.
 	_mig_count = 0
 	_flux_w += _f
@@ -440,11 +468,13 @@ func _run_hazards() -> void:
 	if hazards.major_change or _terrain_stale:
 		hazards.major_change = false
 		_terrain_stale = false
-		set_terrain(plates.elev)
+		await set_terrain(plates.elev)
+		if pacer.due():
+			await pacer.resumed
 	# A haze that has changed a lot since the climate was last solved needs a new solve.
 	var tau := hazards.haze_tau_life(year, _dt)
 	if absf(tau - _tau_applied) > maxf(0.03, 0.25 * _tau_applied):
-		_refresh_environment()
+		await _refresh_environment()
 
 
 ## Kills a share of the life around a place: mortality (0..1) at the centre,
@@ -598,6 +628,10 @@ func _set_phase(p: int) -> void:
 func _run_phase(deadline: int) -> void:
 	while _phase != Phase.IDLE:
 		match _phase:
+			Phase.BEGIN:
+				if pacer.due():
+					return
+				pacer.go_on(deadline)
 			Phase.GROW:
 				while _cursor < grid.count:
 					var end := mini(_cursor + CHUNK, grid.count)
@@ -656,12 +690,18 @@ func _refresh_environment() -> void:
 		# Sea level follows the ice sheets (in steps, as rebuilding the tiles isn't free).
 		if absf(glacial.sea_level_m() - _sea_applied_m) >= SEA_LEVEL_STEP_M:
 			_sea_applied_m = glacial.sea_level_m()
-			_apply_terrain(false)
+			await _apply_terrain(false)
+	if pacer.due():
+		await pacer.resumed
 	climate = Climate.solve(_cfg, _insol, _prev_t)
 	_prev_t = climate["t_global"]
 	_update_tide()
-	env.set_climate(grid, _cfg, climate, _insol, bio)
+	if pacer.due():
+		await pacer.resumed
+	await env.set_climate(grid, _cfg, climate, _insol, bio)
 	_ice_share = -1.0
+	if pacer.due():
+		await pacer.resumed
 	_update_vent_mats()
 
 
@@ -699,7 +739,7 @@ func _step_glacial() -> bool:
 	if glacial.last_onsets > 0 and bio.glacial_mortality > 0.0:
 		_glacial_stress(mini(glacial.last_onsets, 3))
 	if absf(glacial.ice - _cfg.glacial_ice) >= 0.03:
-		_refresh_environment()
+		await _refresh_environment()
 		return true
 	return false
 

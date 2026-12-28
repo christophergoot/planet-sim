@@ -47,6 +47,9 @@ func _init() -> void:
 	light.shadow_enabled = true  # Moons cast eclipse shadows
 	light.directional_shadow_max_distance = 500.0
 	light.light_energy = 1.3
+	if OS.has_feature("web"):
+		# One shadow map instead of four: the planet is drawn once for it, not four times.
+		light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(light)
 
 	var sh := Shader.new()
@@ -71,6 +74,12 @@ func configure(color: Color, angular_diameter: float, flux_ratio: float) -> void
 	var disc_size := 2.0 * DISTANCE * tan(deg_to_rad(deg) * 0.5)
 	var size := disc_size / CORE
 	_quad.size = Vector2(size, size)
+
+
+## In the browser the one shadow map is spread over what lies within `reach` of the camera.
+func fit_shadow(reach: float) -> void:
+	if light.directional_shadow_mode == DirectionalLight3D.SHADOW_ORTHOGONAL:
+		light.directional_shadow_max_distance = reach
 
 
 ## dir: unit vector from the planet towards the star.

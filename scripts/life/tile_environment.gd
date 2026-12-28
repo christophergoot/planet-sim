@@ -15,11 +15,14 @@ const Climate = preload("res://scripts/climate.gd")
 const ClimateZones = preload("res://scripts/life/climate_zones.gd")
 const PlanetConfig = preload("res://scripts/planet_config.gd")
 
+const Pacer = preload("res://scripts/pacer.gd")
+
 const LAPSE_K_PER_KM := 6.5
 const SEA_FREEZE_K := 271.2
 const SEEP_VENT := 0.04
 
 var count := 0
+var pacer := Pacer.new()               ## Spreads set_climate over frames when the owner sets a deadline
 
 # Terrain
 var elev_km := PackedFloat32Array()    ## Height above sea level (negative = sea floor)
@@ -99,6 +102,8 @@ func set_terrain(grid, elev: PackedFloat32Array, vents: PackedFloat32Array) -> v
 			v = maxf(v, SEEP_VENT)  # Weak seepage everywhere on the sea floor
 		vent[t] = v
 	ocean_fraction = float(oceans) / float(count)
+	if pacer.due():
+		await pacer.resumed
 	# Coast distance: from tiles that touch the other kind.
 	var shore := PackedByteArray()
 	shore.resize(count)
@@ -133,6 +138,8 @@ func set_climate(grid, cfg, climate: Dictionary, insol: Dictionary, bio) -> void
 	pool_soup = bio.pool_half_o2 / (bio.pool_half_o2 + o2_percent)
 
 	for t in count:
+		if t & 255 == 255 and pacer.due():
+			await pacer.resumed
 		var lat: float = grid.lat_deg[t]
 		var x := clampf((lat + 85.0) / 10.0, 0.0, 17.0)
 		var i := int(x)
@@ -176,6 +183,8 @@ func set_climate(grid, cfg, climate: Dictionary, insol: Dictionary, bio) -> void
 			moisture[t] = m
 			nutrients[t] = clampf(0.1 + 0.5 * m + 0.25 * vent[t], 0.0, 1.0) * (1.0 - 0.8 * frozen)
 			uv[t] = uv_surface
+	if pacer.due():
+		await pacer.resumed
 	var za := ClimateZones.analyze(grid, self, climate)
 	zone = za["zone"]
 	swing_k = za["swing"]

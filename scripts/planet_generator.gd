@@ -318,8 +318,9 @@ uniform float depth_km = 1.0;       // Deepest trench
 uniform float peak_km = 1.0;        // Highest mountain
 uniform float sink = 0.0;           // Display units; keeps the rough shadow caster below the ground
 uniform vec3 land_colors[8];        // Linear
-varying flat vec3 ground_color;
-varying flat vec2 lat_elev;         // Latitude (degrees) and elevation (km)
+// The same at a triangle's three corners. Not declared flat: browsers emulate that, slowly.
+varying vec3 ground_color;
+varying vec2 lat_elev;              // Latitude (degrees) and elevation (km)
 uniform float lapse_k_per_km = 6.5;
 uniform vec3 snow_color : source_color = vec3(0.93, 0.95, 0.98);
 %s

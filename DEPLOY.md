@@ -153,6 +153,18 @@ The **deploy** job publishes that artifact with `actions/deploy-pages`.
   service-worker workaround.
 - **Canvas resize policy = adaptive**: the game fills the browser window.
 
+### What the browser version does differently
+
+WebAssembly runs scripts slower and on one thread, and laptops' graphics are weaker, so on
+the web:
+
+- the planet is drawn with a quarter of the triangles (`SPLIT_WEB` in `scripts/surface_mesh.gd`),
+  one shadow map instead of four, 2x antialiasing and no depth prepass (`.web` lines in `project.godot`);
+- the 3D view has a pixel limit, and its resolution (then its shadows) steps down if frames stay
+  slow (`scripts/web_quality.gd`); panels and text stay sharp;
+- evolution gets a smaller share of each frame (`LIFE_*_WEB` in `scripts/main.gd`) and takes
+  longer ticks instead. Plate moves and climate updates are spread over frames (`scripts/pacer.gd`).
+
 ### Upgrading Godot
 
 Change `GODOT_VERSION` in the workflow, then open the project in that editor
@@ -190,6 +202,7 @@ Alternatively, with a Web export preset present, the editor's **Remote Debug /
 | Export step: "No export template found" | `GODOT_VERSION` doesn't match a real release, or the template download failed. Check the "Download Godot" step log. |
 | Export step: preset "Web" not found | `export_presets.cfg` must be committed (it is not git-ignored in this repo). |
 | Page shows "The following features required to run Godot projects on the Web are missing: Cross Origin Isolation / SharedArrayBuffer" | Thread support got switched back on in the export preset. Turn **Thread Support** off in the Web preset and commit `export_presets.cfg`. |
+| Very slow, even the setup screen | The browser may be drawing without the graphics chip. In Chrome or Edge open `chrome://gpu`; if WebGL says "Software only", turn on **Settings → System → Use graphics acceleration when available** and restart the browser. |
 | Page shows WebGL 2 errors | The browser or GPU has no WebGL 2. Try a current Chrome, Firefox or Edge, or Safari 15+. |
 | Custom domain: "DNS check unsuccessful" / "improperly configured" | The `planet` CNAME must point to `christophergoot.github.io` with the Cloudflare proxy **off**. Wait for DNS to propagate, then click **Check again** or remove and re-add the domain. |
 | Custom domain: "Enforce HTTPS" stays greyed out | Certificate not issued yet. Keep the record DNS-only and wait up to 24 h. Removing and re-adding the custom domain restarts issuance. |

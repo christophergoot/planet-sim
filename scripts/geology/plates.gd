@@ -20,6 +20,7 @@ extends RefCounted
 ## arcs and fade with time; life reads them per tile.
 
 const TileGrid = preload("res://scripts/life/tile_grid.gd")
+const Pacer = preload("res://scripts/pacer.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 
 var grid: TileGrid                    ## The terrain vertices (subdivision 5)
@@ -29,6 +30,8 @@ var vertex_plate := PackedInt32Array()
 var plate_count := 0
 var version := 0                      ## Bumped every step that changes the terrain
 var steps := 0
+var stepping := false                 ## A step has started and isn't finished (see pacer)
+var pacer := Pacer.new()              ## Spreads a step over frames when the owner sets a deadline
 var last_collisions := 0              ## Convergent vertices in the last step (debug)
 var last_ridges := 0
 var convergence := PackedFloat32Array()  ## Closing speed (m/yr) of the plates at each vertex in the last step; 0 elsewhere
@@ -132,9 +135,12 @@ func max_step_years() -> float:
 	return 0.5 * spacing / maxf(w, 1.0e-20)
 
 
-## Advances the plates by dt years.
+## Advances the plates by dt years. With a pacer that has a deadline it may take several
+## frames (`stepping` until done); the terrain in `elev` changes only at the end.
 func step(dt: float) -> void:
+	stepping = true
 	var n := grid.count
+	var elev := self.elev.duplicate()
 	var ns := grid.nbr_start
 	var nb := grid.nbr
 	var dirs := grid.dirs
@@ -155,6 +161,8 @@ func step(dt: float) -> void:
 	var nxt := _p_next
 	var head := _head
 	for k in pos.size():
+		if k & 511 == 511 and pacer.due():
+			await pacer.resumed
 		var p := plate[k]
 		if p < 0:
 			continue
@@ -193,6 +201,8 @@ func step(dt: float) -> void:
 	var pe := _p_elev
 	var pc := _p_cont
 	for v in n:
+		if v & 511 == 511 and pacer.due():
+			await pacer.resumed
 		var k := head[v]
 		if k < 0:
 			gaps.append(v)
@@ -239,6 +249,8 @@ func step(dt: float) -> void:
 		elev[v] = pe[win]
 		vertex_plate[v] = wp
 
+	if pacer.due():
+		await pacer.resumed
 	# Gaps: new ridge crust between plates, or a filled hole inside one.
 	var ridge_e: float = -_depth * bio.ridge_depth_fraction
 	for v in gaps:
@@ -276,6 +288,8 @@ func step(dt: float) -> void:
 	# Mountain building: each convergent vertex rises, and its neighbours by
 	# half as much, so collisions raise belts rather than single peaks.
 	for v in n:
+		if v & 511 == 511 and pacer.due():
+			await pacer.resumed
 		var up := uplift[v]
 		if up <= 0.0:
 			continue
@@ -291,6 +305,8 @@ func step(dt: float) -> void:
 	var erode := 1.0 - exp(-bio.erosion_per_myr * myr)
 	var infill := 1.0 - exp(-IMPACT_INFILL_PER_MYR * myr)
 	for k in pe.size():
+		if k & 511 == 511 and pacer.due():
+			await pacer.resumed
 		if plate[k] < 0:
 			continue
 		if pc[k] == 0:
@@ -307,6 +323,8 @@ func step(dt: float) -> void:
 	var slump := 1.0 - exp(-bio.slope_smoothing_per_myr * myr)
 	var smoothed := elev.duplicate()
 	for v in n:
+		if v & 511 == 511 and pacer.due():
+			await pacer.resumed
 		var e := elev[v]
 		if e <= 0.0:
 			continue
@@ -318,20 +336,26 @@ func step(dt: float) -> void:
 		var mean := sum / cnt
 		if e > mean:
 			smoothed[v] = e + (mean - e) * slump
+	if pacer.due():
+		await pacer.resumed
 	for v in n:
 		var d := smoothed[v] - elev[v]
 		if d != 0.0:
 			elev[v] = smoothed[v]
 			pe[head[v]] += d
 
-	_solve_sea_level()
+	if pacer.due():
+		await pacer.resumed
+	_solve_sea_level(elev)
+	self.elev = elev
 	steps += 1
 	version += 1
+	stepping = false
 
 
 ## Shifts all crust so exactly the planet's share of vertices is below sea level.
 ## A planet with no water keeps all its ground above it, an ocean planet all below.
-func _solve_sea_level() -> void:
+func _solve_sea_level(elev: PackedFloat32Array) -> void:
 	var n := grid.count
 	if _water <= 0.0 or _water >= 1.0:
 		for v in n:
