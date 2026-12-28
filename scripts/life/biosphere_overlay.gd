@@ -34,7 +34,6 @@ var texture: ImageTexture
 var _texel_tile := PackedInt32Array()
 var _img: Image
 var _tile_rgba := PackedByteArray()
-var _data := PackedByteArray()
 var _steady := SteadyLife.new()     ## Life as shown: without the blinking of small populations
 var _steady_for := []               ## Biosphere and filter it was taken from
 var _steady_at := -99.0             ## Clock at its last update
@@ -50,7 +49,6 @@ func _init(grid) -> void:
 			var d := Vector3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon))
 			_texel_tile[y * W + x] = grid.nearest(d)
 	_tile_rgba.resize(grid.count * 4)
-	_data.resize(W * H * 4)
 	_img = Image.create(W, H, false, Image.FORMAT_RGBA8)
 	texture = ImageTexture.create_from_image(_img)
 
@@ -103,17 +101,15 @@ func update(biosphere, mode: int, limbs_only: bool, clock: float) -> void:
 				_put(t, ClimateZones.zone_color(zones[t]), 0.75)
 	if ease_in:
 		_ease_from(before)
-	var tr := _tile_rgba
-	var data := _data
+	if _tile_rgba == before:
+		return
+	var tr := _tile_rgba.to_int32_array()   # A whole colour at a time
+	var data := PackedInt32Array()
+	data.resize(W * H)
 	var tt := _texel_tile
 	for p in tt.size():
-		var s := tt[p] * 4
-		var d := p * 4
-		data[d] = tr[s]
-		data[d + 1] = tr[s + 1]
-		data[d + 2] = tr[s + 2]
-		data[d + 3] = tr[s + 3]
-	_img.set_data(W, H, false, Image.FORMAT_RGBA8, data)
+		data[p] = tr[tt[p]]
+	_img.set_data(W, H, false, Image.FORMAT_RGBA8, data.to_byte_array())
 	texture.update(_img)
 
 

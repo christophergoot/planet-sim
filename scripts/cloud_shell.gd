@@ -77,13 +77,13 @@ void fragment() {
 	vec3 q = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
 
 	// Cloud banks, stretched along the wind.
-	float n = fbm(q * vec3(5.0, 8.0, 5.0));
+	float n = cover > 0.0 ? fbm(q * vec3(5.0, 8.0, 5.0)) : 0.0;
 	float edge = 1.0 - cover;
 	float cloud = smoothstep(edge - 0.02, edge + 0.22, n + 0.12);
 	cloud *= smoothstep(0.0, 0.12, cover);
 
 	// Storm cells: big swirls, a few hundred km across.
-	float cell = fbm(q * 3.2 + vec3(2.0));
+	float cell = storm > 0.0 ? fbm(q * 3.2 + vec3(2.0)) : 0.0;
 	float cell_mask = smoothstep(0.46, 0.60, cell) * storm;
 	cloud = max(cloud, cell_mask);
 
@@ -101,9 +101,12 @@ void fragment() {
 	// Rain: thin streaks falling under the storm cell, easier to see near the limb.
 	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float limb = 1.0 - ndv;
-	vec3 sp = q * 260.0;
-	float streak = vnoise(vec3(sp.x, sp.y * 0.12 + clock * 2.4 * (1.0 - 0.5 * snow), sp.z));
-	streak = smoothstep(0.78, 0.95, streak);
+	float streak = 0.0;
+	if (cell_mask > 0.0) {
+		vec3 sp = q * 260.0;
+		streak = vnoise(vec3(sp.x, sp.y * 0.12 + clock * 2.4 * (1.0 - 0.5 * snow), sp.z));
+		streak = smoothstep(0.78, 0.95, streak);
+	}
 	float rain = streak * cell_mask * (0.25 + 0.75 * limb);
 	col = mix(col, mix(vec3(0.62, 0.70, 0.85), vec3(1.0), snow) * max(lit, 0.2), rain * 0.8);
 

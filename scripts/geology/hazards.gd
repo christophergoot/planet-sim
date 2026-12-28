@@ -119,6 +119,7 @@ var _hot_dirs := PackedVector3Array()
 var _haze: Array = []                 ## {"t","area","decay"}: haze events (area = optical depth x years), for the display
 var _haze_life: Array = []            ## The same events, for the life simulation (consumed tick by tick)
 var _w_steps := -1
+var _weighing := false                ## rebuild_weights() has started and isn't finished
 var _cum_vent := PackedFloat32Array()
 var _cum_conv := PackedFloat32Array()
 var _cum_slide := PackedFloat32Array()
@@ -152,7 +153,7 @@ func _init(planet_cfg, plates_model: Plates, seed_value: int) -> void:
 	climate = ClimateHazards.new(self, planet_cfg, seed_value)
 	for i in HOTSPOTS:
 		_hot_dirs.append(Vector3(_rng.randfn(), _rng.randfn(), _rng.randfn()).normalized())
-	_rebuild_weights()
+	rebuild_weights()
 	_ref_vent = maxf(_cum_vent[_cum_vent.size() - 1], 1.0e-6)   # Earth-like activity = the start
 	_ref_conv = maxf(_cum_conv[_cum_conv.size() - 1], 1.0e-6)
 	_ref_slide = maxf(_cum_slide[_cum_slide.size() - 1], 1.0e-6)
@@ -167,8 +168,8 @@ func _init(planet_cfg, plates_model: Plates, seed_value: int) -> void:
 func step(dt_years: float, now: float) -> void:
 	_year = now
 	_step_dt = dt_years
-	if plates.steps != _w_steps:
-		_rebuild_weights()
+	if plates.steps != _w_steps and not _weighing:
+		rebuild_weights()
 	var scale := rate_mult * _area_ratio
 	if scale <= 0.0 or dt_years <= 0.0:
 		return
@@ -771,21 +772,25 @@ func take_co2() -> float:
 	return c
 
 
-func _rebuild_weights() -> void:
+## Where the plates now make each kind of disaster likely. Can take several frames (see
+## Plates.pacer): the old weights stay in use until the new ones are done.
+func rebuild_weights() -> void:
+	_weighing = true
 	_w_steps = plates.steps
 	var n := _grid.count
-	_cum_vent.resize(n)
-	_cum_conv.resize(n)
-	_cum_slide.resize(n)
+	var cum_vent := PackedFloat32Array()
+	var cum_conv := PackedFloat32Array()
+	cum_vent.resize(n)
+	cum_conv.resize(n)
 	var sv := 0.0
 	var sc := 0.0
 	var cmax := 1.0e-6
 	for v in n:
 		var e := plates.vent[v]
 		sv += e * sqrt(e)
-		_cum_vent[v] = sv
+		cum_vent[v] = sv
 		sc += plates.convergence[v]
-		_cum_conv[v] = sc
+		cum_conv[v] = sc
 		cmax = maxf(cmax, plates.convergence[v])
 	# Slopes fail where the ground drops steeply to a neighbour, most where plates shake it.
 	# Relief changes slowly: redo this (the costly part) only every few plate steps.
@@ -794,14 +799,22 @@ func _rebuild_weights() -> void:
 		ss = _cum_slide[n - 1]
 	else:
 		_slide_steps = plates.steps
+		var cum_slide := PackedFloat32Array()
+		cum_slide.resize(n)
 		for v in n:
+			if v & 511 == 511 and plates.pacer.due():
+				await plates.pacer.resumed
 			var drop := 0.0
 			var ev: float = plates.elev[v]
 			for k in range(_grid.nbr_start[v], _grid.nbr_start[v + 1]):
 				drop = maxf(drop, ev - plates.elev[_grid.nbr[k]])
 			if drop > 0.0:
 				ss += drop * sqrt(drop) * (0.3 + plates.convergence[v] / cmax)
-			_cum_slide[v] = ss
+			cum_slide[v] = ss
+		_cum_slide = cum_slide
+	_cum_vent = cum_vent
+	_cum_conv = cum_conv
+	_weighing = false
 	if _ref_ready:
 		_act_vent = clampf(sv / _ref_vent, 0.2, 3.0)
 		_act_conv = clampf(sc / _ref_conv, 0.2, 3.0)

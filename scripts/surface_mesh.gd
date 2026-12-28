@@ -12,6 +12,7 @@ extends RefCounted
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 
 const SPLIT := 4                ## Small triangles along each edge of a cell: 16 per cell, 327,680 in all
+const SPLIT_WEB := 2            ## In the browser: 81,920 in all (WebGL redraws them all every frame)
 const TEX_WIDTH := 128          ## The shaders find vertex i at (i % width, i / width)
 const DETAIL_FREQ := 22.0       ## Bumps of the added detail: about as wide as a cell
 const DETAIL_SEED := 7717
@@ -49,6 +50,7 @@ static func glsl() -> String:
 
 ## The unit sphere with every cell cut into split x split triangles. Takes a moment
 ## (about 0.3 s at SPLIT), so build it once and share it.
+## split: must divide SPLIT * 3, the unit the weights are packed in.
 static func build(split := SPLIT) -> ArrayMesh:
 	var ico := PlanetGenerator.icosphere(PlanetGenerator.PLANET_SUBDIV)
 	var unit: PackedVector3Array = ico["verts"]

@@ -25,8 +25,9 @@ uniform float tide_amp[%d];
 uniform bool has_wave = false;
 uniform float wave_tint_full = 1.0;
 uniform highp sampler2D wave_tex : filter_nearest, repeat_disable;
-varying flat vec2 wave_tint;  // Crest, trough
-varying flat float latitude;  // Degrees
+// The same at a triangle's three corners. Not declared flat: browsers emulate that, slowly.
+varying vec2 wave_tint;       // Crest, trough
+varying float latitude;       // Degrees
 %s
 %s
 %s

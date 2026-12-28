@@ -20,6 +20,7 @@ const Weather = preload("res://scripts/weather.gd")
 const CloudShell = preload("res://scripts/cloud_shell.gd")
 const SunBody = preload("res://scripts/sun_body.gd")
 const AtmosphereShell = preload("res://scripts/atmosphere_shell.gd")
+const WebQuality = preload("res://scripts/web_quality.gd")
 const Biosphere = preload("res://scripts/life/biosphere.gd")
 const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
 const Hazards = preload("res://scripts/geology/hazards.gd")
@@ -54,12 +55,20 @@ const DRAG_SENSITIVITY := 0.005    ## Radians of view rotation per pixel dragged
 const START_SUN_LONGITUDE_DEG := -20.0
 
 const LIFE_SLOW_FRAME_S := 0.037       ## Frames longer than this (under ~27 fps) don't get more evolution
+## Evolution's share of a frame in the browser, normally and while it catches up: the page can't
+## respond while it runs, and scripts are slower there. Ticks get longer instead. Where frames
+## are long anyway it gets a share of them, or life would hardly move.
+const LIFE_BUDGET_WEB_MS := 7.0
+const LIFE_CATCH_UP_WEB_MS := 11.0
+const LIFE_SHARE_WEB := 0.25
+const LIFE_MAX_WEB_MS := 20.0
 const LIFE_LAG_NOTE_YR := 1.0e7        ## Say so when life is this far behind the clock (or 2%),
 const LIFE_LAG_NOTE_S := 3.0           ## and more than this many seconds of viewing at the current speed
 
 ## "Skip to creatures with limbs": evolution sets the pace of the clock, in long ticks.
 const SKIP_AHEAD_YR := 1.0e7           ## Years evolution is given at a time (ticks are half of it or less)
 const SKIP_BUDGET_MS := 80.0           ## Evolution's share of each frame
+const SKIP_BUDGET_WEB_MS := 40.0       ## ... in the browser: this, or 60% of a longer frame
 const SKIP_HELP_S := 45.0              ## Real seconds before evolution is helped to limbs
 const SKIP_GIVE_UP_S := 240.0          ## ... and before a planet where nothing lives is given up
 
@@ -224,7 +233,7 @@ func _ready() -> void:
 	add_child(_planet_pivot)
 	_planet_mesh = MeshInstance3D.new()
 	_planet_mat = PlanetGenerator.planet_material(SurfaceMesh.glsl())
-	_planet_mesh.mesh = SurfaceMesh.build()
+	_planet_mesh.mesh = SurfaceMesh.build(SurfaceMesh.SPLIT_WEB if OS.has_feature("web") else SurfaceMesh.SPLIT)
 	_planet_mesh.material_override = _planet_mat
 	_planet_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_planet_pivot.add_child(_planet_mesh)
@@ -308,6 +317,12 @@ func _ready() -> void:
 	_life_panel.species_view_requested.connect(_show_species_2d)
 
 	get_viewport().size_changed.connect(_update_camera)
+	if OS.has_feature("web"):
+		add_child(WebQuality.new(_sun.light))
+	# The 2D views cover the globe: don't draw it underneath.
+	_flat_view.visibility_changed.connect(func() -> void:
+		get_viewport().disable_3d = _flat_view.visible
+		_update_life_view())
 	_regenerate_planet()
 
 
@@ -330,7 +345,8 @@ func _process(delta: float) -> void:
 			var speed := _time_scale / PlanetConfig.YEAR_S
 			if _skipping:
 				# The clock goes as far as life gets, instead of life following the clock.
-				_biosphere.advance(maxf(SKIP_AHEAD_YR - _biosphere.lag_years(), 0.0), speed, SKIP_BUDGET_MS)
+				_biosphere.advance(maxf(SKIP_AHEAD_YR - _biosphere.lag_years(), 0.0), speed,
+						clampf(delta * 600.0, SKIP_BUDGET_WEB_MS, SKIP_BUDGET_MS) if OS.has_feature("web") else SKIP_BUDGET_MS)
 				dt_sim = maxf(_biosphere.year * PlanetConfig.YEAR_S - _sim_time, 0.0)
 			else:
 				_biosphere.advance(dt_sim / PlanetConfig.YEAR_S, speed, _life_budget(delta, speed))
@@ -382,14 +398,18 @@ func _process(delta: float) -> void:
 ## but only as long as frames stay short. One slow frame is ignored (some steps of a
 ## tick can't be split), two in a row lower the budget.
 func _life_budget(delta: float, years_per_s: float) -> float:
+	var web := OS.has_feature("web")
 	var base: float = _bio_cfg.frame_budget_ms
+	if web:
+		base = clampf(delta * 1000.0 * LIFE_SHARE_WEB, LIFE_BUDGET_WEB_MS, LIFE_MAX_WEB_MS)
+	var most: float = LIFE_CATCH_UP_WEB_MS if web else _bio_cfg.catch_up_budget_ms
 	var slow := delta > LIFE_SLOW_FRAME_S
 	if not _biosphere.is_catching_up(years_per_s):
 		_life_ms = base
 	elif slow and _was_slow:
 		_life_ms = maxf(_life_ms - 4.0, base)
 	elif not slow:
-		_life_ms = clampf(_life_ms + 0.25, base, maxf(_bio_cfg.catch_up_budget_ms, base))
+		_life_ms = clampf(_life_ms + 0.25, base, maxf(most, base))
 	_was_slow = slow
 	return _life_ms
 
@@ -832,6 +852,8 @@ func _stop_life() -> void:
 	if _flat_view != null:
 		_flat_view.close()
 	_end_tsunami(true)
+	if _biosphere != null:
+		_biosphere.settle()
 	_biosphere = null
 	_index_view.set_biosphere(null)
 	for p in _playing:
@@ -898,7 +920,7 @@ func _update_life_view() -> void:
 		return
 	var mode := _life_panel.overlay_mode()
 	var mix := 0.0 if mode == BiosphereOverlay.Mode.OFF else 1.0
-	if mix > 0.0:
+	if mix > 0.0 and not _flat_view.visible:   # (it hides the globe)
 		_overlay.update(_biosphere, mode, _life_panel.limbs_only(), _view_clock)
 	for mat in [_planet_mat, _ocean.shader_material]:
 		mat.set_shader_parameter("life_mix", mix)
@@ -961,6 +983,7 @@ func _fire_hazard(screen: Vector2) -> void:
 	var dir := _dir_under(screen)
 	if dir == Vector3.ZERO or _biosphere == null or _biosphere.hazards == null:
 		return
+	_biosphere.settle()   # The ground must not be half way through a plate step
 	var hz = _biosphere.hazards
 	hz.clock_year = _sim_time / PlanetConfig.YEAR_S
 	var level: int = _hazard_armed["level"]
@@ -1172,6 +1195,7 @@ func _update_camera() -> void:
 	if _follow:
 		b = Basis(Vector3.UP, _spin_angle) * b
 	_camera.transform = Transform3D(b, b.z * dist)
+	_sun.fit_shadow(dist + _vis_radius())
 	# Shift the view so the planet is centred between the panels.
 	var view_size := get_viewport().get_visible_rect().size
 	if view_size.x > 0.0 and view_size.y > 0.0:
