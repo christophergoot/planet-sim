@@ -5,6 +5,8 @@ extends SceneTree
 ## Saves <out>_sea.png, _close.png, _land.png and _cell.png; exits 1 if a check fails.
 
 const AnimalSheet = preload("res://tools/animal_sheet.gd")
+const AnimalArt = preload("res://scripts/life/animal_art.gd")
+const Genome = preload("res://scripts/life/genome.gd")
 
 var _main: Node
 var _frames := 0
@@ -30,10 +32,12 @@ func _process(_delta: float) -> bool:
 			_main._set_speed(1.0)
 		8:
 			_main._panel.visible = false
-			_stock(true, [[1, 2], [2, 2], [3, 2], [4, 2], [5, 2], [3, 1]])
+			_stock(true, [[1, 2], [2, 2], [3, 2], [4, 2], [4, 2, Genome.Role.LONE_HUNTER], [3, 1]])
 		50:
 			_shot("sea")
 			_check(v._hits.size() > 0, "creatures are drawn")
+			_check(v._orgs.filter(func(o: Array) -> bool: return AnimalArt.is_lone(_main._biosphere.reg, o[0])).size() == 1,
+					"exactly one lone hunter")
 			_click(_front(v))
 		54:
 			_check(v.close_up_species >= 0, "a click on a creature opens the close-up")
@@ -57,7 +61,8 @@ func _process(_delta: float) -> bool:
 	return false
 
 
-## Fills a sea or land cell with one species per [body-scale tier, trophic mode].
+## Fills a sea or land cell with one species per [body-scale tier, trophic mode]
+## or [tier, mode, Genome.Role].
 func _stock(sea: bool, kinds: Array) -> void:
 	var b = _main._biosphere
 	var cell := -1
@@ -70,7 +75,8 @@ func _stock(sea: bool, kinds: Array) -> void:
 		var i: int = cell * b.slots + k
 		b.slot_species[i] = -1
 		if k < kinds.size():
-			var id: int = AnimalSheet.make(b.reg, _rng, kinds[k][0], kinds[k][1], 0.1 if sea else 0.7)
+			var id: int = AnimalSheet.make(b.reg, _rng, kinds[k][0], kinds[k][1], 0.1 if sea else 0.7,
+					kinds[k][2] if kinds[k].size() > 2 else Genome.Role.PREY)
 			b.slot_species[i] = id
 			b.slot_biomass[i] = 0.2
 	var v = _main._flat_view

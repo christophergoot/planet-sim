@@ -64,6 +64,13 @@ const VENT_MAT_FADE_YEARS := 15000.0
 const SHARE_MEMORY := 0.97     ## Per frame: how slowly the measured share of years lived forgets
 const HAZARD_BATCH_SPEED := 1.0e5   ## Clock speed (years a second) from which disasters are drawn in batches
 const HAZARD_BATCH_S := 0.1         ## of this many real seconds
+## Log line for the first species with each role.
+const ROLE_EVENTS := {
+	Genome.Role.PLANT: "The first plant: the body of %s lives on sunlight, and so will all its descendants.",
+	Genome.Role.PREY: "The first prey animal: the body of %s grazes on plants and microbes.",
+	Genome.Role.PREDATOR: "The first predator: the body of %s hunts other animals.",
+	Genome.Role.LONE_HUNTER: "The first lone hunter: %s is a predator that lives alone, bigger and stronger than the others.",
+}
 const CHUNK := 32             ## Tiles between budget checks
 
 enum Phase { IDLE, GROW, MIGRATE, MEANS, SPECIATE, CENSUS }
@@ -150,6 +157,7 @@ var _spec_quota := INF        ## Most species this pass may split off
 # Atmosphere: per-slot scratch for photosynthetic flux, flux accumulated since
 # the last atmosphere update, and the budget state.
 var _oxy := PackedFloat32Array()     ## Oxygen released per unit biomass, per slot
+var _prey := PackedFloat32Array()    ## Grazer biomass per tile when it was last grown: what predators track
 var _plantness := PackedFloat32Array()  ## 1 for chloroplast bearers on land, per slot
 var _flux_oxy := 0.0
 var _flux_plant := 0.0
@@ -207,6 +215,7 @@ func _init(planet_cfg, bio_cfg, terrain_elev: PackedFloat32Array) -> void:
 	slot_biomass.resize(n)
 	_hit_mark.resize(grid.count)
 	vent_mat.resize(grid.count)
+	_prey.resize(grid.count)
 	slot_genome.resize(n * G)
 	_cap.resize(slots)
 	_decay.resize(slots)
@@ -934,8 +943,9 @@ func leap_to_limbs() -> int:
 				food += slot_biomass[i] * (1.0 - Genome.metabolism_shares(slot_genome, i * G).z)
 		for i in range(t * slots, (t + 1) * slots):
 			var id := slot_species[i]
-			if id < 0 or slot_genome[i * G + Genome.PLASTID] > 0.5:
-				continue
+			if id < 0 or slot_genome[i * G + Genome.PLASTID] > 0.5 \
+					or Genome.is_predator(Genome.role_of(slot_genome, i * G)):
+				continue   # Plants stay plants, and predators cannot live on this food
 			foods[i] = food
 			# Complex cells and those that already live by eating are the closest.
 			var near := 0.2 + slot_genome[i * G + Genome.EUKARYOTE] + Genome.metabolism_shares(slot_genome, i * G).z
@@ -947,7 +957,7 @@ func leap_to_limbs() -> int:
 		return -1
 	var homes: Array = []
 	for i in slot_species.size():
-		if slot_species[i] == host and foods[i] > 0.0:
+		if slot_species[i] == host and foods[i] > 0.0:   # (0 for plants and predators)
 			homes.append(i)
 	homes.sort_custom(func(a: int, b: int) -> bool: return foods[a] > foods[b])
 	var new_id := -1
@@ -963,11 +973,8 @@ func leap_to_limbs() -> int:
 		var o := target * G
 		Genome.copy(slot_genome, h * G, slot_genome, o)
 		Genome.stick(slot_genome, o)
+		Genome.set_role(slot_genome, o, Genome.Role.PREY)   # An animal that lives on the food found above
 		slot_genome[o + Genome.HETERO] = 0.9
-		slot_genome[o + Genome.CHEMO] = 0.0
-		slot_genome[o + Genome.PHOTO] = 0.0
-		slot_genome[o + Genome.OXYGENIC] = 0.0
-		slot_genome[o + Genome.DIET] = 0.05
 		slot_genome[o + Genome.EUKARYOTE] = maxf(slot_genome[o + Genome.EUKARYOTE], 0.8)
 		slot_genome[o + Genome.BODY_SIZE] = 0.72
 		slot_genome[o + Genome.SYMMETRY] = 0.9
@@ -1036,7 +1043,8 @@ func _try_endosymbiosis() -> void:
 			var ho := h * G
 			if gn[ho + Genome.EUKARYOTE] < bio.endosymbiosis_host_eukaryote \
 					or gn[ho + Genome.AEROBIC] < bio.endosymbiosis_host_aerobic \
-					or gn[ho + Genome.PLASTID] > 0.5:
+					or gn[ho + Genome.PLASTID] > 0.5 \
+					or Genome.role_of(gn, ho) != Genome.Role.NONE:   # Animals stay animals
 				continue
 			for u in K:
 				var m := base + u
@@ -1044,7 +1052,7 @@ func _try_endosymbiosis() -> void:
 					continue
 				var mo := m * G
 				if gn[mo + Genome.OXYGENIC] > 0.5 and gn[mo + Genome.PHOTO] > bio.photo_threshold \
-						and gn[mo + Genome.EUKARYOTE] < 0.5:
+						and gn[mo + Genome.EUKARYOTE] < 0.5 and gn[mo + Genome.STICKY] < 0.5:
 					cands.append(h)
 					cands.append(m)
 					break
@@ -1234,6 +1242,11 @@ func _grow(t0: int, t1: int) -> void:
 	var h_size: float = bio.hetero_size_bonus
 	var h_mob: float = bio.hetero_mobility_bonus
 	var h_rare: float = bio.eater_rarity
+	var cunning: float = 1.0 + bio.predator_cunning
+	var tracking: float = bio.predator_tracking
+	var lone_power: float = bio.lone_hunter_strength
+	var lone_food: float = 1.0 / bio.lone_hunter_appetite
+	var prey := _prey
 	var plan_jump: float = bio.body_plan_jump
 	var plan_size: float = SpeciesTraits.THR["scale"][SpeciesTraits.MULTICELLULAR - 1]
 	var plan_sym: float = SpeciesTraits.THR["symmetry"][0]
@@ -1291,6 +1304,7 @@ func _grow(t0: int, t1: int) -> void:
 			if sp[base + s] >= 0:
 				occupied += 1
 		if occupied == 0:
+			prey[t] = 0.0
 			continue
 		var T := e_temp[t]
 		var M := e_moist[t] * (1.0 - d_stress * e_dry[t])
@@ -1325,6 +1339,7 @@ func _grow(t0: int, t1: int) -> void:
 			meat += fb * es
 			graze_m += fb * es * (1.0 - fd)
 			hunt_m += fb * es * fd
+		prey[t] = graze_m
 		# Pass A: fitness -> capacity, growth rate, competitive weight, niche position.
 		for s in K:
 			var i := base + s
@@ -1337,7 +1352,11 @@ func _grow(t0: int, t1: int) -> void:
 			var t_w := 2.0 + 28.0 * g_ttol
 			# Body plan and features do nothing for microbes and fade in as bodies get
 			# big. Most life is microbes, so all of it is skipped while the gate is shut.
-			var gate := smoothstep(gate_lo, gate_hi, gn[o + Genome.BODY_SIZE])
+			var g_body := gn[o + Genome.BODY_SIZE]
+			var lone := gn[o + Genome.ROLE] > 0.9   # A lone hunter (the highest role)
+			if lone:
+				g_body = minf(g_body + Genome.LONE_SIZE, 1.0)
+			var gate := smoothstep(gate_lo, gate_hi, g_body)
 			var body := gate > 0.0
 			var f_spk := 0.0
 			var f_wng := 0.0
@@ -1402,7 +1421,7 @@ func _grow(t0: int, t1: int) -> void:
 			var ga := gn[o + Genome.AEROBIC]
 			var g_euk := gn[o + Genome.EUKARYOTE]
 			var g_rep := gn[o + Genome.REPRO]
-			var g_size := minf(gn[o + Genome.BODY_SIZE], size_cap0 + (1.0 - size_cap0) * g_euk)
+			var g_size := minf(g_body, size_cap0 + (1.0 - size_cap0) * g_euk)
 			guard_s[s] = h_def * gate * maxf(f_shl, f_spk) if body else 0.0
 			var worth := (1.0 + a_bonus * (1.0 + euk_boost * g_euk) * ga * o2a) * (1.0 - ga * (1.0 - o2a)) \
 					* (1.0 - o2t * (1.0 - ga)) \
@@ -1429,7 +1448,9 @@ func _grow(t0: int, t1: int) -> void:
 				var chase := smoothstep(gate_lo, plan_size + 0.05, g_size)
 				var skill := h_yield * worth * (1.0 + h_size * g_size) * (1.0 + h_mob * chase * (0.6 * g_sym + 0.4 * g_limb)) \
 						* (maxf(1.0 + fx[BodyFeatures.E] + fx[BodyFeatures.H] * hetero_share, 0.05) if body else 1.0)
-				energy += es * food * skill / (1.0 + skill)
+				if Genome.is_predator(Genome.role_of(gn, o)):
+					skill *= cunning * (lone_power if lone else 1.0)
+				energy += es * food * skill / (1.0 + skill) * (lone_food if lone else 1.0)
 			# Oxygen released per unit biomass: the oxygenic share of the light energy used.
 			oxy_s[s] = (gp * LN * p_eff * g_oxy / gsum) if g_oxy > 0.5 else 0.0
 			plant_s[s] = 1.0 if (g_plast > 0.5 and e_ocean[t] == 0) else 0.0
@@ -1453,7 +1474,8 @@ func _grow(t0: int, t1: int) -> void:
 					var es := eat_s[s]
 					var lost := (1.0 - es) * graze_m / (graze_m + growers + 1.0e-6)
 					var hunters := maxf(hunt_m - bm[i] * es * diet_s[s], 0.0)
-					lost += es * hunters / (hunters + meat + 1.0e-6)
+					if not lone:   # Nothing dares to hunt a lone hunter
+						lost += es * hunters / (hunters + meat + 1.0e-6)
 					cap[s] *= 1.0 - clampf(2.0 * h_press * lost * (1.0 - guard_s[s]), 0.0, 0.95)
 			else:
 				cap[s] = 0.0
@@ -1465,6 +1487,8 @@ func _grow(t0: int, t1: int) -> void:
 						+ fx[BodyFeatures.W]
 			else:
 				r0 *= 1.0 - size_gc * g_size
+			if lone:
+				weight *= lone_power
 			if scaled:
 				# Rates are per reference tick: convert to this tick's length.
 				if cap[s] <= 1.0e-6:
@@ -1556,6 +1580,7 @@ func _grow(t0: int, t1: int) -> void:
 					Genome.mutate(gn, target * G, rng, mut_size)
 					if stick_p > 0.0 and gn[o + Genome.STICKY] < 0.5 and rng.randf() < stick_p:
 						Genome.stick(gn, target * G)   # Its cells no longer part: the start of a body
+						Genome.set_role(gn, target * G, Genome.pick_role(rng, bio.body_plant_chance, bio.animal_predator_chance, bio.lone_hunter_chance))
 					if eat_s[s] > 0.5 and gn[target * G + Genome.BODY_SIZE] > plan_size and rng.randf() < plan_jump:
 						# A new body plan in one step (a front end, segments or limbs); selection decides.
 						var part: int = BODY_PLAN[rng.randi() % BODY_PLAN.size()]
@@ -1592,9 +1617,13 @@ func _grow(t0: int, t1: int) -> void:
 						if e_hab[nb[k]] > best:
 							best = e_hab[nb[k]]
 							pick = k
-				var dest := nb[pick]
+				var hunts: bool = Genome.is_predator(Genome.role_of(gn, o)) and rng.randf() < tracking
+				var dest := _toward_prey(t, nb[pick]) if hunts else nb[pick]
 				# In a long tick migrants move on, as far as the coast lets them.
 				for _h in range(1, hops):
+					if hunts:
+						dest = _toward_prey(dest, dest)
+						continue
 					var on := nb[nb_start[dest] + rng.randi() % (nb_start[dest + 1] - nb_start[dest])]
 					if e_ocean[on] == e_ocean[dest]:
 						dest = on
@@ -1606,6 +1635,15 @@ func _grow(t0: int, t1: int) -> void:
 	_flux_oxy += flux_oxy * f
 	_flux_plant += flux_plant * f
 	_flux_meth += flux_meth * f
+
+
+## The neighbour of tile t with the most prey, or `otherwise` if none has more than that.
+func _toward_prey(t: int, otherwise: int) -> int:
+	var best := otherwise
+	for k in range(grid.nbr_start[t], grid.nbr_start[t + 1]):
+		if _prey[grid.nbr[k]] > _prey[best]:
+			best = grid.nbr[k]
+	return best
 
 
 ## Chance that something with chance p per go happens at least once in n goes.
@@ -1651,14 +1689,16 @@ func _migrate(m0: int, m1: int) -> void:
 			continue
 		var id := _mig_species[m]
 		var sticky := mg[Genome.STICKY] > 0.5
+		var role := Genome.role_of(mg, 0)
 		var base := dest * K
 		var found := -1
 		var free := -1
 		for s in K:
 			var j := base + s
 			var sj := sp[j]
-			# Lineages whose cells stick never blend with ones whose cells part.
-			if sj == id and (gn[j * G + Genome.STICKY] > 0.5) == sticky:
+			# Lineages whose cells stick never blend with ones whose cells part, nor plants,
+			# prey and predators with each other.
+			if sj == id and (gn[j * G + Genome.STICKY] > 0.5) == sticky and Genome.role_of(gn, j * G) == role:
 				found = j
 				break
 			if sj < 0 and free < 0:
@@ -1878,6 +1918,8 @@ func _merge_similar_species() -> void:
 			var ib := living[b]
 			if remap[ib] != ib:
 				continue
+			if Genome.role_of(reg.founder_genome, ia * G) != Genome.role_of(reg.founder_genome, ib * G):
+				continue   # Plants, prey and predators never become one species
 			if Genome.distance(mg, ia * G, mg, ib * G, w) < limit:
 				var keep := ia if reg.biomass[ia] >= reg.biomass[ib] else ib
 				var lose := ib if keep == ia else ia
@@ -1960,11 +2002,15 @@ func _check_milestones(land_biomass: float) -> void:
 	var land_species_bm := 0.0
 	var animal := -1
 	var sticky := -1
+	var first_role := {}   # Role -> a living species with it
 	for id in reg.living:
 		var o := id * G
 		var sh := Genome.metabolism_shares(reg.mean_genome, o)
 		if sticky < 0 and reg.founder_genome[o + Genome.STICKY] > 0.5:
 			sticky = id
+		var role := Genome.role_of(reg.founder_genome, o)
+		if not first_role.has(role):
+			first_role[role] = id
 		if sh.y > 0.5:
 			photo_bm += reg.biomass[id]
 		elif sh.z > 0.5:
@@ -1984,6 +2030,10 @@ func _check_milestones(land_biomass: float) -> void:
 	if sticky >= 0 and not _milestones.has("sticky"):
 		_milestones["sticky"] = true
 		_events.append("The first body: when the cells of %s divide, they stay stuck together." % reg.name_of(sticky))
+	for role: int in ROLE_EVENTS:
+		if first_role.has(role) and not _milestones.has("role%d" % role):
+			_milestones["role%d" % role] = true
+			_events.append(ROLE_EVENTS[role] % reg.name_of(first_role[role]))
 	if animal >= 0 and not _milestones.has("animals"):
 		_milestones["animals"] = true
 		_events.append("The first animals: %s has a many-celled body and lives by eating other life." % reg.name_of(animal))

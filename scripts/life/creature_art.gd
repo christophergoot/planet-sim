@@ -102,7 +102,7 @@ static func gene_view(reg, id: int) -> Dictionary:
 	if id * Genome.SIZE + Genome.SIZE <= reg.founder_genome.size():
 		var o := id * Genome.SIZE
 		var fg: PackedFloat32Array = reg.founder_genome
-		gv = {"size": fg[o + Genome.BODY_SIZE], "seg": fg[o + Genome.SEGMENTS],
+		gv = {"size": Genome.size_gene(fg, o), "seg": fg[o + Genome.SEGMENTS],
 				"limb": fg[o + Genome.LIMBS], "pig": fg[o + Genome.PIGMENT],
 				"spikes": fg[o + Genome.SPIKES], "wings": fg[o + Genome.WINGS],
 				"fangs": fg[o + Genome.FANGS], "neck": fg[o + Genome.NECK],

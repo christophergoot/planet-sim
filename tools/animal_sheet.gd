@@ -46,7 +46,9 @@ func _init() -> void:
 
 
 ## Adds a made-up species with the given body-scale tier and trophic mode.
-static func make(reg, rng: RandomNumberGenerator, scale: int, trophic: int, habitat := -1.0) -> int:
+## Bodies that eat are prey unless given another Genome.Role.
+static func make(reg, rng: RandomNumberGenerator, scale: int, trophic: int, habitat := -1.0,
+		role := Genome.Role.PREY) -> int:
 	var g := PackedFloat32Array()
 	g.resize(Genome.SIZE)
 	for i in Genome.SIZE:
@@ -57,6 +59,10 @@ static func make(reg, rng: RandomNumberGenerator, scale: int, trophic: int, habi
 	g[Genome.CHEMO] = 1.0 if trophic == 0 else 0.0
 	g[Genome.PHOTO] = 1.0 if trophic == 1 else 0.0
 	g[Genome.HETERO] = 1.0 if trophic == 2 else 0.0
+	g[Genome.STICKY] = 1.0 if scale > 0 else 0.0
+	g[Genome.ROLE] = 0.0
+	if scale > 0 and trophic > 0:
+		Genome.set_role(g, 0, Genome.Role.PLANT if trophic == 1 else role)
 	if habitat >= 0.0:
 		g[Genome.HABITAT_OPT] = habitat
 	if scale >= 4 and trophic == 2:
