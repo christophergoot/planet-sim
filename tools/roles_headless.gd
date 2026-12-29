@@ -1,6 +1,6 @@
 extends SceneTree
 ## Checks the roles lineages take (Genome.ROLE) while life evolves:
-##   godot --headless -s tools/roles_headless.gd [-- MYR [SEED [CUNNING TRACKING [LONE_CHANCE [STICKY_DELAY_MYR]]]]]
+##   godot --headless -s tools/roles_headless.gd [-- MYR [SEED [CUNNING TRACKING [LONE_CHANCE [STICKY_DELAY_MYR [ENGULF_CHANCE ENGULF_EUKARYOTE]]]]]]
 ## The draws follow the configured chances, every eater and every body has a role, a role's genes
 ## stay within what it allows, it never changes down a lineage (but a predator that forms a
 ## body can become a lone hunter), and the first eater and the first animal are prey.
@@ -24,6 +24,9 @@ func _init() -> void:
 		bio.predator_tracking = float(a[3])
 	if a.size() > 4:
 		bio.lone_hunter_chance = float(a[4])   # Raise it to see enough of them
+	if a.size() > 7:
+		bio.engulfing_chance_per_myr = float(a[6])   # How often cells start to eat
+		bio.engulfing_host_eukaryote = float(a[7])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1
 	var hunters := 0
