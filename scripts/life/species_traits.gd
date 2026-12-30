@@ -66,8 +66,9 @@ const SCALE_NAMES := ["single-celled", "colonial", "tiny multicellular", "small"
 const SCALE_SIZES := ["a few micrometres", "up to a millimetre", "a few millimetres", "a few centimetres",
 		"10-25 cm", "over 25 cm"]
 const TROPHIC_NAMES := ["chemosynthetic", "photosynthetic", "heterotrophic"]
-## By Genome.Role; "" = no body, or one from before roles.
+## By Genome.Role; "" = a cell that does not live by eating.
 const ROLE_NAMES := ["", "plant", "prey animal", "predator", "lone hunter"]
+const CELL_ROLE_NAMES := ["", "plant", "prey cell", "predator cell", "lone hunter"]
 const CLIMATE_NAMES := ["cold-water", "temperate", "warm-water", "heat-loving"]
 const MEDIUM_NAMES := ["open-water", "shallow-water", "land", "highland"]
 
@@ -367,8 +368,18 @@ static func _movement_options(scale: int, trophic: int, limbs: int, land: bool, 
 			return ["swims with paired fins"] if not land else ["walks on paired legs"]
 
 
+## What a species with these tiers lives as, in words ("" = no role).
+static func _role_name(tiers: Dictionary) -> String:
+	var names: Array = ROLE_NAMES if int(tiers.get("scale", 0)) > 0 else CELL_ROLE_NAMES
+	return names[int(tiers.get("role", 0))]
+
+
 static func _feeding_options(trophic: int, medium: int, aerobic: bool, scale: int, role: int) -> Array:
 	var breath := " It breathes oxygen." if aerobic else ""
+	if scale == 0 and role == Genome.Role.PREY:
+		return ["grazes on mats of microbes." + breath, "swallows the microbes around it." + breath]
+	if scale == 0 and role == Genome.Role.PREDATOR:
+		return ["hunts down and swallows other eaters." + breath, "preys on the cells that graze the mats." + breath]
 	if role == Genome.Role.PREY:
 		return ["grazes on plants and microbes." + breath, "crops plants and mats of microbes." + breath]
 	if role == Genome.Role.LONE_HUNTER:
@@ -430,7 +441,7 @@ static func _innovations(reg, id: int, parent: int, changed: Array, ptiers: Dict
 	var stuck := g[o + Genome.STICKY] > 0.5 and g[po + Genome.STICKY] < 0.5
 	if stuck:
 		cand.append([INF, "keeps its cells stuck together when they divide, forming a body" \
-				+ ("" if int(tiers["role"]) == 0 else ", and lives as a " + String(ROLE_NAMES[int(tiers["role"])]))])
+				+ ("" if int(tiers["role"]) == 0 else ", and lives as a " + _role_name(tiers))])
 	for slot in changed:
 		if stuck and slot in ["scale", "trophic"]:
 			continue   # Said above
@@ -655,7 +666,7 @@ static func profile(reg, id: int) -> Dictionary:
 			app += " It also has " + _join(feats) + "."
 
 	# Way of life
-	var role: String = ROLE_NAMES[int(t.get("role", 0))]
+	var role: String = _role_name(t)
 	var life := "" if role == "" else "It is a %s. " % role
 	life += _cap(String(w["feeding"]))
 	life += " It " + String(w["movement"]) + ", and " + String(w["senses"]) + "."
@@ -703,7 +714,7 @@ static func summary(reg, id: int) -> String:
 		return ""
 	var t: Dictionary = sh["tiers"]
 	var w: Dictionary = sh["words"]
-	var role: String = ROLE_NAMES[int(t.get("role", 0))]
+	var role: String = _role_name(t)
 	return "%s%s %s: %s, %s. %s" % [
 			"" if role == "" else "[%s] " % _cap(role), _cap(CLIMATE_NAMES[int(t["climate"])]), MEDIUM_NAMES[int(t["medium"])],
 			w["body"], _colour(sh, t), _cap(String(w["feeding"]).split(".")[0]) + "."]

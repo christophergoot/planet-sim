@@ -222,14 +222,14 @@ planet, config and `rng_seed` give the same history.
   4. **Mutation**: large populations spin off variants with 1–3 changed genes,
      which compete with the parent (selection). From 1 billion years after the
      first microbe, each new variant of a single-celled population has a 1% chance
-     that its cells stay stuck together when they divide. Its descendants always
-     do, and only they can grow many-celled bodies. When a body first forms, the
-     lineage becomes a **plant** (30%) or an **animal** (70%), and an animal is a
-     **predator** (10%) or **prey** (90%); the first animal is always prey.
-     Its descendants keep that role for good: plants live on sunlight, prey graze on plants and
-     microbes, predators hunt other animals.
+     (10% for prey, 50% for predators) that its cells stay stuck together when they divide. Its descendants always
+     do, and only they can grow many-celled bodies.
+     Cells become **prey** or **predator** before that, when they start to live by eating:
+     prey (90%) graze on mats, plants and other microbes, predators (10%) hunt other eaters.
+     The first eater and the first animal are always prey. Their descendants keep that role
+     for good, also once they form bodies. Cells that do not eat form **plants**.
      Predators are a bit smarter than prey: they catch more, and head for where prey is.
-     One predator in ten is a **lone hunter**, which lives alone: twice as big, twice as
+     One predator in ten that forms a body is a **lone hunter**, which lives alone: twice as big, twice as
      strong and hunted by nothing, but it needs twice the food, so there are few of them.
   5. **Speciation**: every 10 ticks, populations that have drifted past
      `speciation_distance` from their species' mean genome become a new
