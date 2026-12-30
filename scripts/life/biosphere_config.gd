@@ -113,8 +113,8 @@ extends Resource
 ## Chance per million years that a complex cell gives up making its own food and
 ## starts engulfing others (the origin of eaters), the EUKARYOTE gene it must have
 ## and the biomass of its population.
-@export var engulfing_chance_per_myr: float = 0.3
-@export var engulfing_host_eukaryote: float = 0.4
+@export var engulfing_chance_per_myr: float = 1.0
+@export var engulfing_host_eukaryote: float = 0.25
 @export var engulfing_min_biomass: float = 0.02
 ## How well meat (other consumers, the DIET gene) feeds compared with grazing.
 @export var hunt_yield: float = 1.5
@@ -145,6 +145,9 @@ extends Resource
 ## that stay together when they divide. All its descendants inherit it, and it is the
 ## only way to a many-celled body. 0 = life stays single-celled.
 @export var sticky_chance: float = 0.01
+## The same chance for cells that live by eating (prey and predators). Higher, because
+## eaters are few: at sticky_chance hardly any animals form.
+@export_range(0.0, 1.0) var eater_sticky_chance: float = 0.1
 ## When a single cell starts to live by eating it becomes a predator or prey, for good: the
 ## chance that it is a predator, which hunts other eaters. The rest are prey, which graze on
 ## mats, plants and other microbes. It is always prey where there are no eaters to hunt, and
