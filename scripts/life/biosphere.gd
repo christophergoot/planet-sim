@@ -1339,6 +1339,7 @@ func _grow(t0: int, t1: int) -> void:
 	var mut_size: float = bio.mutation_size * pow(_stretch, 0.3)
 	var stick_p: float = _chance(bio.sticky_chance, _stretch) if can_stick() else 0.0
 	var eater_stick_p: float = _chance(bio.eater_sticky_chance, _stretch) if can_stick() else 0.0
+	var predator_stick_p: float = _chance(bio.predator_sticky_chance, _stretch) if can_stick() else 0.0
 	var predator_p := _predator_chance()
 	# The first animal is always prey: predators stay single cells until one has lived.
 	var hunter_bodies: bool = _milestones.has("prey_body")
@@ -1629,7 +1630,9 @@ func _grow(t0: int, t1: int) -> void:
 					if Genome.starts_eating(gn, target * G):
 						Genome.set_role(gn, target * G, Genome.pick_eater_role(rng, predator_p if graze_m > 0.0 else 0.0))
 					var cell_role := Genome.role_of(gn, target * G)
-					var body_p := stick_p if cell_role == Genome.Role.NONE else eater_stick_p
+					var body_p := stick_p
+					if cell_role != Genome.Role.NONE:
+						body_p = predator_stick_p if Genome.is_predator(cell_role) else eater_stick_p
 					if body_p > 0.0 and gn[o + Genome.STICKY] < 0.5 and rng.randf() < body_p \
 							and (hunter_bodies or not Genome.is_predator(cell_role)):
 						# Its cells no longer part: the start of a body

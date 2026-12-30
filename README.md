@@ -222,7 +222,7 @@ planet, config and `rng_seed` give the same history.
   4. **Mutation**: large populations spin off variants with 1–3 changed genes,
      which compete with the parent (selection). From 1 billion years after the
      first microbe, each new variant of a single-celled population has a 1% chance
-     (10% if it lives by eating) that its cells stay stuck together when they divide. Its descendants always
+     (10% for prey, 50% for predators) that its cells stay stuck together when they divide. Its descendants always
      do, and only they can grow many-celled bodies.
      Cells become **prey** or **predator** before that, when they start to live by eating:
      prey (90%) graze on mats, plants and other microbes, predators (10%) hunt other eaters.

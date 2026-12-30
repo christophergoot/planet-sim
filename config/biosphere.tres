@@ -50,6 +50,7 @@ eater_rarity = 4.0
 sticky_delay_years = 1e+09
 sticky_chance = 0.01
 eater_sticky_chance = 0.1
+predator_sticky_chance = 0.5
 eater_predator_chance = 0.1
 predator_cunning = 0.5
 predator_tracking = 0.75

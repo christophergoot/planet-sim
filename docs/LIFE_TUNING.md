@@ -119,8 +119,9 @@ when they divide (group **Bodies**):
   becomes possible.
 - **`sticky_chance`** (0.01): from then on, the chance that a new variant of a
   single-celled population has sticking cells. Its descendants always do.
-- **`eater_sticky_chance`** (0.1): the same chance for cells that live by eating. Eaters
-  are few, so at 0.01 hardly any animals form and predators stay single-celled.
+- **`eater_sticky_chance`** (0.1) and **`predator_sticky_chance`** (0.5): the same chance
+  for prey and for predator cells. Eaters are few, so at 0.01 hardly any animals form;
+  predators are fewer still, and at 0.1 nearly all of them stay single-celled.
 - **`eater_predator_chance`** (0.1): the chance that a single cell that starts to eat is a
   predator, which hunts other eaters. The rest are prey, which graze on mats, plants and
   other microbes. The role is permanent for all its descendants, also once they form bodies.

@@ -145,9 +145,11 @@ extends Resource
 ## that stay together when they divide. All its descendants inherit it, and it is the
 ## only way to a many-celled body. 0 = life stays single-celled.
 @export var sticky_chance: float = 0.01
-## The same chance for cells that live by eating (prey and predators). Higher, because
-## eaters are few: at sticky_chance hardly any animals form.
+## The same chance for prey cells. Higher, because eaters are few: at sticky_chance
+## hardly any animals form ...
 @export_range(0.0, 1.0) var eater_sticky_chance: float = 0.1
+## ... and for predator cells, which are fewer still.
+@export_range(0.0, 1.0) var predator_sticky_chance: float = 0.5
 ## When a single cell starts to live by eating it becomes a predator or prey, for good: the
 ## chance that it is a predator, which hunts other eaters. The rest are prey, which graze on
 ## mats, plants and other microbes. It is always prey where there are no eaters to hunt, and
