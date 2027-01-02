@@ -58,9 +58,9 @@ func _init() -> void:
 	var sh := Shader.new()
 	sh.code = SHELL_SHADER
 	_mat.shader = sh
-	# Both the ocean and this shell are transparent and share a centre, so
-	# force the shell to draw last (over the ocean).
-	_mat.render_priority = 1
+	# The ocean, the clouds and this shell are transparent and share a centre, so
+	# force the shell to draw last (over the ocean at 0 and the clouds at 1).
+	_mat.render_priority = 2
 	material_override = _mat
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 

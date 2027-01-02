@@ -22,6 +22,7 @@ uniform vec3 ice_color : source_color = vec3(0.86, 0.91, 0.96);
 uniform float base_radius = 1.0;
 uniform vec3 tide_dir[%d];
 uniform float tide_amp[%d];
+uniform float max_ebb = 0.0;   // Display units the tides may lower the sea
 uniform bool has_wave = false;
 uniform float wave_tint_full = 1.0;
 uniform highp sampler2D wave_tex : filter_nearest, repeat_disable;
@@ -38,6 +39,7 @@ void vertex() {
 		float c = dot(VERTEX, tide_dir[k]);
 		h += tide_amp[k] * (1.5 * c * c - 0.5);
 	}
+	h = max(h, -max_ebb);
 	wave_tint = vec2(0.0);
 	if (has_wave) {
 		vec3 waves = vec3(vertex_value(wave_tex, CUSTOM0.x).r, vertex_value(wave_tex, CUSTOM0.y).r,
@@ -97,6 +99,12 @@ func set_base_radius(radius: float) -> void:
 	shader_material.set_shader_parameter("base_radius", radius)
 	custom_aabb = SurfaceMesh.bounds(radius * 1.1)
 	update_tides([])
+
+
+## How far (display units) low tide may lower the sea. Tides are drawn thousands of times
+## too high; unlimited, they would bare the dark deep-sea floor, mostly round the poles.
+func set_max_ebb(ebb: float) -> void:
+	shader_material.set_shader_parameter("max_ebb", ebb)
 
 
 ## A tsunami's water height per simulated vertex (display units), or an empty array for none.
