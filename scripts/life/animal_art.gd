@@ -14,6 +14,7 @@ extends RefCounted
 const Genome = preload("res://scripts/life/genome.gd")
 const BodyFeatures = preload("res://scripts/life/body_features.gd")
 const CellTypes = preload("res://scripts/life/cell_types.gd")
+const SoftCell = preload("res://scripts/life/soft_cell.gd")
 
 enum Form { CELL, COLONY, BLOB, WORM, JELLY, STAR, BEAST, PLANT, TUBES }
 
@@ -311,13 +312,18 @@ class Painter:
 	func cell(type: int) -> void:
 		var pts := PackedVector2Array()
 		var kind := type / 50
+		var soft := SoftCell.is_soft(reg, id)
+		if soft:
+			kind = 0                # Round
 		for k in 72:                # Same outline as the species' cell sprite
 			var d := Vector2.from_angle(TAU * k / 72.0)
 			var r := 0.1
-			while r < 1.7 and CellTypes.field(kind, d * r, type) < 1.0:
+			if soft:
+				r = SoftCell.outline(TAU * k / 72.0)
+			while not soft and r < 1.7 and CellTypes.field(kind, d * r, type) < 1.0:
 				r += 0.02
 			pts.append(d * r * l)
-		if tier("trophic") == 0 or tier("medium") == 0:
+		if not soft and (tier("trophic") == 0 or tier("medium") == 0):
 			var tail := PackedVector2Array()
 			for k in 25:
 				var u := k / 24.0
@@ -325,7 +331,7 @@ class Painter:
 			limb(tail, l * 0.05, l * 0.02, col.lightened(0.2))
 			label("TAIL (FLAGELLUM)", tail[16], BONE)
 		shape([pts], col)
-		label("MEMBRANE", Vector2(0, pts[54].y), col.lightened(0.4))
+		label("SOFT SKIN" if soft else "MEMBRANE", Vector2(0, pts[54].y), col.lightened(0.4))
 		var flat: float = minf(CellTypes.EXTENT[kind].y / 0.8, 1.0)   # Thin bodies: insides kept nearer the middle
 		var spots := [Vector2(-0.38, -0.22 * flat), Vector2(0.1, 0.34 * flat), Vector2(-0.3, 0.26 * flat), Vector2(0.36, 0.2 * flat)]
 		if tier("trophic") == 1:

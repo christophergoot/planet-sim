@@ -27,6 +27,7 @@ const AnimalArt = preload("res://scripts/life/animal_art.gd")
 const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const ControlPanel = preload("res://scripts/control_panel.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
+const SoftCell = preload("res://scripts/life/soft_cell.gd")
 const Feeding = preload("res://scripts/life/feeding.gd")
 const SteadyLife = preload("res://scripts/life/steady_life.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
@@ -45,6 +46,7 @@ const THREAD_LEN := 11           ## Molecules in the thread
 const THREAD_S := 32.0           ## Seconds for one round of drying, joining and copying
 const THREAD_COLORS := ["#ffcf5c", "#6fe0c0", "#ff8f8f", "#9db4ff"]  ## Pairs: 0 with 1, 2 with 3
 const MAX_ORGS := 60
+const MAX_SOFT := 6              ## Most predator cells of one species: they are big
 const MAX_BY_SCALE := [60, 10, 4, 3, 2, 2]  ## Most sprites of one species, by body-scale tier
 const FINE := 2.0                ## Creature pictures have this many pixels per scene pixel
 const FRAMES := 8                ## Animation frames per animal
@@ -79,6 +81,8 @@ var left_panel: ControlPanel          ## Set by main.gd: its width is the left m
 
 var _canvas: Control                  ## The view itself (redrawn when something changes)
 var _hover_clip: Control
+var _soft: Control                    ## The predator cells of the cell scene, over the rest (see SoftCell)
+var _front: Control                   ## What lies in front of them
 var _hover_cell := -1
 var _hover: Control                   ## Pointer readout on top (redrawn every frame)
 var _biosphere
@@ -142,6 +146,17 @@ func _init() -> void:
 	_canvas.resized.connect(_canvas.queue_redraw)
 	_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(_canvas)
+	_soft = Control.new()
+	_soft.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_soft.clip_contents = true
+	_soft.visible = false
+	add_child(_soft)
+	_front = Control.new()
+	_front.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_front.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_front.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_front.draw.connect(_draw_front)
+	add_child(_front)
 	_hover = Control.new()
 	_hover.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hover.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -208,9 +223,12 @@ func _process(delta: float) -> void:
 		var mat: float = _biosphere.vent_mat[_cell]
 		_mat = lerpf(_mat, mat, 1.0 - exp(-delta * (1.5 if mat > _mat else 1.0 / MAT_FALL_S)))
 		_step_feeding(delta)
+		_sync_soft_cells()
 		var on_creature := close_up_species < 0 and _creature_at(_canvas.get_local_mouse_position()) >= 0
 		_canvas.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if on_creature else Control.CURSOR_ARROW
 		_canvas.queue_redraw()
+	_soft.visible = mode == Mode.CELL
+	_front.queue_redraw()
 	_hover.queue_redraw()
 
 
@@ -886,6 +904,8 @@ func _wanted_creatures() -> Dictionary:
 		cnt = mini(cnt, MAX_BY_SCALE[clampi(int(AnimalArt.tiers(bio.reg, sp).get("scale", 0)), 0, 5)])
 		if AnimalArt.is_lone(bio.reg, sp):
 			cnt = 1
+		elif SoftCell.is_soft(bio.reg, sp):
+			cnt = mini(cnt, MAX_SOFT)
 		cnt = mini(cnt, left)
 		if cnt > 0:
 			out[sp] = cnt
@@ -1037,7 +1057,7 @@ func show_close_up(id: int) -> void:
 func _draw_close_up(r: Rect2, sc: float) -> void:
 	var font := ThemeDB.fallback_font
 	var reg = _biosphere.reg
-	_canvas.draw_rect(r, Color(0.02, 0.04, 0.09, 0.45))
+	_front.draw_rect(r, Color(0.02, 0.04, 0.09, 0.45))
 	var px := sc / FINE
 	var size: Vector2 = _close_up["size"]
 	var tex: ImageTexture = _close_up["tex"]
@@ -1049,7 +1069,7 @@ func _draw_close_up(r: Rect2, sc: float) -> void:
 	var x := 0.0
 	while x < size.x:
 		var w := minf(step, size.x - x)
-		_canvas.draw_texture_rect_region(tex, Rect2(corner + Vector2(x, ripple.call(x)) * px, Vector2(w, size.y) * px), Rect2(x, 0, w, size.y))
+		_front.draw_texture_rect_region(tex, Rect2(corner + Vector2(x, ripple.call(x)) * px, Vector2(w, size.y) * px), Rect2(x, 0, w, size.y))
 		x += step
 	# Labels: a row above and a row below the body, each with a line to its part.
 	var fs := clampi(int(sc * 4.4), 10, 20)
@@ -1096,9 +1116,9 @@ func _draw_labels(row: Array, above: bool, r: Rect2, corner: Vector2, px: float,
 		var tint: Color = row[i][2]
 		var at := corner + (part + Vector2(0, ripple.call(part.x))) * px
 		var from := Vector2(lefts[i] + widths[i] * 0.5, y + (box_h if above else 0.0))
-		_canvas.draw_line(from, at, Color(0.05, 0.06, 0.12, 0.8), 4.0)
-		_canvas.draw_line(from, at, tint, 1.5)
-		_canvas.draw_rect(Rect2(at - Vector2(3, 3), Vector2(6, 6)), tint)
+		_front.draw_line(from, at, Color(0.05, 0.06, 0.12, 0.8), 4.0)
+		_front.draw_line(from, at, tint, 1.5)
+		_front.draw_rect(Rect2(at - Vector2(3, 3), Vector2(6, 6)), tint)
 	for i in n:
 		_tag(row[i][0], Vector2(lefts[i], y), font, fs, row[i][2])
 
@@ -1106,8 +1126,8 @@ func _draw_labels(row: Array, above: bool, r: Rect2, corner: Vector2, px: float,
 ## Text on a dark box; p is the box's top left corner.
 func _tag(text: String, p: Vector2, font: Font, fs: int, tint: Color) -> void:
 	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	_canvas.draw_rect(Rect2(p, Vector2(w + fs, fs * 1.5)), Color("#1a2036"))
-	_canvas.draw_string(font, p + Vector2(fs * 0.5, fs * 1.12), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tint)
+	_front.draw_rect(Rect2(p, Vector2(w + fs, fs * 1.5)), Color("#1a2036"))
+	_front.draw_string(font, p + Vector2(fs * 0.5, fs * 1.12), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tint)
 
 
 func _bubble_sprite(r: int) -> ImageTexture:
@@ -1237,6 +1257,7 @@ const MAT_COLORS := ["#d98436", "#e89c48", "#bf6a2c", "#c97530", "#99522c"]
 const MAT_REMAINS := Color("#b9a9c4")  ## What digested mat leaves on the rock
 const MAT_SIDES := [4, 3, 2, 0, 0, 1, 2, 3]  ## Size of a mat cell at each Feeding.Bite stage
 const MICROBE_COLOR := Color("#a5d67c")
+const DIGESTED := Color("#8f9488")  ## What a swallowed cell fades to
 const DIV_GAP := 0.7     ## How far each daughter drifts off once parted, in radii
 
 
@@ -1253,14 +1274,19 @@ func _cell_picture(type: int, r: int, col: Color, step: int) -> Array:
 	return [CellTypes.sprite(type, r, col, step), step]
 
 
+## How far a cell has divided at a point of its cycle: 0 whole, 0.5 two cells just
+## touching, 1 apart; out and back again.
+func _division(cycle: float) -> float:
+	return minf(smoothstep(0.4, 0.65, cycle), 1.0 - smoothstep(0.75, 1.0, cycle))
+
+
 ## One cell through its division cycle (phase 0..1), swimming towards `heading`: it
 ## rests, stretches and pinches in the middle, parts into two cells, then the two drift
 ## back together and merge. One sprite stands for many, so nothing has to vanish to keep
 ## the number steady. `size` and `shown` (0..1) scale the picture and its opacity.
 func _draw_dividing_org(r: Rect2, sc: float, c: Vector2, rad: int, o: Array,
 		cycle: float, heading: float, face: float, size: float, shown: float) -> void:
-	# p: 0 whole, 0.5 two cells just touching, 1 apart; out and back again.
-	var p := minf(smoothstep(0.4, 0.65, cycle), 1.0 - smoothstep(0.75, 1.0, cycle))
+	var p := _division(cycle)
 	var fine := int(rad * FINE)
 	var steps := CellTypes.DIVIDE_STEPS
 	var step := 0
@@ -1287,15 +1313,15 @@ func _draw_dividing_org(r: Rect2, sc: float, c: Vector2, rad: int, o: Array,
 ## Draws a cell picture `along` scene pixels ahead of `c` in the direction it is
 ## heading; `face` -1 mirrors it (for cells that stay upright on the ground).
 func _org_sprite(r: Rect2, sc: float, tex: ImageTexture, c: Vector2, along: float, scale: float,
-		alpha: float, heading: float, face: float) -> void:
+		alpha: float, heading: float, face: float, on: CanvasItem = _canvas) -> void:
 	if alpha <= 0.01:
 		return
 	var px := sc / FINE
 	var at := r.position + (c * FINE).floor() * px
-	_canvas.draw_set_transform(at, heading, Vector2(px * face, px))
+	on.draw_set_transform(at, heading, Vector2(px * face, px))
 	var sz := tex.get_size() * scale
-	_canvas.draw_texture_rect(tex, Rect2(Vector2(along * FINE, 0.0) - sz * 0.5, sz), false, Color(1, 1, 1, alpha))
-	_canvas.draw_set_transform(Vector2.ZERO)
+	on.draw_texture_rect(tex, Rect2(Vector2(along * FINE, 0.0) - sz * 0.5, sz), false, Color(1, 1, 1, alpha))
+	on.draw_set_transform(Vector2.ZERO)
 
 
 ## Radius a cell creature is drawn at, in scene pixels.
@@ -1321,8 +1347,9 @@ func _step_feeding(delta: float) -> void:
 		var c := _feeding.cell(o[Org.SEED])
 		var h := _hash(_cell, o[Org.SEED], 21)
 		c.role = int(AnimalArt.tiers(_biosphere.reg, o[Org.ID]).get("role", 0))
-		c.body = CellTypes.body_radius(o[Org.TYPE], _cell_radius(o))
-		c.stand = CellTypes.EXTENT[int(o[Org.TYPE]) / 50].y * c.body - 1.0
+		var soft := _is_soft(o)
+		c.body = CellTypes.body_radius(o[Org.TYPE], _cell_radius(o)) if not soft else (_cell_radius(o) * 0.5 + 4.0) * 0.66 * SoftCell.SIZE
+		c.stand = (CellTypes.EXTENT[int(o[Org.TYPE]) / 50].y if not soft else 0.95) * c.body - 1.0
 		c.undivided = _cell_phase(o) < 0.38
 		var px := float(h % (SW - 40)) + 20.0
 		var py: float
@@ -1343,6 +1370,11 @@ func _step_feeding(delta: float) -> void:
 			c.home_face = 1.0 if cos(_time * spd * 0.5 + ph) >= 0.0 else -1.0
 			py = _floor_y[clampi(int(px), 0, SW - 1)] - c.stand - absf(sin(_time * spd * 2.0 + ph)) * 2.0
 		c.home = Vector2(px, py)
+		if soft:   # All of it inside the frame, also as two
+			var edge := c.body * 2.0
+			c.home.x = clampf(px, _sea_left + edge, SW - edge)
+			if _scene_ocean:
+				c.home.y = clampf(py, _sea_top + edge, maxf(_floor_y[clampi(int(c.home.x), 0, SW - 1)] - edge, _sea_top + edge))
 	_feeding.keep_only(here)
 	_feeding.step(delta, _scene_ocean, _floor_y, _sea_left, _sea_top)
 
@@ -1352,52 +1384,106 @@ func _draw_cell(r: Rect2, sc: float, o: Array) -> void:
 	var c := _feeding.cell(o[Org.SEED])
 	if Feeding.is_hidden(c):
 		return   # Drawn inside the cell that caught it, if at all
-	var rad := _cell_radius(o)
-	_draw_dividing_org(r, sc, c.pos, rad, o, _cell_phase(o), c.heading, c.face, c.scale, c.alpha)
+	var rad := float(_cell_radius(o))
+	if _is_soft(o):
+		rad = c.body   # Drawn by _sync_soft_cells
+	else:
+		_draw_dividing_org(r, sc, c.pos, int(rad), o, _cell_phase(o), c.heading, c.face, c.scale, c.alpha)
 	var alpha: float = o[Org.ALPHA] * c.alpha
 	for g in c.gulps:
 		var at: Vector2 = c.pos + (g[0] as Vector2).rotated(c.heading)
 		_speck(r, sc, at, lerpf(1.5, 0.8, g[1] / Feeding.GULP_S), Color(_food_color(g[2]), alpha * (1.0 - g[1] / Feeding.GULP_S)))
-	if c.state == Feeding.State.SWALLOW or c.state == Feeding.State.DIGEST:
-		_draw_caught(r, sc, o, c)
 	var reach := (rad + 1.0) * sc
 	_hits.append([Rect2(r.position + c.pos * sc - Vector2(reach, reach), Vector2(reach, reach) * 2.0), o[Org.ID]])
 	if o[Org.ID] == focus_species:
 		_canvas.draw_arc(r.position + c.pos.floor() * sc, (rad + 4.0) * sc, 0.0, TAU, 28, Color(1, 1, 1, 0.55 + 0.35 * sin(_time * 4.0)), 1.5, true)
 
 
-## The cell that `hunter` has caught: two arms close round it, then it shrinks away inside.
-func _draw_caught(r: Rect2, sc: float, hunter: Array, c: Feeding.Cell) -> void:
-	var meal := []
+## The cell that a hunter `c` has caught, over the hunter's body: it turns grey and shrinks away.
+func _draw_caught(r: Rect2, sc: float, c: Feeding.Cell) -> void:
+	for meal in _orgs:
+		if meal[Org.SEED] != c.other or meal[Org.LOOK].is_empty():
+			continue
+		var p := _feeding.cell(c.other)
+		var alpha: float = meal[Org.ALPHA] * p.alpha
+		_org_sprite(r, sc, meal[Org.LOOK][0], p.pos, 0.0, p.scale, alpha * (1.0 - p.grey), p.heading, p.face, _front)
+		if p.grey > 0.0:
+			var tex := CellTypes.sprite(meal[Org.TYPE], int(_cell_radius(meal) * FINE), DIGESTED)
+			_org_sprite(r, sc, tex, p.pos, 0.0, p.scale, alpha * p.grey, p.heading, p.face, _front)
+
+
+## Places the soft predator cells over the scene and sets how each is folded (see SoftCell).
+func _sync_soft_cells() -> void:
+	var r := _view_rect()
+	_soft.position = r.position
+	_soft.size = r.size
+	var px := r.size.x / SW / FINE
+	var n := 0
 	for o in _orgs:
-		if o[Org.SEED] == c.other:
-			meal = o
-	if meal.is_empty() or meal[Org.LOOK].is_empty():
+		if not _is_soft(o):
+			continue
+		var c := _feeding.cell(o[Org.SEED])
+		if Feeding.is_hidden(c):
+			continue
+		if n >= _soft.get_child_count():
+			var fresh := ColorRect.new()
+			fresh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			fresh.material = SoftCell.material()
+			_soft.add_child(fresh)
+		var box: ColorRect = _soft.get_child(n)
+		n += 1
+		var radius := c.body * c.scale * FINE
+		var p := _division(_cell_phase(o))
+		var gap := radius * (smoothstep(0.0, 0.5, p) * SoftCell.LOBE + maxf(p - 0.5, 0.0) * 2.0 * 0.25)
+		var half := ceilf(radius * 1.25 + SoftCell.ROOM * FINE + gap)
+		box.visible = true
+		box.position = ((c.pos * FINE).floor() - Vector2(half, half)) * px
+		box.size = Vector2(half, half) * 2.0 * px
+		var fold := 0.0
+		var mouth := 0.0
+		var prey := Vector2.ZERO
+		if c.state in [Feeding.State.SWALLOW, Feeding.State.DIGEST] and _feeding.cells.has(c.other):
+			var q := _feeding.cell(c.other)
+			var k := c.t / Feeding.SWALLOW_S if c.state == Feeding.State.SWALLOW else 1.0
+			prey = (q.pos - c.pos) * FINE
+			# The skin grows out on both sides of the prey, then closes behind it and rounds off.
+			fold = (q.body + 2.5) * FINE * smoothstep(0.1, 0.5, k)
+			mouth = q.body * 0.75 * FINE * (1.0 - smoothstep(0.3, 0.62, k))
+			if c.state == Feeding.State.DIGEST:
+				fold *= 1.0 - smoothstep(0.0, 1.8, c.t)
+		var m: ShaderMaterial = box.material
+		m.set_shader_parameter("half_size", half)
+		m.set_shader_parameter("radius", radius)
+		m.set_shader_parameter("wobble", _time * 1.3 + float(o[Org.SEED]) * 2.4)
+		m.set_shader_parameter("drift", (c.vel / 16.0).limit_length(1.0) * (1.0 - smoothstep(0.0, 0.3, p)))
+		m.set_shader_parameter("split", Vector2(gap, 0.0).rotated(float(_hash(_cell, o[Org.SEED], 23) % 314) / 100.0 if _scene_ocean else 0.0))
+		m.set_shader_parameter("lobe", lerpf(1.0, SoftCell.LOBE, smoothstep(0.0, 0.5, p)))
+		m.set_shader_parameter("prey", prey)
+		m.set_shader_parameter("fold", fold)
+		m.set_shader_parameter("mouth", mouth)
+		m.set_shader_parameter("tint", SoftCell.body_color(o[Org.COLOR]))
+		m.set_shader_parameter("shown", o[Org.ALPHA] * c.alpha)
+	for i in range(n, _soft.get_child_count()):
+		(_soft.get_child(i) as ColorRect).visible = false
+
+
+func _is_soft(o: Array) -> bool:
+	return o[Org.FORM] == AnimalArt.Form.CELL and SoftCell.is_soft(_biosphere.reg, o[Org.ID])
+
+
+## What lies in front of the soft cells: what they have swallowed, and the close-up.
+func _draw_front() -> void:
+	if mode != Mode.CELL or _biosphere == null or _cell < 0:
 		return
-	var p := _feeding.cell(c.other)
-	var alpha: float = hunter[Org.ALPHA] * p.alpha
-	if c.state == Feeding.State.SWALLOW:
-		_draw_arms(r, sc, hunter, c, p)
-	_org_sprite(r, sc, meal[Org.LOOK][0], p.pos, 0.0, p.scale, minf(alpha, meal[Org.ALPHA]) * 0.9, p.heading, p.face)
-
-
-## The two soft arms a hunting cell `c` closes round its catch `p`: the colours of its body, dark outside.
-func _draw_arms(r: Rect2, sc: float, hunter: Array, c: Feeding.Cell, p: Feeding.Cell) -> void:
-	var k := c.t / Feeding.SWALLOW_S
-	var ring := p.body * p.scale + 2.0
-	var back := (c.pos - p.pos).angle() if c.pos.distance_to(p.pos) > 0.5 else c.heading + PI
-	var col: Color = hunter[Org.COLOR]
-	var body := Color.from_hsv(col.h, col.s * 0.6, minf(col.v * 1.04, 1.0))
-	var rim := Color.from_hsv(col.h, minf(col.s * 1.05, 1.0), col.v * 0.6)
-	var spread := PI * smoothstep(0.0, 0.7, k)
-	var fade: float = hunter[Org.ALPHA] * 0.9 * smoothstep(0.04, 0.2, k) * (1.0 - smoothstep(0.75, 1.0, k))
-	var n := int(ring * FINE * 1.8)
-	for layer in 2:   # The rim first, the body over it
-		for i in n:
-			var u := float(i) / n
-			var thick := (lerpf(2.5, 1.5, u) - layer) * smoothstep(0.0, 0.3, k)   # Thinner towards the tip
-			for side: float in [-1.0, 1.0]:
-				_speck(r, sc, p.pos + Vector2.from_angle(back + side * spread * u) * ring, thick, Color(rim if layer == 0 else body, fade))
+	var r := _view_rect()
+	var sc := r.size.x / SW
+	for o in _orgs:
+		if o[Org.FORM] == AnimalArt.Form.CELL:
+			var c := _feeding.cell(o[Org.SEED])
+			if c.state == Feeding.State.SWALLOW or c.state == Feeding.State.DIGEST:
+				_draw_caught(r, sc, c)
+	if close_up_species >= 0:
+		_draw_close_up(r, sc)
 
 
 ## The colour of a kind of food (see Feeding.MICROBE).
@@ -1485,8 +1571,6 @@ func _draw_cell_scene() -> void:
 			continue
 		_draw_cell(r, sc, o)
 	_draw_crumbs(r, sc)
-	if close_up_species >= 0:
-		_draw_close_up(r, sc)
 	_canvas.draw_rect(r, Color(1, 1, 1, 0.3), false, 1.0)
 
 	# Text: where, what the environment is like, who lives here

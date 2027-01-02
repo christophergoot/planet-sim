@@ -2,7 +2,7 @@ extends RefCounted
 ## Single cells feeding in the 2D cell scene (drawn by cross_section_view.gd). Prey cells
 ## crawl over the vent mat and digest what lies under them, leaving bare trails that grow
 ## back; where there is no mat they swallow loose microbes. Predator cells chase prey
-## cells, wrap round them and digest them. Only a picture: the simulation works out who
+## cells, fold their soft skin round them and digest them. Only a picture: the simulation works out who
 ## eats how much (biosphere.gd), and nothing here changes it.
 ##
 ## All places are in scene pixels. Between meals a cell keeps to the path the scene gives it.
@@ -28,8 +28,8 @@ const TICK_S := 0.12             ## The mat is brought up to date this often
 
 const MICROBE := -1              ## Kind of food: a loose microbe (others: a mat cell of that colour)
 const MICROBES := 18
-const SWALLOW_S := 2.0
-const DIGEST_S := 6.0
+const SWALLOW_S := 2.6
+const DIGEST_S := 7.0
 const HUNT_RANGE := 170.0
 const HUNT_GIVE_UP_S := 16.0
 const CRUMB_S := 0.55            ## A bite's way from the mat into the cell
@@ -55,7 +55,8 @@ class Cell:
 	var scale := 1.0
 	var alpha := 1.0
 	var lag := 0.0               ## Seconds its division has been held up by meals
-	var goal := Vector2.ZERO
+	var goal := Vector2.ZERO     ## Where it is going; once caught, which side of its hunter it is on
+	var grey := 0.0              ## How far it has been digested (0..1)
 	var meal := 0.0              ## Seconds (mat) or microbes left of this meal
 	var other := -1              ## The cell it hunts, or that hunts or has caught it
 	var microbe := -1
@@ -199,34 +200,35 @@ func _step_cell(id: int, c: Cell, delta: float) -> void:
 			else:
 				# It closes in faster and faster, so the chase ends.
 				_swim(c, p.pos, 15.0 + 2.0 * c.t, delta, false)
-				if c.pos.distance_to(p.pos) < c.body + p.body * 0.5:
+				if c.pos.distance_to(p.pos) < c.body + p.body * 0.9:
 					p.microbe = -1
-					p.goal = p.pos - c.pos
+					p.goal = (p.pos - c.pos).normalized() if p.pos != c.pos else Vector2.RIGHT
 					p.enter(State.CAUGHT)
 					c.enter(State.SWALLOW)
 		State.SWALLOW:
-			size = 1.0 + 0.35 * smoothstep(0.2, 1.0, c.t / SWALLOW_S)
+			size = 1.0 + 0.08 * smoothstep(0.5, 1.0, c.t / SWALLOW_S)
 			c.vel *= exp(-4.0 * delta)
 			_place(c, c.pos + c.vel * delta)
 			var p: Cell = cells.get(c.other)
 			if p == null:
 				_go_back(c)
 			else:
-				c.heading = rotate_toward(c.heading, p.goal.angle(), 3.0 * delta) if _ocean else 0.0
-				var k := smoothstep(0.15, 1.0, c.t / SWALLOW_S)
-				p.pos = c.pos + p.goal * (1.0 - k)
-				p.scale = lerpf(1.0, 0.55, k)
+				# Its skin dents in where the prey is, which sinks deeper until the skin has closed.
+				var k := smoothstep(0.0, 0.8, c.t / SWALLOW_S)
+				p.pos = c.pos + p.goal * lerpf(c.body + p.body * 0.9, c.body * 0.5, k)
 				if c.t >= SWALLOW_S:
 					c.enter(State.DIGEST)
 		State.DIGEST:
 			var k := clampf(c.t / DIGEST_S, 0.0, 1.0)
-			size = lerpf(1.35, 1.0, k)
+			size = lerpf(1.08, 1.0, k)
 			_swim(c, c.home, 9.0, delta)
 			var p: Cell = cells.get(c.other)
 			if p != null:
-				p.pos = c.pos + Vector2(sin(c.t * 1.7), cos(c.t * 1.3)) * 0.5
-				p.scale = lerpf(0.55, 0.2, k)
-				p.alpha = 1.0 - smoothstep(0.3, 1.0, k)
+				# It sinks towards the nucleus, shrinks and turns grey.
+				p.pos = c.pos + p.goal * c.body * lerpf(0.5, 0.2, smoothstep(0.0, 0.4, k))
+				p.scale = lerpf(1.0, 0.25, smoothstep(0.1, 1.0, k))
+				p.grey = smoothstep(0.1, 0.7, k)
+				p.alpha = 1.0 - smoothstep(0.9, 1.0, k)
 			if p == null or k >= 1.0:
 				if p != null:
 					_vanish(p)
@@ -249,6 +251,7 @@ func _step_cell(id: int, c: Cell, delta: float) -> void:
 				c.vel = Vector2.ZERO
 				c.heading = c.home_heading
 				c.scale = 1.0
+				c.grey = 0.0
 				c.alpha = 0.0
 				c.wait = _rng.randf_range(6.0, 14.0)
 				c.enter(State.SWIM)
@@ -280,8 +283,9 @@ func _swim(c: Cell, goal: Vector2, speed: float, delta: float, ease_in := true) 
 
 
 func _place(c: Cell, p: Vector2) -> void:
-	c.pos.x = clampf(p.x, _left + 6.0, _floor.size() - 7.0)
-	c.pos.y = maxf(p.y, _top + 6.0) if _ocean else _ground(c.pos.x) - c.stand
+	var edge := c.body + 2.0
+	c.pos.x = clampf(p.x, _left + edge, _floor.size() - 1.0 - edge)
+	c.pos.y = maxf(p.y, _top + edge) if _ocean else _ground(c.pos.x) - c.stand
 
 
 func _ground(x: float) -> float:

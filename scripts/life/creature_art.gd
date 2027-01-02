@@ -12,6 +12,7 @@ const SpeciesRegistry = preload("res://scripts/life/species_registry.gd")
 const Genome = preload("res://scripts/life/genome.gd")
 const BodyFeatures = preload("res://scripts/life/body_features.gd")
 const CellTypes = preload("res://scripts/life/cell_types.gd")
+const SoftCell = preload("res://scripts/life/soft_cell.gd")
 const AnimalArt = preload("res://scripts/life/animal_art.gd")
 
 const OUTLINE := Color(0.03, 0.04, 0.07)
@@ -46,7 +47,14 @@ static func draw_cell(ci: CanvasItem, reg, id: int, c: Vector2, r: float, alpha 
 		var sz := pic.get_size() * 2.0 * r / maxf(pic.get_width(), pic.get_height())
 		ci.draw_texture_rect(pic, Rect2(c - sz * 0.5, sz), false, Color(1, 1, 1, alpha))
 		return
-	var tex := CellTypes.sprite(_portrait_type(reg, id), 14, reg.color(id))
+	var tex: ImageTexture
+	if SoftCell.is_soft(reg, id):
+		var key: String = "soft|" + reg.color(id).to_html()
+		if not _animal_sprites.has(key):
+			_animal_sprites[key] = ImageTexture.create_from_image(SoftCell.image(20, reg.color(id)))
+		tex = _animal_sprites[key]
+	else:
+		tex = CellTypes.sprite(_portrait_type(reg, id), 14, reg.color(id))
 	ci.draw_texture_rect(tex, Rect2(c - Vector2(r, r) * 1.0, Vector2(r, r) * 2.0), false, Color(1, 1, 1, alpha))
 
 
@@ -54,6 +62,8 @@ static func draw_cell(ci: CanvasItem, reg, id: int, c: Vector2, r: float, alpha 
 static func portrait(reg, id: int, len: float) -> Image:
 	if AnimalArt.form_of(reg, id) != AnimalArt.Form.CELL:
 		return AnimalArt.render(reg, id, len)["img"]
+	if SoftCell.is_soft(reg, id):
+		return SoftCell.image(int(len), reg.color(id))
 	return CellTypes.image(_portrait_type(reg, id), int(len), reg.color(id))
 
 
