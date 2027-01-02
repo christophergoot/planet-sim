@@ -701,6 +701,13 @@ xvfb-run godot -s tools/screenshot.gd -- --out shot.png --frames 1500 --mode 2
 saves a screenshot (needs a display; `--mode` 0 off, 1 biomass, 2 dominant
 species, 3 plates; `--tree 1` opens the family tree, `--tree dead` its dead creatures page, `--card 1` the species card, `--earth 1` loads Earth).
 
+```bash
+xvfb-run godot --fixed-fps 30 -s tools/feeding_shot.gd -- feeding mat
+```
+
+takes pictures of single cells feeding in the 2D cell scene (`mat`: on a vent mat,
+`open`: in open water, `land`) and checks that each kind of meal was seen.
+
 ## Roadmap ideas
 
 - Sun tides, day/night temperature
@@ -712,10 +719,3 @@ species, 3 plates; `--tree 1` opens the family tree, `--tree dead` its dead crea
 - Move the life hot loops (`biosphere.gd` `_grow`, `_migrate`) to a
   GDExtension; the data is already in flat arrays
 - Climate that sees continents (land vs sea per band), rainfall
-
-```bash
-xvfb-run godot --fixed-fps 30 -s tools/feeding_shot.gd -- feeding mat
-```
-
-takes pictures of single cells feeding in the 2D cell scene (`mat`: on a vent mat,
-`open`: in open water, `land`) and checks that each kind of meal was seen.
