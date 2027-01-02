@@ -21,6 +21,7 @@ const CloudShell = preload("res://scripts/cloud_shell.gd")
 const SunBody = preload("res://scripts/sun_body.gd")
 const AtmosphereShell = preload("res://scripts/atmosphere_shell.gd")
 const WebQuality = preload("res://scripts/web_quality.gd")
+const WebTest = preload("res://scripts/web_test.gd")
 const Biosphere = preload("res://scripts/life/biosphere.gd")
 const BiosphereOverlay = preload("res://scripts/life/biosphere_overlay.gd")
 const Hazards = preload("res://scripts/geology/hazards.gd")
@@ -319,7 +320,11 @@ func _ready() -> void:
 
 	get_viewport().size_changed.connect(_update_camera)
 	if OS.has_feature("web"):
-		add_child(WebQuality.new(_sun.light))
+		var off := WebTest.parts_off()
+		add_child(WebQuality.new(_sun.light, off))
+		if not off.is_empty():
+			add_child(WebTest.new(off, {"clouds": [_clouds], "air": [_atmosphere], "sea": [_ocean],
+					"land": [_planet_mesh, _planet_shadow], "sky": [_sun.disc(), get_node("Stars")]}))
 	# The 2D views cover the globe: don't draw it underneath.
 	_flat_view.visibility_changed.connect(func() -> void:
 		get_viewport().disable_3d = _flat_view.visible

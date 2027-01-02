@@ -12,19 +12,24 @@ const CHECK_S := 3.0
 const MIN_FRAMES := 10              ## ... and don't judge by fewer frames than this
 
 var _sunlight: DirectionalLight3D
+var _off: PackedStringArray
 var _level := 0
 var _time := 0.0
 var _script_time := 0.0
 var _frames := -30                  ## Skip the first frames, which are slow because shaders are being compiled
 
 
-func _init(sunlight: DirectionalLight3D) -> void:
+## off: parts left out for a graphics test (web_test.gd).
+func _init(sunlight: DirectionalLight3D, off := PackedStringArray()) -> void:
 	name = "WebQuality"
 	_sunlight = sunlight
+	_off = off
 
 
 func _ready() -> void:
 	get_window().size_changed.connect(_apply)
+	if "aa" in _off:
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	_apply()
 
 
@@ -57,5 +62,5 @@ func _restart() -> void:
 func _apply() -> void:
 	var size := Vector2(get_window().size)
 	var fit := minf(sqrt(MAX_3D_PIXELS / maxf(size.x * size.y, 1.0)), 1.0)
-	get_viewport().scaling_3d_scale = maxf(fit * LEVELS[_level], 0.25)
-	_sunlight.shadow_enabled = _level < LEVELS.size() - 1
+	get_viewport().scaling_3d_scale = 1.0 if "scale" in _off else maxf(fit * LEVELS[_level], 0.25)
+	_sunlight.shadow_enabled = _level < LEVELS.size() - 1 and not "shadows" in _off

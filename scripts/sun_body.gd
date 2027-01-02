@@ -82,6 +82,11 @@ func fit_shadow(reach: float) -> void:
 		light.directional_shadow_max_distance = reach
 
 
+## The glowing disc in the sky.
+func disc() -> MeshInstance3D:
+	return _disc
+
+
 ## dir: unit vector from the planet towards the star.
 func set_direction(dir: Vector3) -> void:
 	var up := Vector3.UP if absf(dir.y) < 0.99 else Vector3.FORWARD
