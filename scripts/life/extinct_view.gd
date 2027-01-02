@@ -129,8 +129,7 @@ func _draw_cards() -> void:
 			_thumbs[id] = ImageTexture.create_from_image(CreatureArt.portrait(_reg, id, 24.0))
 		if _thumbs.has(id):
 			var tex: ImageTexture = _thumbs[id]
-			var sz := tex.get_size()
-			sz *= minf(minf(PICTURE.x / sz.x, PICTURE.y / sz.y), 2.0)
+			var sz := CreatureArt.card_size(_reg, id, tex.get_size(), PICTURE)
 			_grid.draw_texture_rect(tex, Rect2(r.position + Vector2(r.size.x, PICTURE.y + 8.0) * 0.5 - sz * 0.5, sz), false)
 		else:
 			missing = true

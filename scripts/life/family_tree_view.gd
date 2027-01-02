@@ -40,8 +40,9 @@ const MARGIN_B := 30.0                  ## Ground and "origin of life"
 const EXTINCT_ALPHA := 0.25
 const LABEL_FONT := 11
 const MAX_LABELS := 80                  ## Names drawn per frame, at most
-const ICON_R := 17.0                    ## Radius of a creature picture at a branch tip
-const PORTRAIT_R := 38.0                ## Radius of the picture in the tooltip
+const ICON_R := 34.0                    ## Radius of the largest creature picture at a branch tip (see CreatureArt.PICTURE_SHARE)
+const ICON_MIN_R := 7.0
+const PORTRAIT_R := 60.0                ## Radius of the largest picture in the tooltip
 const CLICK_SLOP := 4.0                 ## Pixels a press may move and still be a click
 
 var selected := -1                      ## Highlighted species (e.g. being renamed)
@@ -375,38 +376,69 @@ func _draw_icons() -> void:
 	var reg: SpeciesRegistry = _b.reg
 	var p := _plot()
 	var cw := _col_w()
-	var r := minf(ICON_R, cw * 0.5)
 	_icons.clear()
-	if r < 7.0 or cw < 14.0:
+	if cw < ICON_MIN_R * 2.0:
 		return
 	var taken: Array[Rect2] = []
+	var ids := PackedInt32Array()
 	var order := PackedInt32Array()
 	for id in [selected, _hover]:
 		if _in_tree(id):
 			order.append(id)
 	order.append_array(_label_order)
+	# Every picture first gets a size that fits its column, cells smaller than bodies ...
 	for id in order:
+		var share := CreatureArt.picture_share(reg, id)
+		var r := minf(ICON_R * share, maxf(cw * 0.5 * share, ICON_MIN_R))
 		var x := _col_x(_col[id])
 		if x < p.position.x - r or x > p.end.x + r:
 			continue
-		var y := maxf(_time_y(_end_year(id)) - r - 2.0, p.position.y + r)
-		var box := Rect2(x - r, y - r, r * 2.0, r * 2.0)
-		var important: bool = id == selected or id == _hover
-		if not important:
-			var clash := false
-			for q in taken:
-				if q.intersects(box):
-					clash = true
-					break
-			if clash:
-				continue
+		var box := _icon_box(id, r)
+		if id != selected and id != _hover and _clashes(box, taken):
+			continue
 		taken.append(box)
+		ids.append(id)
+	# ... then grows to its full size where its neighbours leave room: the biggest
+	# bodies first, then the oldest species, so that sizes don't jump as the biomass
+	# changes or the pointer moves.
+	var turns := range(ids.size())
+	turns.sort_custom(func(a: int, b: int) -> bool:
+		var sa := CreatureArt.picture_share(reg, ids[a])
+		var sb := CreatureArt.picture_share(reg, ids[b])
+		return sa > sb if sa != sb else ids[a] < ids[b])
+	for k in turns:
+		var full := ICON_R * CreatureArt.picture_share(reg, ids[k])
+		var r := taken[k].size.x * 0.5
+		while r < full:
+			r = minf(r + 2.0, full)
+			var box := _icon_box(ids[k], r)
+			if _clashes(box, taken, k):
+				break
+			taken[k] = box
+	for k in ids.size():
+		var id := ids[k]
+		var c := taken[k].get_center()
+		var r := taken[k].size.x * 0.5
+		var important: bool = id == selected or id == _hover
 		var alive := reg.is_alive(id)
-		draw_circle(Vector2(x, y), r, Color(0.07, 0.09, 0.14, 0.85))
-		draw_arc(Vector2(x, y), r, 0.0, TAU, 24, Color(1, 1, 1, 0.9) if important else Color(reg.color(id, 1.0 if alive else 0.4)), 1.5, true)
-		CreatureArt.draw(self, reg, id, Vector2(x, y), r * 0.8, 1.0 if alive else 0.45)
-		_shade_sphere(Vector2(x, y), r, 1.0 if alive else 0.45)
-		_icons.append([Vector2(x, y), r, id])
+		draw_circle(c, r, Color(0.07, 0.09, 0.14, 0.85))
+		draw_arc(c, r, 0.0, TAU, 32, Color(1, 1, 1, 0.9) if important else Color(reg.color(id, 1.0 if alive else 0.4)), 1.5, true)
+		CreatureArt.draw(self, reg, id, c, r * 0.8, 1.0 if alive else 0.45)
+		_shade_sphere(c, r, 1.0 if alive else 0.45)
+		_icons.append([c, r, id])
+
+
+## Where a picture of radius r goes: sitting on its branch's tip, inside the plot.
+func _icon_box(id: int, r: float) -> Rect2:
+	var y := maxf(_time_y(_end_year(id)) - r - 2.0, _plot().position.y + r)
+	return Rect2(_col_x(_col[id]) - r, y - r, r * 2.0, r * 2.0)
+
+
+static func _clashes(box: Rect2, taken: Array[Rect2], but := -1) -> bool:
+	for k in taken.size():
+		if k != but and taken[k].intersects(box):
+			return true
+	return false
 
 
 ## Makes a flat picture badge look like a lit glass ball: a darkened rim, a soft
@@ -420,14 +452,17 @@ func _shade_sphere(c: Vector2, r: float, alpha: float) -> void:
 		draw_circle(hl, r * (0.42 - 0.1 * k), Color(1, 1, 1, 0.07 * alpha))
 
 
-## Names along the branches, reading upward and ending at the tip, wherever
-## they don't overlap a name already drawn.
+## Names along the branches, reading upward and ending below the picture (or at the
+## tip, if the branch is too short), wherever they don't overlap a name already drawn.
 func _draw_labels(font: Font) -> void:
 	var reg: SpeciesRegistry = _b.reg
 	var p := _plot()
 	var taken: Array[Rect2] = []
 	var lh := font.get_height(LABEL_FONT)
 	var drawn := 0
+	var below := {}   # Species id -> bottom edge of its picture
+	for ic in _icons:
+		below[ic[2]] = ic[0].y + ic[1] + 3.0
 	var order := PackedInt32Array()
 	for id in [selected, _hover]:
 		if _in_tree(id):
@@ -445,6 +480,8 @@ func _draw_labels(font: Font) -> void:
 		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT).x
 		var y_tip := _time_y(_end_year(id))
 		var y_base := _time_y(reg.origin_year[id])
+		if below.has(id) and below[id] + tw + 4.0 <= y_base:
+			y_tip = maxf(y_tip, below[id])
 		var lx := x + _width(id) * 0.5 + 2.0
 		var r := Rect2(lx, y_tip, lh, tw + 4.0)
 		var important: bool = id == selected or id == _hover
@@ -519,12 +556,13 @@ func _tooltip(font: Font, id: int) -> void:
 			news.append(l)
 			lines.append(l)
 	lines.append("Click: details and rename · double-click: see it in 2D · double-click its picture: 3D")
+	var pr := PORTRAIT_R * CreatureArt.picture_share(reg, id)
 	var w := 0.0
 	for l in lines:
 		w = maxf(w, font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 	w += 16.0
-	w = maxf(w, PORTRAIT_R * 2.0 + 24.0)
-	var h := lines.size() * 16.0 + 10.0 + PORTRAIT_R * 2.0 + 10.0
+	w = maxf(w, pr * 2.0 + 24.0)
+	var h := lines.size() * 16.0 + 10.0 + pr * 2.0 + 10.0
 	var mouse := get_local_mouse_position()
 	var bx := clampf(mouse.x + 16.0, 0.0, size.x - w)
 	var by := clampf(mouse.y + 16.0, 0.0, size.y - h)
@@ -532,10 +570,10 @@ func _tooltip(font: Font, id: int) -> void:
 		bx = clampf(mouse.x - 16.0 - w, 0.0, size.x - w)
 	draw_rect(Rect2(bx, by, w, h), Color(0.12, 0.14, 0.2, 0.96))
 	draw_rect(Rect2(bx, by, 4, h), reg.color(id))
-	draw_circle(Vector2(bx + w * 0.5, by + 8.0 + PORTRAIT_R), PORTRAIT_R, Color(0.07, 0.09, 0.14, 1.0))
-	CreatureArt.draw_cell(self, reg, id, Vector2(bx + w * 0.5, by + 8.0 + PORTRAIT_R), PORTRAIT_R * 0.85,
+	draw_circle(Vector2(bx + w * 0.5, by + 8.0 + pr), pr, Color(0.07, 0.09, 0.14, 1.0))
+	CreatureArt.draw_cell(self, reg, id, Vector2(bx + w * 0.5, by + 8.0 + pr), pr * 0.85,
 			1.0 if reg.is_alive(id) else 0.6)
-	by += PORTRAIT_R * 2.0 + 10.0
+	by += pr * 2.0 + 10.0
 	for k in lines.size():
 		var c := TEXT if k == 0 else TEXT_DIM
 		if lines[k] in news:

@@ -288,11 +288,11 @@ func _draw_cards() -> void:
 		if not _thumbs.has(i) and Time.get_ticks_msec() < until:
 			if _thumbs.size() >= MAX_THUMBS:
 				_thumbs.clear()
-			_thumbs[i] = _picture_of(e, 24.0)
+			var pic := _picture_of(e, 24.0)
+			_thumbs[i] = [pic, CreatureArt.card_size(CreatureIndex.registry_for(e), e["id"], pic.get_size(), PICTURE)]
 		if _thumbs.has(i):
-			var tex: ImageTexture = _thumbs[i]
-			var sz := tex.get_size()
-			sz *= minf(minf(PICTURE.x / sz.x, PICTURE.y / sz.y), 2.0)
+			var tex: ImageTexture = _thumbs[i][0]
+			var sz: Vector2 = _thumbs[i][1]
 			_grid.draw_texture_rect(tex, Rect2(r.position + Vector2(r.size.x, PICTURE.y + 8.0) * 0.5 - sz * 0.5, sz), false)
 		else:
 			missing = true

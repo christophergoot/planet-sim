@@ -15,9 +15,21 @@ const CellTypes = preload("res://scripts/life/cell_types.gd")
 const AnimalArt = preload("res://scripts/life/animal_art.gd")
 
 const OUTLINE := Color(0.03, 0.04, 0.07)
+## Size of a species' picture by body-scale tier (single cell ... large), as a share of
+## the largest: a lineage that evolves a body gets a clearly bigger picture.
+const PICTURE_SHARE := [0.5, 0.6, 0.9, 0.93, 0.97, 1.0]
 
 
 static var _animal_sprites := {}
+
+
+static func picture_share(reg, id: int) -> float:
+	return PICTURE_SHARE[clampi(int(AnimalArt.tiers(reg, id).get("scale", 0)), 0, 5)]
+
+
+## The size to draw a portrait of `pic` pixels at on a card with room for `room`.
+static func card_size(reg, id: int, pic: Vector2, room: Vector2) -> Vector2:
+	return pic * minf(room.x / pic.x, room.y / pic.y) * picture_share(reg, id)
 
 
 ## Draws the 2D cell view's picture of a species (its cell, or its animal once it has

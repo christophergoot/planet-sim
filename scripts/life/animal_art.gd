@@ -18,8 +18,9 @@ const CellTypes = preload("res://scripts/life/cell_types.gd")
 enum Form { CELL, COLONY, BLOB, WORM, JELLY, STAR, BEAST, PLANT, TUBES }
 
 ## Half length in cell-scene pixels for each body-scale tier (single cell ... large).
-const SCENE_LEN := [8.0, 9.0, 14.0, 19.0, 28.0, 40.0]
-const LONE_MAX_LEN := 60.0   ## Longest a lone hunter is drawn, to fit the scene
+## A big step up at the first real body, so it stands out among the cells.
+const SCENE_LEN := [8.0, 14.0, 28.0, 34.0, 42.0, 52.0]
+const LONE_MAX_LEN := 66.0   ## Longest a lone hunter is drawn, to fit the scene
 const BONE := Color("#f3ead0")
 const FLESH := Color("#e0604c")
 const GUT := Color("#c98a5a")
