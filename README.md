@@ -709,6 +709,18 @@ xvfb-run godot --fixed-fps 30 -s tools/feeding_shot.gd -- feeding mat
 takes pictures of single cells feeding in the 2D cell scene (`mat`: on a vent mat,
 `open`: in open water, `land`) and checks that each kind of meal was seen.
 
+```bash
+mkdir frames
+xvfb-run -s "-screen 0 1920x1080x24" godot --fixed-fps 30 --resolution 1920x1080 --audio-driver Dummy \
+    -s tools/make_movie.gd -- --story docs/films/until_the_star_dies.json --out frames
+ffmpeg -framerate 30 -i frames/%05d.jpg -pix_fmt yuv420p film.mp4
+```
+
+films a random planet's whole history, from its first microbes until its star swells into a red
+giant, sheds its outer layers and leaves a white dwarf. The star's death (`tools/star_death.gd`)
+is scripted for the film; the simulation itself still stops at the end of the star's hydrogen.
+The options are listed at the top of `tools/make_movie.gd`.
+
 ## Roadmap ideas
 
 - Sun tides, day/night temperature

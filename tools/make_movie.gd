@@ -14,6 +14,12 @@ extends SceneTree
 ##   "holds":    [{"at": Myr, "s": seconds, "type": "title"|"creature"|"cell"|"tree"|"end", ...}],
 ##   "captions": [{"at": Myr, "s": seconds, "title": "", "text": ""}]}
 ## Time stands still for the planet during a hold.
+## Optional: "paces": [{"at": Myr, "years_per_frame": x}] changes the speed from there on;
+##   "dry": {"at": Myr, "over": Myr} drains the sea and clears the steam, in the picture only;
+##   "axis_end": years, where the timeline ends if that is later than "end".
+## A last hold of type "finale" (118 s, with its own "captions" in seconds) plays the star's death
+## from star_death.gd. It follows a script: the simulation stops when the star's hydrogen runs out.
+## docs/films/ holds the story of a finished film.
 
 var _director
 
