@@ -700,6 +700,18 @@ xvfb-run godot -s tools/screenshot.gd -- --out shot.png --frames 1500 --mode 2
 saves a screenshot (needs a display; `--mode` 0 off, 1 biomass, 2 dominant
 species, 3 plates; `--tree 1` opens the family tree, `--tree dead` its dead creatures page, `--card 1` the species card, `--earth 1` loads Earth).
 
+```bash
+mkdir frames
+xvfb-run -s "-screen 0 1920x1080x24" godot --fixed-fps 30 --resolution 1920x1080 --audio-driver Dummy \
+    -s tools/make_movie.gd -- --story docs/films/until_the_star_dies.json --out frames
+ffmpeg -framerate 30 -i frames/%05d.jpg -pix_fmt yuv420p film.mp4
+```
+
+films a random planet's whole history, from its first microbes until its star swells into a red
+giant, sheds its outer layers and leaves a white dwarf. The star's death (`tools/star_death.gd`)
+is scripted for the film; the simulation itself still stops at the end of the star's hydrogen.
+The options are listed at the top of `tools/make_movie.gd`.
+
 ## Roadmap ideas
 
 - Sun tides, day/night temperature
