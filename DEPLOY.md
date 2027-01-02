@@ -165,6 +165,14 @@ the web:
 - evolution gets a smaller share of each frame (`LIFE_*_WEB` in `scripts/main.gd`) and takes
   longer ticks instead. Plate moves and climate updates are spread over frames (`scripts/pacer.gd`).
 
+### Finding a graphics fault
+
+If a browser draws the page wrongly (smeared colours, blocks, missing parts), add `?off=` and
+part names to the address to leave those parts of the 3D view out from the first frame on, e.g.
+`https://planet.christophergoot.com/?off=shadows,clouds`. The parts are `aa` (antialiasing),
+`scale` (the reduced 3D resolution), `shadows`, `clouds`, `air`, `sea`, `land`, `sky` and `all`
+(`scripts/web_test.gd`). When leaving one out cures it, that part sets the fault off.
+
 ### Upgrading Godot
 
 Change `GODOT_VERSION` in the workflow, then open the project in that editor
