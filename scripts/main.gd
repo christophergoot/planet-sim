@@ -35,6 +35,7 @@ const BIOSPHERE_CONFIG := "res://config/biosphere.tres"
 enum Phase { SETUP, RUNNING }
 
 const KM_PER_UNIT := 1000.0        ## 1 display unit = 1,000 km
+const EBB_SHARE := 0.02            ## Low tide is drawn at most this share of the deepest trench down
 const SHADOW_SINK := 0.003         ## The shadow caster lies this share of the radius below the ground
 const REGEN_DELAY := 0.2           ## Wait for slider dragging to pause before rebuilding
 const TIDE_INTERVAL := 1.0 / 30.0
@@ -732,6 +733,8 @@ func _show_terrain(elev: PackedFloat32Array) -> void:
 		mat.set_shader_parameter("depth_km", cfg.terrain_height_km * 0.55)
 		mat.set_shader_parameter("peak_km", cfg.terrain_height_km * 0.45)
 	_shadow_mat.set_shader_parameter("sink", r * SHADOW_SINK)
+	# Low tide bares a strip of the coast, and nothing on a world without land.
+	_ocean.set_max_ebb(cfg.terrain_height_km * 0.55 * EBB_SHARE * height_scale if _land_fraction > 0.0 else 0.0)
 	var box := SurfaceMesh.bounds(r * 1.1 + cfg.terrain_height_km * height_scale)
 	_planet_mesh.custom_aabb = box
 	_planet_shadow.custom_aabb = box

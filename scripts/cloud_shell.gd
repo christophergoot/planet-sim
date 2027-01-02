@@ -20,7 +20,7 @@ uniform float band_snow[18];
 uniform float drift = 0.0;     // Cloud drift clock (radians of wind)
 uniform float clock = 0.0;     // Seconds, for rain and lightning
 uniform float bright = 1.0;    // Cloud brightness (thick air: whiter)
-uniform vec3 rain_tint : source_color = vec3(0.16, 0.18, 0.24);
+uniform vec3 rain_tint : source_color = vec3(0.42, 0.45, 0.53);
 
 varying vec3 local_pos;
 
@@ -138,7 +138,8 @@ func _init() -> void:
 	var sh := Shader.new()
 	sh.code = SHADER
 	_mat.shader = sh
-	_mat.render_priority = 0
+	# The sea is transparent too and shares this centre, so force the clouds over it.
+	_mat.render_priority = 1
 	material_override = _mat
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for key in ["band_cover", "band_storm", "band_snow"]:
