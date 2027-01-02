@@ -11,6 +11,8 @@ const CreatureViewer = preload("res://scripts/life/creature_viewer.gd")
 const FamilyTreeView = preload("res://scripts/life/family_tree_view.gd")
 const HazardFlash = preload("res://scripts/hazard_flash.gd")
 const CrossSectionView = preload("res://scripts/life/cross_section_view.gd")
+const Weather = preload("res://scripts/weather.gd")
+const StarDeath = preload("res://tools/star_death.gd")
 
 const FPS := 30.0
 const FADE := 9                 ## Frames of fade at each end of a cut
@@ -48,6 +50,7 @@ var _draw: Control
 var _map: Control
 var _black: ColorRect
 var _viewer
+var _lamp: OmniLight3D
 var _tree
 var _tree_layer: CanvasLayer
 var _font: Font
@@ -69,6 +72,9 @@ var _zoom := 3.0
 var _mix := 0.0
 var _history: Array = []
 var _met := {}
+var _finale: StarDeath
+var _dry := 0.0                    ## 1 = the sea and the steam are gone (story "dry"; the simulation keeps its water)
+var _finale_turn := -1.0
 
 
 func _ready() -> void:
@@ -92,18 +98,43 @@ func _face(weight: int) -> Font:
 	return f
 
 
+## Million years into the history at a simulated frame. "paces" change the speed on the way.
 func _myr(sim_frame: int) -> float:
-	return sim_frame * float(story["years_per_frame"]) / 1.0e6
+	var myr := 0.0
+	var left := sim_frame
+	var per: float = float(story["years_per_frame"]) / 1.0e6
+	for p in story.get("paces", []):
+		var n := roundi((float(p["at"]) - myr) / per)
+		if left <= n:
+			break
+		left -= n
+		myr += n * per
+		per = float(p["years_per_frame"]) / 1.0e6
+	return myr + left * per
+
+
+## The simulated frame at which the history reaches `myr`.
+func _sim_at(myr: float) -> int:
+	var f := 0
+	var from := 0.0
+	var per: float = float(story["years_per_frame"]) / 1.0e6
+	for p in story.get("paces", []):
+		if myr <= float(p["at"]):
+			break
+		var n := roundi((float(p["at"]) - from) / per)
+		f += n
+		from += n * per
+		per = float(p["years_per_frame"]) / 1.0e6
+	return f + roundi((myr - from) / per)
 
 
 func _plan() -> void:
-	var per: float = float(story["years_per_frame"]) / 1.0e6
-	var last := int(round(float(story["end"]) / 1.0e6 / per))
+	var last := _sim_at(float(story["end"]) / 1.0e6)
 	var holds: Array = [] if _scout else story.get("holds", []).duplicate()
 	holds.sort_custom(func(x, y): return x["at"] < y["at"])
 	var at := 0
 	for h in holds:
-		var s := clampi(int(round(float(h["at"]) / per)), 0, last)
+		var s := clampi(_sim_at(float(h["at"])), 0, last)
 		if s > at:
 			_add_shot({"frames": s - at, "sim0": at})
 			at = s
@@ -122,7 +153,10 @@ func _add_shot(s: Dictionary) -> void:
 func _begin() -> void:
 	var cfg = PlanetConfig.new()
 	for k in story["planet"]:
-		cfg.set(k, story["planet"][k])
+		if k == "moons":
+			cfg.moons.assign(story["planet"][k])
+		else:
+			cfg.set(k, story["planet"][k])
 	cfg.tide_exaggeration = 1.0   # Display only: the tides would race round the globe at this pace
 	main.cfg = cfg
 	main._panel.show_setup(cfg)
@@ -154,6 +188,9 @@ func _begin() -> void:
 	_prev_elev = main._terrain_elev
 	_next_elev = main._terrain_elev
 	_version = main._biosphere.terrain_version
+	_finale = StarDeath.new()
+	add_child(_finale)
+	_finale.prepare(main)
 	_plan()
 	if args.has("plan") or _scout:
 		print("film: %d frames, %.1f s" % [_total, _total / FPS])
@@ -228,13 +265,16 @@ func _fade(shot: Dictionary, k: int) -> float:
 		a = maxf(a, 1.0 - float(n - 1 - k) / 30.0)
 	if int(shot["start"]) == 0:
 		a = maxf(a, 1.0 - float(k) / 30.0)
+	if shot.get("hold", {}).get("type", "") == "finale":
+		for cut: float in [StarDeath.NEBULA_S, StarDeath.CINDER_S]:
+			a = maxf(a, 1.0 - absf(k - cut * FPS) / (FADE * 2.0))
 	if not shot.has("hold"):
 		# A cut between globe and map
 		var myr := _myr(_sim_frame)
 		for v in story["views"]:
-			var d := absf(float(v["at"]) - myr) / (float(story["years_per_frame"]) / 1.0e6)
+			var d := absi(_sim_at(float(v["at"])) - _sim_frame)
 			if d < FADE and v.get("cut", false):
-				a = maxf(a, 1.0 - d / FADE)
+				a = maxf(a, 1.0 - float(d) / FADE)
 	return clampf(a, 0.0, 1.0)
 
 
@@ -250,6 +290,7 @@ func _step(delta: float) -> void:
 	main._terrain_cooldown = 1.0e9   # The film draws the terrain itself, smoothly
 	main._hazard_gap = minf(main._hazard_gap, MAJOR_GAP_S)
 	var before: int = main._events.size()
+	main._time_scale = (_myr(_sim_frame + 1) - _myr(_sim_frame)) * 1.0e6 * FPS * PlanetConfig.YEAR_S
 	main._process(delta)
 	for p in main._playing:
 		if is_instance_valid(p["node"]):
@@ -311,7 +352,7 @@ func _film(wanted: bool) -> void:
 ## Turns the planet, bringing the place of a coming impact round to the camera in time.
 func _turn_globe() -> void:
 	for x in story.get("strikes", []):
-		var left := roundi(float(x["at"]) * 1.0e6 / float(story["years_per_frame"])) - _sim_frame
+		var left := _sim_at(float(x["at"])) - _sim_frame
 		if left < 0 or left > AIM_FRAMES:
 			continue
 		var lat := deg_to_rad(float(x["lat"]))
@@ -350,12 +391,68 @@ func _pose_globe() -> void:
 	main._update_sky()
 	main._zoom = _zoom
 	main._follow = false
+	_dry_out()
 	# The star shines from the right and a little behind the camera
 	main._view_basis = Basis(Vector3.UP, deg_to_rad(CAMERA_YAW_DEG)) * Basis(Vector3.RIGHT, -deg_to_rad(14.0))
 	main._update_camera()
 	main._camera.h_offset = 0.0 if _centred else float(story.get("shift", 0.0))
 	for mat in [main._planet_mat, main._ocean.shader_material]:
 		mat.set_shader_parameter("life_mix", _mix)
+
+
+## The sea sinks away and the sky clears, once the story says the water is lost to space.
+func _dry_out() -> void:
+	if story.has("dry"):
+		var x: Dictionary = story["dry"]
+		_dry = smoothstep(float(x["at"]), float(x["at"]) + float(x["over"]), _myr(_sim_frame))
+	if _dry <= 0.0:
+		return
+	_mix = 1.0 - _dry
+	var cfg = main.cfg
+	var depth: float = cfg.terrain_height_km * 0.55 * cfg.vertical_exaggeration / main.KM_PER_UNIT
+	main._ocean.visible = _dry < 1.0
+	main._ocean.shader_material.set_shader_parameter("base_radius", main._vis_radius() - depth * _dry)
+	var sky: Dictionary = Weather.sky_at(cfg, main._climate, main._weather, main._orbit_m / TAU)
+	for key in ["cover", "storm", "snow"]:
+		var v: PackedFloat32Array = sky[key]
+		for i in v.size():
+			v[i] *= 1.0 - _dry
+		main._clouds._mat.set_shader_parameter("band_" + key, v)
+	main._atmosphere.configure(cfg, main._climate["tau"])
+	var air: ShaderMaterial = main._atmosphere._mat
+	air.set_shader_parameter("haze", float(air.get_shader_parameter("haze")) * (1.0 - _dry))
+	air.set_shader_parameter("tint", Color(air.get_shader_parameter("tint")).lerp(Color(0.93, 0.72, 0.48), _dry))
+
+
+## The star's death: the camera swings round to face it, with the planet in front.
+func _pose_finale(t: float) -> void:
+	_finale.play(t)
+	if _finale_turn < 0.0:
+		_finale_turn = _turn
+	_turn = _finale_turn + SPIN * 0.5 * t     # From t alone, so parts of the film match
+	var outside := _finale.nebula.visible
+	get_viewport().disable_3d = outside
+	if outside:
+		return
+	if t <= 0.05:
+		_dry = 1.0
+	_zoom = lerpf(float(_view_now().get("zoom", 3.0)), 3.6, smoothstep(0.0, 14.0, t))
+	_zoom = lerpf(_zoom, 2.7, smoothstep(24.0, 42.0, t))
+	_zoom = lerpf(_zoom, 3.5, smoothstep(50.0, 72.0, t))
+	if t >= StarDeath.CINDER_S:
+		_zoom = lerpf(3.0, 4.6, (t - StarDeath.CINDER_S) / (StarDeath.LENGTH_S - StarDeath.CINDER_S))
+	_pose_globe()
+	var dir: Vector3 = main._sun._disc.position.normalized()
+	var face := atan2(dir.x, dir.z) + PI - deg_to_rad(24.0 if t < StarDeath.CINDER_S else 33.0) + 0.0012 * t
+	var turn := smoothstep(0.0, 13.0, t)
+	main._view_basis = Basis(Vector3.UP, lerpf(deg_to_rad(CAMERA_YAW_DEG), face, turn)) \
+			* Basis(Vector3.RIGHT, -deg_to_rad(lerpf(14.0, 5.0, turn)))
+	main._update_camera()
+	main._camera.h_offset = lerpf(float(story.get("shift", 0.0)), float(story.get("finale_shift", -4.5)), turn)
+	# What is left of the air boils off
+	main._atmosphere.visible = t < 30.0
+	main._atmosphere._mat.set_shader_parameter("density", 0.6 * (1.0 - smoothstep(16.0, 29.0, t)))
+	_finale.light_up(t)
 
 
 ## Life on the globe as it might look from space: seas tinted by their microbes, bare rock that
@@ -498,6 +595,8 @@ func _hold(shot: Dictionary, k: int) -> void:
 			_centred = true
 			_pose_globe()
 			_centred = false
+		"finale":
+			_pose_finale(float(k) / FPS)
 		"creature":
 			if fresh:
 				_viewer.show_species(b.reg, _species_for(h))
@@ -505,6 +604,9 @@ func _hold(shot: Dictionary, k: int) -> void:
 				_viewer._dist *= float(h.get("dist", 1.0))
 			_viewer._yaw = CreatureViewer.YAW + float(k) / FPS * 0.22
 			_viewer._apply()
+			# A warm lamp beside the camera: the night scene alone leaves pale creatures grey
+			var eye: Transform3D = _viewer._cam.global_transform
+			_lamp.global_position = eye.origin * 0.75 + eye.basis.x * -1.1 + Vector3(0, 1.3, 0)
 		"cell":
 			if fresh:
 				seed(int(h["at"]))
@@ -514,8 +616,9 @@ func _hold(shot: Dictionary, k: int) -> void:
 				main._flat_view.focus_species = -1
 				main._flat_view.left_panel = null
 			var r: Rect2 = main._flat_view._view_rect()
-			var s := get_viewport().get_visible_rect().size.x / r.size.x * (1.0 + 0.05 * float(k) / float(shot["frames"]))
+			var s := get_viewport().get_visible_rect().size.x / r.size.x * (1.05 + 0.05 * float(k) / float(shot["frames"]))
 			var mid := get_viewport().get_visible_rect().size * 0.5
+			mid.y -= (s / (get_viewport().get_visible_rect().size.x / r.size.x) - 1.0) * mid.y   # Keeps the tide pool's label out of the picture
 			main._flat_view.transform = Transform2D(0.0, Vector2(s, s), 0.0, mid - (r.position + r.size * 0.5) * s)
 		"tree":
 			if fresh:
@@ -557,6 +660,11 @@ func _build_ui() -> void:
 	_viewer._title.get_parent().visible = false
 	_viewer._sub.visible = false
 	_viewer._cam.fov = 32.0
+	_lamp = OmniLight3D.new()
+	_lamp.light_color = Color(1.0, 0.9, 0.74)
+	_lamp.light_energy = 4.5
+	_lamp.omni_range = 7.0
+	_viewer._vp.add_child(_lamp)
 	_ui = CanvasLayer.new()
 	_ui.layer = 50
 	add_child(_ui)
@@ -610,17 +718,33 @@ func _draw_words() -> void:
 			_text(Vector2(0, y), line, 28, Color(DIM.lightened(0.3), a), false, HORIZONTAL_ALIGNMENT_CENTER, size.x)
 			y += 42.0
 		return
+	if type == "finale" and t >= StarDeath.LENGTH_S - 10.0:
+		_end_words(size, h, t - StarDeath.LENGTH_S + 10.0)
+		return
 	_shade(size.y - 260.0, size.y, 0.0, 0.88)
 	_shade(0.0, 150.0, 0.6, 0.0)
+	if type == "finale":
+		_shade(0.0, 190.0, 0.75, 0.0)   # The red giant is bright
 	_draw_timeline(size)
+	if type == "finale":
+		for c in h["captions"]:
+			if t >= float(c["at"]) and t < float(c["at"]) + float(c["s"]):
+				_caption(size, c, t - float(c["at"]), float(c["s"]))
+		return
 	if not h.is_empty():
 		_caption(size, h, t, span)
 		return
-	var myr := _myr(_sim_frame)
 	for c in story["captions"]:
-		var age := (myr - float(c["at"])) / float(story["years_per_frame"]) * 1.0e6 / FPS
+		var age := float(_sim_frame - _sim_at(float(c["at"]))) / FPS
 		if age >= 0.0 and age < float(c["s"]):
 			_caption(size, c, age, float(c["s"]))
+
+
+func _end_words(size: Vector2, h: Dictionary, t: float) -> void:
+	var a := smoothstep(0.3, 1.6, t) * (1.0 - smoothstep(9.0, 9.8, t))
+	_shade(0.0, size.y, 0.15 * a, 0.45 * a)
+	_text(Vector2(0, size.y * 0.46), h["title"], 78, Color(INK, a), true, HORIZONTAL_ALIGNMENT_CENTER, size.x)
+	_text(Vector2(0, size.y * 0.46 + 62.0), h["text"], 28, Color(DIM.lightened(0.3), a), false, HORIZONTAL_ALIGNMENT_CENTER, size.x)
 
 
 func _caption(size: Vector2, c: Dictionary, t: float, span: float) -> void:
@@ -633,20 +757,22 @@ func _caption(size: Vector2, c: Dictionary, t: float, span: float) -> void:
 
 
 func _draw_timeline(size: Vector2) -> void:
-	var myr := _myr(_sim_frame)
-	var end := float(story["end"]) / 1.0e6
+	var dying: bool = not _finale.state.is_empty()
+	var myr := _myr(_sim_frame) + (float(_finale.state["gyr"]) * 1000.0 if dying else 0.0)
+	var end := float(story.get("axis_end", story["end"])) / 1.0e6
 	var x0 := 56.0
 	var x1 := size.x - 56.0
 	var y := size.y - 58.0
 	_draw.draw_line(Vector2(x0, y), Vector2(x1, y), Color(1, 1, 1, 0.22), 4.0)
-	var at := lerpf(x0, x1, myr / end)
+	var at := lerpf(x0, x1, minf(myr / end, 1.0))
 	_draw.draw_line(Vector2(x0, y), Vector2(at, y), ACCENT, 4.0)
 	for g in int(end / 1000.0) + 1:
 		var x := lerpf(x0, x1, g * 1000.0 / end)
 		_draw.draw_line(Vector2(x, y - 6), Vector2(x, y + 6), Color(1, 1, 1, 0.45), 2.0)
 		var lab := "Start" if g == 0 else "%d billion" % g
-		var al := HORIZONTAL_ALIGNMENT_LEFT if g == 0 else (HORIZONTAL_ALIGNMENT_RIGHT if g == int(end / 1000.0) else HORIZONTAL_ALIGNMENT_CENTER)
-		var lx := x if g == 0 else (x - 160.0 if g == int(end / 1000.0) else x - 80.0)
+		var edge := x > x1 - 80.0
+		var al := HORIZONTAL_ALIGNMENT_LEFT if g == 0 else (HORIZONTAL_ALIGNMENT_RIGHT if edge else HORIZONTAL_ALIGNMENT_CENTER)
+		var lx := x if g == 0 else (x1 - 160.0 if edge else x - 80.0)
 		_text(Vector2(lx, y + 28), lab, 16, DIM, false, al, 160)
 	for m in story.get("marks", []):
 		if float(m) <= myr:
@@ -654,12 +780,30 @@ func _draw_timeline(size: Vector2) -> void:
 	_draw.draw_circle(Vector2(at, y), 10.0, ACCENT)
 	# Clock and vital signs
 	_text(Vector2(56, 70), _age(myr), 46, INK, true)
+	if dying:
+		_draw_star_signs(_finale.state)
+		return
 	var o2: float = _look["o2"]
 	var co2: float = _look["co2"]
 	var bits := PackedStringArray(["%.0f °C average" % (float(_look["temp"]) - 273.15),
 			"CO₂ %s%%" % ("%.1f" % co2 if co2 >= 1.0 else "%.2f" % co2), "Oxygen %s%%" % ("0" if o2 < 0.05 else "%.1f" % o2),
 			"%d living species" % int(_look["species"])])
 	_text(Vector2(58, 104), "   ·   ".join(bits), 21, DIM.lightened(0.25))
+
+
+func _draw_star_signs(s: Dictionary) -> void:
+	var wide: float = s["radius"]
+	var light: float = s["light"]
+	var bits := PackedStringArray([
+			"Star %s" % ("%.0f × as wide as the Sun" % wide if wide >= 10.0 else ("%.1f × as wide as the Sun" % wide if wide >= 0.2 else "the size of a planet")),
+			"%s × the Sun's light" % (_thousands(light) if light >= 10.0 else ("%.1f" % light if light >= 0.1 else "%.4f" % light)),
+			"Planet about %s °C" % _thousands(snappedf(float(s["planet_k"]) - 273.15, 10.0)), "No life"])
+	_text(Vector2(58, 104), "   ·   ".join(bits), 21, INK, true)
+
+
+static func _thousands(v: float) -> String:
+	var n := roundi(absf(v))
+	return ("−" if v <= -0.5 else "") + (str(n) if n < 1000 else "%d,%03d" % [n / 1000, n % 1000])
 
 
 # --- Scouting -----------------------------------------------------------------------

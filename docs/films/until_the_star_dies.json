@@ -1,0 +1,434 @@
+{
+ "planet": {
+  "axial_tilt_deg": 12.5,
+  "ch4_ppm": 1.1,
+  "co2_percent": 0.049,
+  "diameter_km": 10790.8759784454,
+  "eccentricity": 0.015,
+  "grouping": 50,
+  "moons": [
+   {
+    "diameter_km": 5070,
+    "distance_radii": 59.5,
+    "inclination_deg": 2.5
+   },
+   {
+    "diameter_km": 3180,
+    "distance_radii": 69.6,
+    "inclination_deg": 6.5
+   },
+   {
+    "diameter_km": 4980,
+    "distance_radii": 62.9,
+    "inclination_deg": 5
+   }
+  ],
+  "orbit_au": 0.863,
+  "pressure_atm": 1.15,
+  "rotation_rpm": 0.000455035209586957,
+  "star_age_fraction": 0.33,
+  "star_mass_solar": 0.96,
+  "terrain_height_km": 28,
+  "terrain_seed": 66677,
+  "water_percent": 42
+ },
+ "seed": 32,
+ "years_per_frame": 1000000.0,
+ "paces": [
+  {
+   "at": 6100,
+   "years_per_frame": 2000000.0
+  }
+ ],
+ "end": 7573000000.0,
+ "axis_end": 10300000000.0,
+ "shift": 0.0,
+ "finale_shift": -4.5,
+ "dry": {
+  "at": 6180,
+  "over": 560
+ },
+ "marks": [
+  132,
+  1132,
+  2754,
+  3800,
+  5883,
+  6058
+ ],
+ "views": [
+  {
+   "at": 0,
+   "view": "globe",
+   "zoom": 3.0
+  },
+  {
+   "at": 800,
+   "view": "map",
+   "cut": true
+  },
+  {
+   "at": 1080,
+   "view": "globe",
+   "zoom": 2.8,
+   "cut": true
+  },
+  {
+   "at": 1700,
+   "view": "map",
+   "cut": true
+  },
+  {
+   "at": 1980,
+   "view": "globe",
+   "zoom": 3.0,
+   "cut": true
+  },
+  {
+   "at": 3300,
+   "view": "map",
+   "cut": true
+  },
+  {
+   "at": 3580,
+   "view": "globe",
+   "zoom": 2.7,
+   "cut": true
+  },
+  {
+   "at": 4950,
+   "view": "map",
+   "cut": true
+  },
+  {
+   "at": 5250,
+   "view": "globe",
+   "zoom": 3.0,
+   "cut": true
+  }
+ ],
+ "strikes": [
+  {
+   "at": 561,
+   "lat": 12,
+   "lon": -152,
+   "reach": 0.11
+  },
+  {
+   "at": 2928,
+   "lat": 53,
+   "lon": -53,
+   "reach": 0.12
+  },
+  {
+   "at": 5883,
+   "lat": 31,
+   "lon": 34,
+   "reach": 0.2,
+   "draw": true
+  }
+ ],
+ "holds": [
+  {
+   "at": 0,
+   "s": 9.6,
+   "type": "title",
+   "title": "Until the Star Dies",
+   "text": "One random world, from its first microbes\nto the death of its sun"
+  },
+  {
+   "at": 200,
+   "s": 7.6,
+   "type": "cell",
+   "title": "Life begins in the deep",
+   "text": "132 million years in, microbes start living off the chemistry of hot springs on the sea floor."
+  },
+  {
+   "at": 760,
+   "s": 8.1,
+   "type": "cell",
+   "title": "Crowded chimneys",
+   "text": "Microbes cover the vents in living mats. Some have learned to swallow others, and some hunt the swallowers."
+  },
+  {
+   "at": 1200,
+   "s": 8.1,
+   "type": "creature",
+   "title": "The first bodies",
+   "text": "Cells that stayed together after dividing. They float in the shallows and live on sunlight.",
+   "species": 2025
+  },
+  {
+   "at": 2000,
+   "s": 8.6,
+   "type": "tree",
+   "title": "Two billion years of family",
+   "text": "Every line is a species, and every branch is one splitting in two. Most of them are long gone."
+  },
+  {
+   "at": 2300,
+   "s": 8.1,
+   "type": "creature",
+   "title": "Leaves",
+   "text": "The plants have grown stems and leaves, spread wide to catch the light of their star.",
+   "species": 5080
+  },
+  {
+   "at": 2760,
+   "s": 8.6,
+   "type": "creature",
+   "title": "The first animal",
+   "text": "A body of many cells that lives by eating other life. It took 2.75 billion years to appear.",
+   "species": 7023
+  },
+  {
+   "at": 3180,
+   "s": 7.6,
+   "type": "creature",
+   "title": "A cell inside a cell",
+   "text": "It swallowed an oxygen-making microbe and kept it alive inside. This is the first alga.",
+   "species": 8935
+  },
+  {
+   "at": 3800,
+   "s": 9.1,
+   "type": "creature",
+   "title": "Arms",
+   "text": "3.8 billion years in, an animal with arms. It grazes on plants and microbes.",
+   "species": 12189
+  },
+  {
+   "at": 3900,
+   "s": 8.1,
+   "type": "cell",
+   "title": "Grazers at the vents",
+   "text": "Star-shaped animals gather around the chimneys, where food is easy to find.",
+   "species": 12964
+  },
+  {
+   "at": 4270,
+   "s": 8.6,
+   "type": "creature",
+   "title": "The lone hunter",
+   "text": "Still a single cell, but bigger and stronger than the predators before it. It hunts alone.",
+   "species": 15590
+  },
+  {
+   "at": 4400,
+   "s": 8.1,
+   "type": "cell",
+   "title": "The age of animals",
+   "text": "The sea is now hotter than any on Earth today, and these grazers thrive in it.",
+   "species": 15894
+  },
+  {
+   "at": 4500,
+   "s": 9.1,
+   "type": "creature",
+   "title": "As far as evolution got",
+   "text": "One of the most complex animals this world ever made.",
+   "species": 16511
+  },
+  {
+   "at": 4700,
+   "s": 8.6,
+   "type": "tree",
+   "title": "Past the peak",
+   "text": "About 150 species are alive, down from a peak of 200. From here on, the heat takes its toll."
+  },
+  {
+   "at": 5600,
+   "s": 8.1,
+   "type": "creature",
+   "title": "The last plants",
+   "text": "Only species that can stand near-boiling water are left.",
+   "species": 22900
+  },
+  {
+   "at": 6050,
+   "s": 8.1,
+   "type": "cell",
+   "title": "Life's last try",
+   "text": "Everything died 6 billion years in. Twice, new microbes formed. These are the last living things."
+  },
+  {
+   "at": 7573,
+   "s": 118,
+   "type": "finale",
+   "title": "The End",
+   "text": "About 12 billion years. More than 23,000 species. One burnt-out world.",
+   "captions": [
+    {
+     "at": 1,
+     "s": 7,
+     "title": "The hydrogen runs out",
+     "text": "At 11 billion years old, the star's core has no fuel left. It shrinks, and everything around it swells."
+    },
+    {
+     "at": 13,
+     "s": 7,
+     "title": "The star swells",
+     "text": "Hydrogen now burns in a shell around the core. The star grows ten times wider."
+    },
+    {
+     "at": 23,
+     "s": 7.5,
+     "title": "A red giant",
+     "text": "The last of the air is gone, and the ground begins to glow."
+    },
+    {
+     "at": 33,
+     "s": 9,
+     "title": "256 times as wide as the Sun",
+     "text": "The star has lost a third of its mass, so the planet drifts outward and only just escapes being swallowed."
+    },
+    {
+     "at": 46.5,
+     "s": 7.5,
+     "title": "The helium flash",
+     "text": "Within minutes, the core starts burning helium. The star shrinks back, for about 100 million years."
+    },
+    {
+     "at": 56,
+     "s": 7,
+     "title": "The last swelling",
+     "text": "The helium runs out too. The star grows again, and now it starts to throb."
+    },
+    {
+     "at": 64.5,
+     "s": 7,
+     "title": "It throws itself away",
+     "text": "Each pulse blows gas into space. In all, nearly half of the star is lost."
+    },
+    {
+     "at": 74.5,
+     "s": 8,
+     "title": "Not quite an explosion",
+     "text": "The star is too small for a supernova. Its outer layers blow away and bare a white-hot core."
+    },
+    {
+     "at": 85.5,
+     "s": 8,
+     "title": "A planetary nebula",
+     "text": "The core's light makes the shed gas glow, in colours that no one is left to see."
+    },
+    {
+     "at": 94.5,
+     "s": 6.5,
+     "title": "Gone in an instant",
+     "text": "The glow lasts some 20,000 years. Then the gas fades into the space between the stars."
+    },
+    {
+     "at": 102.8,
+     "s": 5,
+     "title": "A white dwarf",
+     "text": "Half the star's mass, packed into something the size of a planet, cooling for ever."
+    }
+   ]
+  }
+ ],
+ "captions": [
+  {
+   "at": 6,
+   "s": 4.1,
+   "title": "A world rolled at random",
+   "text": "A little smaller than Earth, 42% ocean, with three moons and a star much like the Sun."
+  },
+  {
+   "at": 210,
+   "s": 5.5,
+   "title": "Ice comes and goes",
+   "text": "The planet's orbit wobbles, and ice sheets have spread and melted more than a hundred times."
+  },
+  {
+   "at": 561,
+   "s": 5,
+   "title": "An asteroid 38 km wide",
+   "text": "It hits with the force of four billion megatons. Dust hides the star, and the sky goes dark."
+  },
+  {
+   "at": 815,
+   "s": 6.5,
+   "title": "The sea fills up",
+   "text": "Each colour is a different species. Nearly all of them still live on chemicals, not light."
+  },
+  {
+   "at": 1215,
+   "s": 7,
+   "title": "Oxygen",
+   "text": "Living on sunlight gives off oxygen. It destroys the methane in the air, and the planet cools."
+  },
+  {
+   "at": 1500,
+   "s": 6,
+   "title": "The long quiet",
+   "text": "For a billion years, little seems to change. Green mats and filaments spread through the sea."
+  },
+  {
+   "at": 2050,
+   "s": 6,
+   "title": "Breathing",
+   "text": "Microbes learn to burn oxygen, and get far more energy out of their food."
+  },
+  {
+   "at": 2928,
+   "s": 6,
+   "title": "An asteroid 61 km wide",
+   "text": "Six times as wide as the one that ended the dinosaurs. 94% of life on land is lost."
+  },
+  {
+   "at": 3315,
+   "s": 7,
+   "title": "The star is brightening",
+   "text": "Every star like this one burns hotter as it ages. The average temperature is already 45 °C."
+  },
+  {
+   "at": 3690,
+   "s": 3.5,
+   "title": "The last ice caps melt",
+   "text": "The poles will never freeze over again."
+  },
+  {
+   "at": 4965,
+   "s": 7,
+   "title": "The heat takes over",
+   "text": "The average passes 75 °C. Species that cannot adapt die out, and heat-lovers take their place."
+  },
+  {
+   "at": 5340,
+   "s": 6,
+   "title": "Near the limit",
+   "text": "The seas are close to 85 °C. Life is still hanging on."
+  },
+  {
+   "at": 5715,
+   "s": 5,
+   "title": "The seas begin to boil",
+   "text": "Steam traps heat, and the heat makes more steam."
+  },
+  {
+   "at": 5883,
+   "s": 4.4,
+   "title": "An asteroid 144 km wide",
+   "text": "The biggest since life began. It leaves a crater 1,221 km across."
+  },
+  {
+   "at": 6112,
+   "s": 6,
+   "title": "Silence",
+   "text": "The sea boils away. Sunlight splits the steam, and its hydrogen escapes into space."
+  },
+  {
+   "at": 6560,
+   "s": 6,
+   "title": "A dry world",
+   "text": "The old sea floors lie bare. The star still has a billion years of hydrogen left."
+  },
+  {
+   "at": 7060,
+   "s": 7,
+   "title": "Twice as bright",
+   "text": "The star now shines twice as brightly as it did at the start, and its fuel is almost gone."
+  }
+ ]
+}
