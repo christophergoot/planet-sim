@@ -16,7 +16,8 @@ extends CanvasLayer
 ## its creatures swimming about (one pixel-art sprite stands for many; more of them
 ## with more biomass, species in proportion to their biomass). Single-celled species
 ## are round cells; once a lineage has evolved a body it is drawn as the animal or
-## plant it has become (AnimalArt). Click a creature for a big labelled cutaway.
+## plant it has become (AnimalArt). Cells that live by eating are seen feeding
+## (Feeding). Click a creature for a big labelled cutaway.
 ##
 ## Both zoom with the mouse wheel and pan by dragging, down to single cells.
 
@@ -26,6 +27,7 @@ const AnimalArt = preload("res://scripts/life/animal_art.gd")
 const SpeciesTraits = preload("res://scripts/life/species_traits.gd")
 const ControlPanel = preload("res://scripts/control_panel.gd")
 const LifePanel = preload("res://scripts/life/life_panel.gd")
+const Feeding = preload("res://scripts/life/feeding.gd")
 const SteadyLife = preload("res://scripts/life/steady_life.gd")
 const PlanetGenerator = preload("res://scripts/planet_generator.gd")
 
@@ -109,9 +111,13 @@ var _floor_y := PackedFloat32Array()  ## Ground height per scene column
 var focus_species := -1               ## Species to point out in the cell scene (from the family tree)
 var _orgs: Array = []                 ## Creatures drawn, each kept from one refresh to the next (see Org)
 var _next_seed := 0                   ## Seed of the next creature: sets where it lives and how it moves
+var _feeding := Feeding.new()         ## The single cells' meals: where each is and what it eats
 var _crowd := -1.0                    ## Biomass the scene's crowd stands for (eased; -1: take the cell's)
 var _empty_at := -1.0                 ## When the cell's life was last lost (-1: it has life)
 var _mat := 0.0                       ## Vent mat shown (eased towards the cell's)
+var _mat_img: Image                   ## The picture `_mat_tex` is made from
+var _mat_stamps := {}                 ## Pictures of a mat cell, by colour and Feeding.Bite stage
+var _mat_painted := 0.0               ## When eaten mat cells were last painted
 var _mat_tex: ImageTexture            ## The mat's cells on the chimneys, over the backdrop
 var _mat_step := -1                   ## Growth step `_mat_tex` shows (-1: must be redrawn)
 var close_up_species := -1            ## Species shown big in front of the scene (-1: none)
@@ -201,6 +207,7 @@ func _process(delta: float) -> void:
 		_fade_creatures(delta)
 		var mat: float = _biosphere.vent_mat[_cell]
 		_mat = lerpf(_mat, mat, 1.0 - exp(-delta * (1.5 if mat > _mat else 1.0 / MAT_FALL_S)))
+		_step_feeding(delta)
 		var on_creature := close_up_species < 0 and _creature_at(_canvas.get_local_mouse_position()) >= 0
 		_canvas.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if on_creature else Control.CURSOR_ARROW
 		_canvas.queue_redraw()
@@ -552,6 +559,7 @@ func _build_scene() -> void:
 	_vent_tops.clear()
 	_vent_feet.clear()
 	_vent_shape.clear()
+	_feeding.reset(t)
 	_mat_step = -1
 	_scene_ocean = env.is_ocean[t] == 1
 	var shore: bool = _scene_ocean and env.pool[t] >= POOL_SHOWN
@@ -848,6 +856,7 @@ func _pick_creatures() -> void:
 
 func _clear_creatures() -> void:
 	_orgs.clear()
+	_feeding.cells.clear()
 	_crowd = -1.0
 	_empty_at = -1.0
 
@@ -1133,12 +1142,27 @@ func _mat_reach(mat: float) -> float:
 	return 0.2 + 0.75 * mat
 
 
-## One cell of the vent mat, MAT_CELL pixels square: a lit middle in a darker rim.
-func _mat_stamp(col: Color) -> Image:
+## One cell of the vent mat, MAT_CELL pixels square: a lit middle in a darker rim. One
+## that is being eaten is paler and smaller, among specks of what has been digested.
+func _mat_stamp(color: int, stage: int) -> Image:
+	var key := color * 16 + stage
+	if _mat_stamps.has(key):
+		return _mat_stamps[key]
 	var img := Image.create(MAT_CELL, MAT_CELL, false, Image.FORMAT_RGBA8)
-	img.fill(col.darkened(0.45))
-	img.fill_rect(Rect2i(0, 0, MAT_CELL - 1, MAT_CELL - 1), col)
-	img.set_pixel(1, 1, col.lightened(0.35))
+	var col := Color(MAT_COLORS[color])
+	if stage in [Feeding.Bite.PALE, Feeding.Bite.SMALL, Feeding.Bite.REMAINS]:
+		col = col.lerp(MAT_REMAINS, 0.45)
+		for y in MAT_CELL:
+			for x in MAT_CELL:
+				if (x + y) % 2 == 0:
+					img.set_pixel(x, y, Color(MAT_REMAINS, 0.3 if stage == Feeding.Bite.REMAINS else 0.55))
+	var side: int = MAT_SIDES[stage]
+	if side > 0:
+		img.fill_rect(Rect2i(0, 0, side, side), col.darkened(0.45))
+		img.fill_rect(Rect2i(0, 0, maxi(side - 1, 1), maxi(side - 1, 1)), col)
+	if side == MAT_CELL:
+		img.set_pixel(1, 1, col.lightened(0.35))
+	_mat_stamps[key] = img
 	return img
 
 
@@ -1146,11 +1170,8 @@ func _mat_stamp(col: Color) -> Image:
 ## round the top, where the vent water pours out, and thin to bare rock at the foot;
 ## as the mat grows it fills in and creeps further down.
 func _build_mat(mat: float) -> void:
-	var stamps: Array[Image] = []
-	for c: String in MAT_COLORS:
-		stamps.append(_mat_stamp(Color(c)))
-	var img := Image.create(int(SW * FINE), int(SH * FINE), false, Image.FORMAT_RGBA8)
-	var whole := Rect2i(0, 0, MAT_CELL, MAT_CELL)
+	_mat_img = Image.create(int(SW * FINE), int(SH * FINE), false, Image.FORMAT_RGBA8)
+	_feeding.clear_mat()
 	var size := MAT_CELL / FINE   # In scene pixels
 	var clump := _noise(_cell * 13 + 5, 0.09)
 	for vi in _vent_feet.size():
@@ -1173,28 +1194,49 @@ func _build_mat(mat: float) -> void:
 				var cover := (0.45 + 0.23 * mat) * smoothstep(0.0, 0.3, reach + patchy * 0.25 - rel) + patchy * 0.3
 				var h := _hash(col, row, _cell + 77)
 				if float(h % 1000) / 1000.0 < cover:
-					img.blit_rect(stamps[(h / 1000) % stamps.size()], whole, Vector2i(col, row) * MAT_CELL)
+					_feeding.set_mat(col, row, (h / 1000) % MAT_COLORS.size())
+					_paint_mat_cell(row * Feeding.MAT_W + col)
 	if _mat_tex == null:
-		_mat_tex = ImageTexture.create_from_image(img)
+		_mat_tex = ImageTexture.create_from_image(_mat_img)
 	else:
-		_mat_tex.update(img)
+		_mat_tex.update(_mat_img)
+
+
+## Paints mat cell `k` of the mat's picture as it looks now: whole, being eaten or growing back.
+func _paint_mat_cell(k: int) -> void:
+	if _feeding.mat[k] == 0:
+		return
+	_mat_img.blit_rect(_mat_stamp(_feeding.mat[k] - 1, _feeding.bite_stage(k)), Rect2i(0, 0, MAT_CELL, MAT_CELL),
+			Vector2i(k % Feeding.MAT_W, k / Feeding.MAT_W) * MAT_CELL)
 
 
 ## The vent mat: a crust of chemosynthetic microbes, the vent's plants.
 func _draw_vent_mats() -> void:
 	var mat := _mat
 	if mat < 0.02 or _vent_feet.is_empty():
+		if _feeding.mat_count > 0:
+			_feeding.clear_mat()
+			_mat_step = -1
 		return
 	var step := ceili(mat * MAT_STEPS)
 	if step != _mat_step:
 		_mat_step = step
 		_build_mat(float(step) / MAT_STEPS)
+	elif not _feeding.changed.is_empty() and _time - _mat_painted >= Feeding.TICK_S:
+		for k in _feeding.changed:
+			_paint_mat_cell(k)
+		_mat_tex.update(_mat_img)
+		_feeding.changed.clear()
+		_mat_painted = _time
 	_canvas.draw_texture_rect(_mat_tex, _view_rect(), false)
 
 
 const MAT_CELL := 4      ## Size of one mat cell, in picture pixels (FINE per scene pixel)
 const MAT_STEPS := 40    ## Growth steps the mat is repainted at
 const MAT_COLORS := ["#d98436", "#e89c48", "#bf6a2c", "#c97530", "#99522c"]
+const MAT_REMAINS := Color("#b9a9c4")  ## What digested mat leaves on the rock
+const MAT_SIDES := [4, 3, 2, 0, 0, 1, 2, 3]  ## Size of a mat cell at each Feeding.Bite stage
+const MICROBE_COLOR := Color("#a5d67c")
 const DIV_GAP := 0.7     ## How far each daughter drifts off once parted, in radii
 
 
@@ -1214,9 +1256,9 @@ func _cell_picture(type: int, r: int, col: Color, step: int) -> Array:
 ## One cell through its division cycle (phase 0..1), swimming towards `heading`: it
 ## rests, stretches and pinches in the middle, parts into two cells, then the two drift
 ## back together and merge. One sprite stands for many, so nothing has to vanish to keep
-## the number steady.
+## the number steady. `size` and `shown` (0..1) scale the picture and its opacity.
 func _draw_dividing_org(r: Rect2, sc: float, c: Vector2, rad: int, o: Array,
-		cycle: float, heading: float, face: float) -> void:
+		cycle: float, heading: float, face: float, size: float, shown: float) -> void:
 	# p: 0 whole, 0.5 two cells just touching, 1 apart; out and back again.
 	var p := minf(smoothstep(0.4, 0.65, cycle), 1.0 - smoothstep(0.75, 1.0, cycle))
 	var fine := int(rad * FINE)
@@ -1232,14 +1274,14 @@ func _draw_dividing_org(r: Rect2, sc: float, c: Vector2, rad: int, o: Array,
 		return
 	# Until its new picture is ready, a creature keeps the one it had.
 	var tex: ImageTexture = o[Org.LOOK][0]
-	var alpha: float = o[Org.ALPHA]
+	var alpha: float = o[Org.ALPHA] * shown
 	if p < 0.5:
-		_org_sprite(r, sc, tex, c, 0.0, 1.0, alpha, heading, face)
+		_org_sprite(r, sc, tex, c, 0.0, size, alpha, heading, face)
 		return
 	var touch := CellTypes.lobe_offset(o[Org.LOOK][1], fine, steps) / FINE
 	var off := touch + DIV_GAP * rad * (p - 0.5) / 0.5
-	_org_sprite(r, sc, tex, c, off, CellTypes.LOBE, alpha, heading, face)
-	_org_sprite(r, sc, tex, c, -off, CellTypes.LOBE, alpha, heading, face)
+	_org_sprite(r, sc, tex, c, off, CellTypes.LOBE * size, alpha, heading, face)
+	_org_sprite(r, sc, tex, c, -off, CellTypes.LOBE * size, alpha, heading, face)
 
 
 ## Draws a cell picture `along` scene pixels ahead of `c` in the direction it is
@@ -1254,6 +1296,141 @@ func _org_sprite(r: Rect2, sc: float, tex: ImageTexture, c: Vector2, along: floa
 	var sz := tex.get_size() * scale
 	_canvas.draw_texture_rect(tex, Rect2(Vector2(along * FINE, 0.0) - sz * 0.5, sz), false, Color(1, 1, 1, alpha))
 	_canvas.draw_set_transform(Vector2.ZERO)
+
+
+## Radius a cell creature is drawn at, in scene pixels.
+func _cell_radius(o: Array) -> int:
+	return 6 + _hash(_cell, o[Org.SEED], 21) % 4
+
+
+## How far a cell is through its division cycle (0..1). Each divides on its own cycle,
+## which stands still during its meals.
+func _cell_phase(o: Array) -> float:
+	var h := _hash(_cell, o[Org.SEED], 21)
+	var period := 16.0 + float((h / 29) % 160) / 10.0
+	return fposmod((_time - _feeding.cell(o[Org.SEED]).lag) / period + float((h / 31) % 1000) / 1000.0, 1.0)
+
+
+## Gives each cell its place on its own path between meals, then lets them all feed.
+func _step_feeding(delta: float) -> void:
+	var here := {}
+	for o in _orgs:
+		if o[Org.FORM] != AnimalArt.Form.CELL:
+			continue
+		here[o[Org.SEED]] = true
+		var c := _feeding.cell(o[Org.SEED])
+		var h := _hash(_cell, o[Org.SEED], 21)
+		c.role = int(AnimalArt.tiers(_biosphere.reg, o[Org.ID]).get("role", 0))
+		c.body = CellTypes.body_radius(o[Org.TYPE], _cell_radius(o))
+		c.stand = CellTypes.EXTENT[int(o[Org.TYPE]) / 50].y * c.body - 1.0
+		c.undivided = _cell_phase(o) < 0.38
+		var px := float(h % (SW - 40)) + 20.0
+		var py: float
+		var ph := float(h % 628) / 100.0
+		var spd := 0.25 + float(h % 50) / 100.0
+		if _scene_ocean:
+			if _sea_left > 0.0:   # Clear of the rock and the frame, with room to swim
+				px = remap(px, 20.0, SW - 20.0, _sea_left + 24.0, SW - 26.0)
+			var fl := _floor_y[clampi(int(px), 0, SW - 1)]
+			py = _sea_top + 16.0 + float((h / 13) % 1000) / 1000.0 * (fl - _sea_top - 40.0)
+			px += sin(_time * spd + ph) * 14.0
+			py += cos(_time * spd * 0.8 + ph) * 6.0
+			# Nose first, tail behind, the way it is moving
+			c.home_heading = Vector2(cos(_time * spd + ph) * 14.0, -sin(_time * spd * 0.8 + ph) * 4.8).angle()
+		else:
+			px += sin(_time * spd * 0.5 + ph) * 12.0
+			c.home_heading = 0.0
+			c.home_face = 1.0 if cos(_time * spd * 0.5 + ph) >= 0.0 else -1.0
+			py = _floor_y[clampi(int(px), 0, SW - 1)] - c.stand - absf(sin(_time * spd * 2.0 + ph)) * 2.0
+		c.home = Vector2(px, py)
+	_feeding.keep_only(here)
+	_feeding.step(delta, _scene_ocean, _floor_y, _sea_left, _sea_top)
+
+
+## One single cell where its meals have taken it, with what it has eaten inside it.
+func _draw_cell(r: Rect2, sc: float, o: Array) -> void:
+	var c := _feeding.cell(o[Org.SEED])
+	if Feeding.is_hidden(c):
+		return   # Drawn inside the cell that caught it, if at all
+	var rad := _cell_radius(o)
+	_draw_dividing_org(r, sc, c.pos, rad, o, _cell_phase(o), c.heading, c.face, c.scale, c.alpha)
+	var alpha: float = o[Org.ALPHA] * c.alpha
+	for g in c.gulps:
+		var at: Vector2 = c.pos + (g[0] as Vector2).rotated(c.heading)
+		_speck(r, sc, at, lerpf(1.5, 0.8, g[1] / Feeding.GULP_S), Color(_food_color(g[2]), alpha * (1.0 - g[1] / Feeding.GULP_S)))
+	if c.state == Feeding.State.SWALLOW or c.state == Feeding.State.DIGEST:
+		_draw_caught(r, sc, o, c)
+	var reach := (rad + 1.0) * sc
+	_hits.append([Rect2(r.position + c.pos * sc - Vector2(reach, reach), Vector2(reach, reach) * 2.0), o[Org.ID]])
+	if o[Org.ID] == focus_species:
+		_canvas.draw_arc(r.position + c.pos.floor() * sc, (rad + 4.0) * sc, 0.0, TAU, 28, Color(1, 1, 1, 0.55 + 0.35 * sin(_time * 4.0)), 1.5, true)
+
+
+## The cell that `hunter` has caught: two arms close round it, then it shrinks away inside.
+func _draw_caught(r: Rect2, sc: float, hunter: Array, c: Feeding.Cell) -> void:
+	var meal := []
+	for o in _orgs:
+		if o[Org.SEED] == c.other:
+			meal = o
+	if meal.is_empty() or meal[Org.LOOK].is_empty():
+		return
+	var p := _feeding.cell(c.other)
+	var alpha: float = hunter[Org.ALPHA] * p.alpha
+	if c.state == Feeding.State.SWALLOW:
+		_draw_arms(r, sc, hunter, c, p)
+	_org_sprite(r, sc, meal[Org.LOOK][0], p.pos, 0.0, p.scale, minf(alpha, meal[Org.ALPHA]) * 0.9, p.heading, p.face)
+
+
+## The two soft arms a hunting cell `c` closes round its catch `p`: the colours of its body, dark outside.
+func _draw_arms(r: Rect2, sc: float, hunter: Array, c: Feeding.Cell, p: Feeding.Cell) -> void:
+	var k := c.t / Feeding.SWALLOW_S
+	var ring := p.body * p.scale + 2.0
+	var back := (c.pos - p.pos).angle() if c.pos.distance_to(p.pos) > 0.5 else c.heading + PI
+	var col: Color = hunter[Org.COLOR]
+	var body := Color.from_hsv(col.h, col.s * 0.6, minf(col.v * 1.04, 1.0))
+	var rim := Color.from_hsv(col.h, minf(col.s * 1.05, 1.0), col.v * 0.6)
+	var spread := PI * smoothstep(0.0, 0.7, k)
+	var fade: float = hunter[Org.ALPHA] * 0.9 * smoothstep(0.04, 0.2, k) * (1.0 - smoothstep(0.75, 1.0, k))
+	var n := int(ring * FINE * 1.8)
+	for layer in 2:   # The rim first, the body over it
+		for i in n:
+			var u := float(i) / n
+			var thick := (lerpf(2.5, 1.5, u) - layer) * smoothstep(0.0, 0.3, k)   # Thinner towards the tip
+			for side: float in [-1.0, 1.0]:
+				_speck(r, sc, p.pos + Vector2.from_angle(back + side * spread * u) * ring, thick, Color(rim if layer == 0 else body, fade))
+
+
+## The colour of a kind of food (see Feeding.MICROBE).
+func _food_color(kind: int) -> Color:
+	return MICROBE_COLOR if kind == Feeding.MICROBE else Color(MAT_COLORS[kind])
+
+
+## A square speck `size` scene pixels wide, kept to the pictures' pixels.
+func _speck(r: Rect2, sc: float, p: Vector2, size: float, col: Color) -> void:
+	var px := sc / FINE
+	var side := maxf(roundf(size * FINE), 1.0)
+	_canvas.draw_rect(Rect2(r.position + (p * FINE - Vector2(side, side) * 0.5).round() * px, Vector2(side, side) * px), col)
+
+
+## Bites on their way from where they were taken into the cell that took them.
+func _draw_crumbs(r: Rect2, sc: float) -> void:
+	for b in _feeding.crumbs:
+		if _feeding.cells.has(b[1]):
+			var k: float = b[2] / Feeding.CRUMB_S
+			_speck(r, sc, (b[0] as Vector2).lerp(_feeding.cells[b[1]].pos, k * k), b[4], _food_color(b[3]).lightened(0.2 * (1.0 - k)))
+
+
+## The loose microbes prey cells live on where there is no mat: tiny rods.
+func _draw_microbes(r: Rect2, sc: float) -> void:
+	var px := sc / FINE
+	for m in _feeding.microbes:
+		if m[2] <= 0.0:
+			continue
+		var at: Vector2 = r.position + ((m[0] as Vector2) * FINE).floor() * px
+		var long := Vector2(7, 4) if not _scene_ocean or sin(m[1] * 0.4) > 0.0 else Vector2(4, 7)
+		var rim := Color(MICROBE_COLOR.darkened(0.5), m[2])
+		_canvas.draw_rect(Rect2(at - (long * 0.5).floor() * px, long * px), rim)
+		_canvas.draw_rect(Rect2(at - ((long - Vector2(2, 2)) * 0.5).floor() * px, (long - Vector2(2, 2)) * px), Color(MICROBE_COLOR, m[2]))
 
 
 func _draw_cell_scene() -> void:
@@ -1298,6 +1475,7 @@ func _draw_cell_scene() -> void:
 		_draw_vent_mats()
 	if _sea_left > 0.0:
 		_draw_tide_pool(r, sc)
+	_draw_microbes(r, sc)
 	# Creatures
 	_hits.clear()
 	_frame_budget = 2
@@ -1305,36 +1483,8 @@ func _draw_cell_scene() -> void:
 		if o[Org.FORM] != AnimalArt.Form.CELL:
 			_draw_animal(r, sc, o)
 			continue
-		var h := _hash(_cell, o[Org.SEED], 21)
-		var rad := 6 + h % 4
-		var px := float(h % (SW - 40)) + 20.0
-		var py: float
-		var ph := float(h % 628) / 100.0
-		var spd := 0.25 + float(h % 50) / 100.0
-		var heading := 0.0
-		var face := 1.0
-		if _scene_ocean:
-			if _sea_left > 0.0:   # Clear of the rock and the frame, with room to swim
-				px = remap(px, 20.0, SW - 20.0, _sea_left + 24.0, SW - 26.0)
-			var fl := _floor_y[clampi(int(px), 0, SW - 1)]
-			py = _sea_top + 16.0 + float((h / 13) % 1000) / 1000.0 * (fl - _sea_top - 40.0)
-			px += sin(_time * spd + ph) * 14.0
-			py += cos(_time * spd * 0.8 + ph) * 6.0
-			# Nose first, tail behind, the way it is moving
-			heading = Vector2(cos(_time * spd + ph) * 14.0, -sin(_time * spd * 0.8 + ph) * 4.8).angle()
-		else:
-			px += sin(_time * spd * 0.5 + ph) * 12.0
-			face = 1.0 if cos(_time * spd * 0.5 + ph) >= 0.0 else -1.0
-			py = _floor_y[clampi(int(px), 0, SW - 1)] - CellTypes.EXTENT[int(o[Org.TYPE]) / 50].y * CellTypes.body_radius(o[Org.TYPE], rad) + 1.0 - absf(sin(_time * spd * 2.0 + ph)) * 2.0
-		# Each creature divides on its own cycle: pinches in the middle, then two cells.
-		var period := 16.0 + float((h / 29) % 160) / 10.0
-		var phase := fposmod(_time / period + float((h / 31) % 1000) / 1000.0, 1.0)
-		_draw_dividing_org(r, sc, Vector2(px, py), rad, o, phase, heading, face)
-		var reach := (rad + 1.0) * sc
-		_hits.append([Rect2(r.position + Vector2(px, py) * sc - Vector2(reach, reach), Vector2(reach, reach) * 2.0), o[Org.ID]])
-		if o[Org.ID] == focus_species:
-			var ring_c: Vector2 = at.call(Vector2(px, py))
-			_canvas.draw_arc(ring_c, (rad + 4.0) * sc, 0.0, TAU, 28, Color(1, 1, 1, 0.55 + 0.35 * sin(_time * 4.0)), 1.5, true)
+		_draw_cell(r, sc, o)
+	_draw_crumbs(r, sc)
 	if close_up_species >= 0:
 		_draw_close_up(r, sc)
 	_canvas.draw_rect(r, Color(1, 1, 1, 0.3), false, 1.0)
