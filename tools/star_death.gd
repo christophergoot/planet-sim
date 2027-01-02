@@ -295,6 +295,8 @@ func at(t: float) -> Dictionary:
 	# A lighter star holds its planets less tightly: the orbit widens
 	s["orbit"] = cfg.orbit_au / lerpf(a[5], b[5], f)
 	s["planet_k"] = 278.5 * pow(s["light"] * 0.9, 0.25) / sqrt(s["orbit"])
+	# Until the air is gone it keeps the ground as hot as the simulation left it
+	s["felt_k"] = lerpf(maxf(main._climate["t_global"], s["planet_k"]), s["planet_k"], smoothstep(16.0, 29.0, t))
 	state = s
 	return s
 

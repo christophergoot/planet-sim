@@ -797,7 +797,7 @@ func _draw_star_signs(s: Dictionary) -> void:
 	var bits := PackedStringArray([
 			"Star %s" % ("%.0f × as wide as the Sun" % wide if wide >= 10.0 else ("%.1f × as wide as the Sun" % wide if wide >= 0.2 else "the size of a planet")),
 			"%s × the Sun's light" % (_thousands(light) if light >= 10.0 else ("%.1f" % light if light >= 0.1 else "%.4f" % light)),
-			"Planet about %s °C" % _thousands(snappedf(float(s["planet_k"]) - 273.15, 10.0)), "No life"])
+			"Planet about %s °C" % _thousands(snappedf(float(s["felt_k"]) - 273.15, 10.0)), "No life"])
 	_text(Vector2(58, 104), "   ·   ".join(bits), 21, INK, true)
 
 
